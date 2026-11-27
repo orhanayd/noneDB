@@ -1,4 +1,5 @@
 <?php
+
 /**
  * noneDB - Aggregation Methods Example
  *
@@ -179,8 +180,13 @@ foreach ($departments as $dept) {
     $count = $db->count("employees", ["department" => $dept]);
     $avg = $db->avg("employees", "salary", ["department" => $dept]);
     $sum = $db->sum("employees", "salary", ["department" => $dept]);
-    printf("   | %-13s | %5d | $%9s | $%9s |\n",
-        $dept, $count, number_format($avg), number_format($sum));
+    printf(
+        "   | %-13s | %5d | $%9s | $%9s |\n",
+        $dept,
+        $count,
+        number_format($avg),
+        number_format($sum)
+    );
 }
 echo "   +---------------+-------+------------+------------+\n";
 

@@ -1,4 +1,5 @@
 <?php
+
 /**
  * Large-database benchmark (the 10M-record targets of docs/PERFORMANCE.md §3), one library per run.
  *
@@ -141,7 +142,11 @@ function childMain(array $job): int
     $total = $job['total'];
     $groups = intdiv($total, 1000);
     $db = new noneDB($config);
-    $ms = function (callable $fn) { $t = hrtime(true); $r = $fn(); return [(hrtime(true) - $t) / 1e6, $r]; };
+    $ms = function (callable $fn) {
+        $t = hrtime(true);
+        $r = $fn();
+        return [(hrtime(true) - $t) / 1e6, $r];
+    };
     $out = [];
     switch ($job['phase']) {
         case 'build':
@@ -159,7 +164,9 @@ function childMain(array $job): int
             });
             $out['insert_ms'] = round($t);
             $out['insert_rows_per_s'] = round($total / ($t / 1000));
-            [$t, $r] = $ms(function () use ($db) { return $db->createFieldIndex('large', 'group'); });
+            [$t, $r] = $ms(function () use ($db) {
+                return $db->createFieldIndex('large', 'group');
+            });
             if (empty($r['success'])) {
                 throw new RuntimeException('createFieldIndex failed: ' . json_encode($r));
             }
@@ -172,17 +179,27 @@ function childMain(array $job): int
         case 'warm':
             // First call (loads indexes) and the following calls of the same process
             $ops = [
-                'key_lookup' => function ($i) use ($db, $total) { return count($db->find('large', ['key' => ($i * 15485863) % $total])); },
-                'indexed_query_1000' => function ($i) use ($db, $groups) { return count($db->find('large', ['group' => ($i * 97) % $groups])); },
-                'indexed_query_miss' => function ($i) use ($db, $groups) { return count($db->find('large', ['group' => $groups + $i])); },
-                'update_by_key' => function ($i) use ($db, $total) { return $db->update('large', [['key' => ($i * 99991) % $total], ['set' => ['metric' => -1]]])['n']; },
+                'key_lookup' => function ($i) use ($db, $total) {
+                    return count($db->find('large', ['key' => ($i * 15485863) % $total]));
+                },
+                'indexed_query_1000' => function ($i) use ($db, $groups) {
+                    return count($db->find('large', ['group' => ($i * 97) % $groups]));
+                },
+                'indexed_query_miss' => function ($i) use ($db, $groups) {
+                    return count($db->find('large', ['group' => $groups + $i]));
+                },
+                'update_by_key' => function ($i) use ($db, $total) {
+                    return $db->update('large', [['key' => ($i * 99991) % $total], ['set' => ['metric' => -1]]])['n'];
+                },
             ];
             foreach ($ops as $name => $fn) {
                 $times = [];
                 $first = null;
                 $n = $name === 'indexed_query_1000' ? max(20, intdiv($job['samples'], 5)) : $job['samples'];
                 for ($i = 0; $i <= $n; $i++) {
-                    [$t, $r] = $ms(function () use ($fn, $i) { return $fn($i); });
+                    [$t, $r] = $ms(function () use ($fn, $i) {
+                        return $fn($i);
+                    });
                     $expect = ['key_lookup' => 1, 'indexed_query_1000' => 1000, 'indexed_query_miss' => 0, 'update_by_key' => 1][$name];
                     if ($r !== $expect) {
                         throw new RuntimeException("$name returned $r, expected $expect");
@@ -197,14 +214,18 @@ function childMain(array $job): int
             }
             break;
         case 'cold-key':
-            [$t, $r] = $ms(function () use ($db, $total, $job) { return count($db->find('large', ['key' => (7654321 + $job['i'] * 15485863) % $total])); });
+            [$t, $r] = $ms(function () use ($db, $total, $job) {
+                return count($db->find('large', ['key' => (7654321 + $job['i'] * 15485863) % $total]));
+            });
             if ($r !== 1) {
                 throw new RuntimeException("cold key returned $r");
             }
             $out['ms'] = $t;
             break;
         case 'cold-group':
-            [$t, $r] = $ms(function () use ($db, $groups, $job) { return count($db->find('large', ['group' => (4321 + $job['i'] * 97) % $groups])); });
+            [$t, $r] = $ms(function () use ($db, $groups, $job) {
+                return count($db->find('large', ['group' => (4321 + $job['i'] * 97) % $groups]));
+            });
             if ($r !== 1000) {
                 throw new RuntimeException("cold indexed query returned $r");
             }
@@ -214,7 +235,9 @@ function childMain(array $job): int
             // One process, cacheMemoryLimit = job limit, indexed queries over different values
             $times = [];
             for ($i = 0; $i < $job['samples']; $i++) {
-                [$t, $r] = $ms(function () use ($db, $groups, $i) { return count($db->find('large', ['group' => ($i * 7919) % $groups])); });
+                [$t, $r] = $ms(function () use ($db, $groups, $i) {
+                    return count($db->find('large', ['group' => ($i * 7919) % $groups]));
+                });
                 if ($r !== 1000) {
                     throw new RuntimeException("limited query returned $r");
                 }
@@ -224,10 +247,14 @@ function childMain(array $job): int
             break;
         case 'budget':
             // The query mix of an application process under its memory_limit (512M, and PHP's default 128M)
-            [$t1] = $ms(function () use ($db, $total) { return $db->find('large', ['key' => 1234567 % $total]); });
+            [$t1] = $ms(function () use ($db, $total) {
+                return $db->find('large', ['key' => 1234567 % $total]);
+            });
             $times = [];
             for ($i = 0; $i < 20; $i++) {
-                [$t, $r] = $ms(function () use ($db, $groups, $i) { return count($db->find('large', ['group' => ($i * 131) % $groups])); });
+                [$t, $r] = $ms(function () use ($db, $groups, $i) {
+                    return count($db->find('large', ['group' => ($i * 131) % $groups]));
+                });
                 if ($r !== 1000) {
                     throw new RuntimeException("budget query returned $r");
                 }
@@ -249,7 +276,9 @@ function stats(array $times): array
 {
     sort($times);
     $n = count($times);
-    $pick = function ($p) use ($times, $n) { return round($times[max(0, (int)ceil($p * $n) - 1)], 3); };
+    $pick = function ($p) use ($times, $n) {
+        return round($times[max(0, (int)ceil($p * $n) - 1)], 3);
+    };
     return ['n' => $n, 'p50_ms' => $pick(0.50), 'p95_ms' => $pick(0.95), 'p99_ms' => $pick(0.99),
         'max_ms' => round($times[$n - 1], 3), 'mean_ms' => round(array_sum($times) / $n, 3)];
 }
@@ -309,23 +338,44 @@ function markdown(array $meta, array $results): string
     $md .= "- Records: " . number_format($meta['total']) . "; cold samples: {$meta['coldSamples']} new processes; OS cache "
         . ($meta['osCold'] ? 'purged before every cold sample' : 'warm (no purge)') . "\n";
     $md .= "- After each build every database file is read once (the OS file cache warm before the measurements)\n\n";
-    $md .= "| | " . implode(' | ', array_map(function ($s) use ($meta) { return number_format($s) . ' per shard (' . (int)ceil($meta['total'] / $s) . ' shards)'; }, array_keys($results))) . " |\n";
+    $md .= "| | " . implode(' | ', array_map(function ($s) use ($meta) {
+        return number_format($s) . ' per shard (' . (int)ceil($meta['total'] / $s) . ' shards)';
+    }, array_keys($results))) . " |\n";
     $md .= "|---|" . str_repeat('---|', count($results)) . "\n";
     $row = function ($label, callable $fn) use ($results) {
         return "| $label | " . implode(' | ', array_map($fn, $results)) . " |\n";
     };
-    $md .= $row('Bulk insert', function ($r) { return number_format($r['build']['insert_ms'] / 1000, 1) . ' s (' . number_format($r['build']['insert_rows_per_s']) . ' rows/s)'; });
-    $md .= $row('createFieldIndex', function ($r) { return number_format($r['build']['create_index_ms'] / 1000, 1) . ' s'; });
-    $md .= $row('Build peak memory', function ($r) { return $r['build']['peak_mib'] . ' MiB'; });
-    $md .= $row('Disk', function ($r) { return $r['disk']['mib'] . ' MiB, ' . $r['disk']['files'] . ' files'; });
+    $md .= $row('Bulk insert', function ($r) {
+        return number_format($r['build']['insert_ms'] / 1000, 1) . ' s (' . number_format($r['build']['insert_rows_per_s']) . ' rows/s)';
+    });
+    $md .= $row('createFieldIndex', function ($r) {
+        return number_format($r['build']['create_index_ms'] / 1000, 1) . ' s';
+    });
+    $md .= $row('Build peak memory', function ($r) {
+        return $r['build']['peak_mib'] . ' MiB';
+    });
+    $md .= $row('Disk', function ($r) {
+        return $r['disk']['mib'] . ' MiB, ' . $r['disk']['files'] . ' files';
+    });
     foreach (['key_lookup' => 'Warm key lookup', 'indexed_query_1000' => 'Warm indexed query (1000 results)', 'indexed_query_miss' => 'Warm indexed miss', 'update_by_key' => 'Warm update by key'] as $k => $label) {
-        $md .= $row($label . ' p50 / p95 / p99', function ($r) use ($k) { $s = $r['warm'][$k]; return "{$s['p50_ms']} / {$s['p95_ms']} / {$s['p99_ms']} ms (first {$s['first_ms']} ms)"; });
+        $md .= $row($label . ' p50 / p95 / p99', function ($r) use ($k) {
+            $s = $r['warm'][$k];
+            return "{$s['p50_ms']} / {$s['p95_ms']} / {$s['p99_ms']} ms (first {$s['first_ms']} ms)";
+        });
     }
-    $md .= $row('Warm process peak', function ($r) { return $r['warm']['peak_mib'] . ' MiB'; });
+    $md .= $row('Warm process peak', function ($r) {
+        return $r['warm']['peak_mib'] . ' MiB';
+    });
     foreach (['cold-key' => 'Cold key lookup', 'cold-group' => 'Cold indexed query (1000 results)'] as $k => $label) {
-        $md .= $row($label . ' p50 / p95 / p99', function ($r) use ($k) { $s = $r[$k]; return "{$s['p50_ms']} / {$s['p95_ms']} / {$s['p99_ms']} ms (peak {$s['peak_mib_max']} MiB)"; });
+        $md .= $row($label . ' p50 / p95 / p99', function ($r) use ($k) {
+            $s = $r[$k];
+            return "{$s['p50_ms']} / {$s['p95_ms']} / {$s['p99_ms']} ms (peak {$s['peak_mib_max']} MiB)";
+        });
     }
-    $md .= $row('384 MiB cache, indexed query p50 / p95 / p99', function ($r) { $s = $r['limited-384']; return "{$s['p50_ms']} / {$s['p95_ms']} / {$s['p99_ms']} ms (peak {$s['peak_mib']} MiB)"; });
+    $md .= $row('384 MiB cache, indexed query p50 / p95 / p99', function ($r) {
+        $s = $r['limited-384'];
+        return "{$s['p50_ms']} / {$s['p95_ms']} / {$s['p99_ms']} ms (peak {$s['peak_mib']} MiB)";
+    });
     foreach (['budget-512' => 'memory_limit 512M query process', 'budget-128' => 'memory_limit 128M (PHP default) query process'] as $k => $label) {
         $md .= $row($label, function ($r) use ($k) {
             $s = $r[$k];

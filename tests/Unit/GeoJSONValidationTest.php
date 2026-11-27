@@ -1,4 +1,5 @@
 <?php
+
 /**
  * GeoJSON Validation Unit Tests
  * Tests all GeoJSON geometry type validations
@@ -524,8 +525,11 @@ class GeoJSONValidationTest extends noneDBTestCase
         $this->assertInvalid(['type' => 'MultiPoint', 'coordinates' => [[0, 0], [200, 0]]], null, 'Longitude must be between -180 and 180');
         $this->assertInvalid(['type' => 'MultiLineString', 'coordinates' => [[[0, 0], [1, 1]], [[0, 0]]]], null);
         $this->assertInvalid(['type' => 'MultiLineString', 'coordinates' => [[[0, 0], [1, 1]], [[0, 0], [1, 95]]]], null, 'Latitude must be between -90 and 90');
-        $this->assertInvalid(['type' => 'MultiPolygon', 'coordinates' => [[[[0, 0], [1, 0], [1, 1], [0, 0]]], [[[0, 0], [1, 0], [1, 1], [0, 1]]]]], null,
-            'Ring 0 must be closed (first and last positions must be identical)');
+        $this->assertInvalid(
+            ['type' => 'MultiPolygon', 'coordinates' => [[[[0, 0], [1, 0], [1, 1], [0, 0]]], [[[0, 0], [1, 0], [1, 1], [0, 1]]]]],
+            null,
+            'Ring 0 must be closed (first and last positions must be identical)'
+        );
         $this->assertValid(['type' => 'MultiLineString', 'coordinates' => [[[0, 0], [1, 1]]]], 'MultiLineString');
 
         // "An empty collection is valid but has no location"
@@ -536,7 +540,10 @@ class GeoJSONValidationTest extends noneDBTestCase
         $this->assertInvalid(['type' => 'GeometryCollection', 'geometries' => 'x']);
         $this->assertInvalid(['type' => 'GeometryCollection', 'geometries' => [5]]);
         $this->assertInvalid(['type' => 'GeometryCollection', 'geometries' => ['Point']]);
-        $this->assertInvalid(['type' => 'GeometryCollection', 'geometries' => [['type' => 'GeometryCollection', 'geometries' => [['type' => 'Point', 'coordinates' => [0, 91]]]]]], null,
-            'Latitude must be between -90 and 90');
+        $this->assertInvalid(
+            ['type' => 'GeometryCollection', 'geometries' => [['type' => 'GeometryCollection', 'geometries' => [['type' => 'Point', 'coordinates' => [0, 91]]]]]],
+            null,
+            'Latitude must be between -90 and 90'
+        );
     }
 }

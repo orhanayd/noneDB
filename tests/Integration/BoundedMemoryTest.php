@@ -23,6 +23,11 @@ class BoundedMemoryTest extends RegressionTestCase
      * 20 MiB (compactions after a write over every segment) to hundreds of MiB (a write by filter).
      */
     private const BOUND = 10 * 1048576;
+    /**
+     * The start of a measurement in a child: memory in use, and the peak from here on (PHP 8.2+; 8.1 can't reset it). With
+     * opcache the compiled library is off the heap, so the peak of compiling it would otherwise count as the operation's
+     */
+    private const START = "gc_collect_cycles();\n\$base = memory_get_usage();\nif (function_exists('memory_reset_peak_usage')) {\n    memory_reset_peak_usage();\n}\n";
     /** Records of the one segment (and of the one shard) of the large cases: six batches */
     private const LARGE = 60000;
     /** Records per batch of a read over a segment (RecordIO::BATCH, docs/CONFIGURATION.md) */
@@ -67,7 +72,9 @@ class BoundedMemoryTest extends RegressionTestCase
         $live = array_fill(0, $n, true);
         $x = [];
         $z = [];
-        $v = function (int $i): int { return $i % 1000; };
+        $v = function (int $i): int {
+            return $i % 1000;
+        };
         $keysWhere = function (callable $match) use (&$live): array {
             $keys = [];
             foreach ($live as $key => $ignored) {
@@ -86,8 +93,12 @@ class BoundedMemoryTest extends RegressionTestCase
             }
             return $sum;
         };
-        $all = function (): bool { return true; };
-        $upper = function (int $i) use ($v): bool { return $v($i) >= 500; };
+        $all = function (): bool {
+            return true;
+        };
+        $upper = function (int $i) use ($v): bool {
+            return $v($i) >= 500;
+        };
 
         // Spatial answers by the test's own box check and distance
         $inBox = $keysWhere(function (int $i): bool {
@@ -104,14 +115,16 @@ class BoundedMemoryTest extends RegressionTestCase
         $within = $keysWhere(function (int $i): bool {
             return self::distance(10.05, 0.0, self::lon($i), self::lat($i)) <= 20000;
         });
-        $groups = array_map(function ($i) { return 'g' . $i; }, range(0, 49));
+        $groups = array_map(function ($i) {
+            return 'g' . $i;
+        }, range(0, 49));
 
         $ops = [
             // Facade reads
             ['count by a field without index', '$db->count("t", ["name" => "user12345"])', 1],
             ['count by an indexed field', '$db->count("t", ["g" => "g7"])', intdiv($n, 50)],
             ['sum', '$db->sum("t", "v")', $sumV($all)],
-            ['avg', '$db->avg("t", "v")', $sumV($all) / $n],
+            ['avg', '$db->avg("t", "v")', (float)($sumV($all) / $n)],
             ['min', '$db->min("t", "v")', 0],
             ['max', '$db->max("t", "v")', 999],
             ['distinct', '$db->distinct("t", "g")', $groups],
@@ -121,16 +134,20 @@ class BoundedMemoryTest extends RegressionTestCase
             ['exists (no match)', '$db->exists("t", ["name" => "nobody"])', false],
             ['like', 'array_column($db->like("t", "name", "^user9999\$"), "key")', [9999]],
             ['between (field without index)', 'array_column($db->between("t", "v", 5, 6, ["g" => "g5"]), "key")',
-                $keysWhere(function (int $i) use ($v): bool { return $v($i) === 5; })],
+                $keysWhere(function (int $i) use ($v): bool {
+                    return $v($i) === 5;
+                })],
             ['between (indexed field)', 'array_column($db->between("t", "g", "g10", "g10", ["v" => 10]), "key")',
-                $keysWhere(function (int $i) use ($v): bool { return $v($i) === 10; })],
+                $keysWhere(function (int $i) use ($v): bool {
+                    return $v($i) === 10;
+                })],
             ['getShardInfo', '$db->getShardInfo("t")["totalRecords"]', $n],
             ['getIndexInfo', '$db->getIndexInfo("t")["totalRecords"]', $n],
             ['checkIntegrity', '$db->checkIntegrity("t")["ok"]', true],
             // Query builder reads
             ['query count', '$db->query("t")->where(["v" => ["\$gte" => 500]])->count()', intdiv($n, 2)],
-            ['query sum', '$db->query("t")->where(["v" => ["\$gte" => 500]])->sum("v")', (float)$sumV($upper)],
-            ['query avg', '$db->query("t")->where(["v" => ["\$gte" => 500]])->avg("v")', $sumV($upper) / ($n / 2)],
+            ['query sum', '$db->query("t")->where(["v" => ["\$gte" => 500]])->sum("v")', $sumV($upper)],
+            ['query avg', '$db->query("t")->where(["v" => ["\$gte" => 500]])->avg("v")', (float)($sumV($upper) / ($n / 2))],
             ['query min', '$db->query("t")->where(["v" => ["\$gte" => 500]])->min("v")', 500],
             ['query max', '$db->query("t")->where(["v" => ["\$gte" => 500]])->max("v")', 999],
             ['query distinct', '$db->query("t")->where(["v" => ["\$gte" => 0]])->distinct("g")', $groups],
@@ -164,22 +181,32 @@ class BoundedMemoryTest extends RegressionTestCase
             }
             return $count;
         };
-        $ops[] = ['update by filter', '$db->update("t", [["g" => "g7"], ["set" => ["x" => 1]]])["n"]', $mark($x, function (int $i): bool { return $i % 50 === 7; })];
+        $ops[] = ['update by filter', '$db->update("t", [["g" => "g7"], ["set" => ["x" => 1]]])["n"]', $mark($x, function (int $i): bool {
+            return $i % 50 === 7;
+        })];
         $ops[] = ['update all', '$db->update("t", [[], ["set" => ["y" => 2]]])["n"]', count($live)];
         // Every other key, none deleted yet: a key list longer than a batch in one segment
         $ops[] = ['update by a key list', '$db->update("t", [["key" => range(0, ' . ($n - 1) . ', 2)], ["set" => ["k" => 1]]])["n"]', intdiv($n + 1, 2)];
         $ops[] = ['query update', '$db->query("t")->where(["v" => ["\$gte" => 500]])->update(["z" => 3])["n"]', $mark($z, $upper)];
         $ops[] = ['query removeFields', '$db->query("t")->where(["v" => ["\$lt" => 100]])->removeFields(["name"])',
-            ['n' => count($keysWhere(function (int $i) use ($v): bool { return $v($i) < 100; })), 'fields_removed' => ['name']]];
-        $ops[] = ['delete by filter', '$db->delete("t", ["g" => "g8"])["n"]', $remove(function (int $i): bool { return $i % 50 === 8; })];
-        $ops[] = ['query delete', '$db->query("t")->where(["v" => ["\$gte" => 990]])->delete()["n"]', $remove(function (int $i) use ($v): bool { return $v($i) >= 990; })];
+            ['n' => count($keysWhere(function (int $i) use ($v): bool {
+                return $v($i) < 100;
+            })), 'fields_removed' => ['name']]];
+        $ops[] = ['delete by filter', '$db->delete("t", ["g" => "g8"])["n"]', $remove(function (int $i): bool {
+            return $i % 50 === 8;
+        })];
+        $ops[] = ['query delete', '$db->query("t")->where(["v" => ["\$gte" => 990]])->delete()["n"]', $remove(function (int $i) use ($v): bool {
+            return $v($i) >= 990;
+        })];
         $ops[] = ['count after the writes', '[$db->count("t", ["x" => 1]), $db->count("t", ["y" => 2]), $db->count("t", ["z" => 3]), $db->count("t")]',
             [count($x), count($live), count($z), count($live)]];
 
         // Maintenance over every segment
         $ops[] = ['createFieldIndex', '(function($r){ return [$r["success"], $r["indexed"]]; })($db->createFieldIndex("t", "v"))', [true, count($live)]];
         // Many index candidates (v >= 100: nine records in ten), one match: what is held is the reading, not the answer
-        $one = function (int $i) use ($v): bool { return $i === 12345 && $v($i) >= 100; };
+        $one = function (int $i) use ($v): bool {
+            return $i === 12345 && $v($i) >= 100;
+        };
         $ops[] = ['query count by an indexed range', '$db->query("t")->where(["v" => ["\$gte" => 100], "name" => "user12345"])->count()', count($keysWhere($one))];
         $ops[] = ['between by an indexed range', 'array_column($db->between("t", "v", 100, 999, ["name" => "user12345"]), "key")', $keysWhere($one)];
         $ops[] = ['rebuildFieldIndex', '$db->rebuildFieldIndex("t", "g")["success"]', true];
@@ -213,6 +240,7 @@ class BoundedMemoryTest extends RegressionTestCase
      */
     public function operationsOverManySegmentsHoldOneSegmentAtATime(): void
     {
+        $this->withoutCacheCheck('measures the memory of the process: the check\'s own would be in it');
         $config = ['shardSize' => self::SHARD];
         $db = $this->db($config);
         $batch = [];
@@ -251,7 +279,9 @@ class BoundedMemoryTest extends RegressionTestCase
         $config = ['shardingEnabled' => false];
         $db = $this->db($config);
         for ($from = 0; $from < self::LARGE; $from += 10000) {
-            $db->insert('t', array_map(function ($i) { return self::record($i); }, range($from, $from + 9999)));
+            $db->insert('t', array_map(function ($i) {
+                return self::record($i);
+            }, range($from, $from + 9999)));
         }
         $this->assertTrue($db->createFieldIndex('t', 'g')['success']);
         $this->assertTrue($db->createSpatialIndex('t', 'loc')['success']);
@@ -281,7 +311,9 @@ class BoundedMemoryTest extends RegressionTestCase
         $config = ['shardingEnabled' => false];
         $db = $this->db($config);
         for ($from = 0; $from < self::LARGE; $from += 10000) {
-            $db->insert('t', array_map(function ($i) { return self::record($i); }, range($from, $from + 9999)));
+            $db->insert('t', array_map(function ($i) {
+                return self::record($i);
+            }, range($from, $from + 9999)));
         }
         unset($db);
         \noneDB::clearStaticCache();
@@ -296,7 +328,7 @@ class BoundedMemoryTest extends RegressionTestCase
         ];
         foreach ($steps as $name => [$code, $answer, $bound]) {
             $body = '$db = ' . $this->childDb($config + ['cacheMemoryLimit' => self::CACHE]) . ";\n"
-                . "gc_collect_cycles();\n\$base = memory_get_usage();\n"
+                . self::START
                 . "\$r = $code;\n"
                 . 'echo json_encode([$r, memory_get_peak_usage() - $base]), "\n";';
             $line = json_decode($this->runChild($body), true);
@@ -312,10 +344,14 @@ class BoundedMemoryTest extends RegressionTestCase
      */
     private static function batchBytes(): int
     {
-        $json = array_map(function ($i) { return json_encode(self::record($i)); }, range(0, self::BATCH - 1));
+        $json = array_map(function ($i) {
+            return json_encode(self::record($i));
+        }, range(0, self::BATCH - 1));
         gc_collect_cycles();
         $before = memory_get_usage();
-        $decoded = array_map(function ($line) { return json_decode($line, true); }, $json);
+        $decoded = array_map(function ($line) {
+            return json_decode($line, true);
+        }, $json);
         $bytes = memory_get_usage() - $before;
         unset($decoded);
         return $bytes;
@@ -335,7 +371,9 @@ class BoundedMemoryTest extends RegressionTestCase
         $config = ['shardSize' => $n, 'shardingEnabled' => false];
         $db = $this->db($config);
         for ($from = 0; $from < $n; $from += 10000) {
-            $db->insert('t', array_map(function ($i) { return self::record($i); }, range($from, $from + 9999)));
+            $db->insert('t', array_map(function ($i) {
+                return self::record($i);
+            }, range($from, $from + 9999)));
         }
         $this->assertTrue($db->createFieldIndex('t', 'g')['success']);
         unset($db);
@@ -349,7 +387,7 @@ class BoundedMemoryTest extends RegressionTestCase
         $this->assertGreaterThan($bound, $n / self::BATCH * $batch + $bytes + $n * self::PER_KEY, 'holding the shard is above the bound');
 
         $body = '$db = ' . $this->childDb($config + ['cacheMemoryLimit' => self::CACHE]) . ";\n"
-            . "gc_collect_cycles();\n\$base = memory_get_usage();\n"
+            . self::START
             . '$r = $db->convertToSharded("t");' . "\n"
             . 'echo json_encode([$r, memory_get_peak_usage() - $base, $db->getShardInfo("t")]), "\n";';
         $line = json_decode($this->runChild($body), true);
@@ -391,21 +429,40 @@ class BoundedMemoryTest extends RegressionTestCase
     }
 
 
+    /** @return array<string, array{bool}> The process that switches: without and with opcache */
+    public function processes(): array
+    {
+        return ['without opcache' => [false], 'with opcache' => [true]];
+    }
+
     /**
      * @test The switch to the sharded layout (a generation switch, STORAGE_FORMAT.md §5.2) reads and writes one
      * shard's records at a time: 60 000 records imported into one segment switch to 60 shards within the bound.
      * Each shard comes with its key-index checkpoint, covering the whole file. The records, the field index and the
-     * next key come through.
+     * next key come through. The same with opcache on in the process that switches (the usual setup of a web SAPI):
+     * opcache moves the compiled library off the heap, so the start no longer holds it, and the peak of compiling it
+     * must not count as the switch's (memory_reset_peak_usage(), PHP 8.2+).
      * @runInSeparateProcess
      * @preserveGlobalState disabled
+     * @dataProvider processes
      */
-    public function theSwitchToShardsHoldsOneShardAtATime(): void
+    public function theSwitchToShardsHoldsOneShardAtATime(bool $opcache): void
     {
+        // (without: opcache off whatever the ini says, so the data set is what its name says)
+        $flags = $opcache ? $this->opcacheFlags() : ['-d', 'opcache.enable_cli=0'];
+        if ($opcache && $flags === []) {
+            $this->markTestSkipped('this PHP has no opcache');
+        }
+        if ($opcache && !function_exists('memory_reset_peak_usage')) {
+            $this->markTestSkipped('PHP 8.1 has no memory_reset_peak_usage(): the peak of compiling the library counts');
+        }
         $n = 60000;
         $config = ['shardSize' => 1000, 'shardingEnabled' => false];
         $db = $this->db($config);
         for ($from = 0; $from < $n; $from += 10000) {
-            $db->insert('t', array_map(function ($i) { return self::record($i); }, range($from, $from + 9999)));
+            $db->insert('t', array_map(function ($i) {
+                return self::record($i);
+            }, range($from, $from + 9999)));
         }
         $db->delete('t', ['key' => [7, $n - 1]]); // the highest key deleted: the switch must keep it used
         $this->assertTrue($db->createFieldIndex('t', 'g')['success']);
@@ -414,10 +471,10 @@ class BoundedMemoryTest extends RegressionTestCase
         \noneDB::clearStaticCache();
 
         $body = '$db = ' . $this->childDb($config + ['cacheMemoryLimit' => self::CACHE]) . ";\n"
-            . "gc_collect_cycles();\n\$base = memory_get_usage();\n"
+            . self::START
             . '$r = $db->convertToSharded("t");' . "\n"
             . 'echo json_encode([$r, memory_get_peak_usage() - $base, $db->getShardInfo("t")]), "\n";';
-        $output = $this->runChild($body);
+        $output = $this->runChild($body, [], $flags);
         $line = json_decode($output, true);
         $this->assertIsArray($line, $output);
         [$result, $peak, $info] = $line;
@@ -431,7 +488,9 @@ class BoundedMemoryTest extends RegressionTestCase
         }
 
         $db = $this->db($config);
-        $expected = array_values(array_filter(range(7, $n - 1, 50), function ($k) use ($n) { return $k !== 7 && $k !== $n - 1; }));
+        $expected = array_values(array_filter(range(7, $n - 1, 50), function ($k) use ($n) {
+            return $k !== 7 && $k !== $n - 1;
+        }));
         $this->assertSame($expected, array_column($db->find('t', ['g' => 'g7']), 'key'), 'the field index, per shard');
         $this->assertSame(self::record(12345)['name'], $db->find('t', ['key' => 12345])[0]['name']);
         $this->assertTrue($db->checkIntegrity('t')['ok']);

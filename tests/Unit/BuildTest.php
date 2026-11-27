@@ -111,8 +111,10 @@ class BuildTest extends TestCase
     public function noneDBphpIsTheBuildOfSrc(): void
     {
         $build = nonedb_build(self::root());
-        $this->assertTrue($build['code'] === file_get_contents(self::root() . '/noneDB.php'),
-            'noneDB.php differs from the build of src/: run php tools/build.php');
+        $this->assertTrue(
+            $build['code'] === file_get_contents(self::root() . '/noneDB.php'),
+            'noneDB.php differs from the build of src/: run php tools/build.php'
+        );
     }
 
     /** @test */
@@ -170,23 +172,41 @@ class BuildTest extends TestCase
     public function malformedModulesAreRejected(): void
     {
         $cases = [
-            'CR line ends' => function (string $s) { return str_replace("\n", "\r\n", $s); },
-            'wrong trait name' => function (string $s) { return str_replace('trait noneDBQuery_Chain {', 'trait noneDBQuery_Other {', $s); },
-            'text before the trait' => function (string $s) { return str_replace("trait noneDBQuery_Chain {", "\$x = 1;\ntrait noneDBQuery_Chain {", $s); },
-            'unbalanced braces' => function (string $s) { return preg_replace('/\}\n\z/', "}\n}\n", $s); },
-            'syntax error' => function (string $s) { return str_replace('public function where(', 'public function where(,', $s); },
-            'a class in a body' => function (string $s) { return preg_replace('/\}\n\z/', "}\n}\nclass Extra {\n}\n", $s); },
+            'CR line ends' => function (string $s) {
+                return str_replace("\n", "\r\n", $s);
+            },
+            'wrong trait name' => function (string $s) {
+                return str_replace("trait noneDBQuery_Chain\n", "trait noneDBQuery_Other\n", $s);
+            },
+            'text before the trait' => function (string $s) {
+                return str_replace("trait noneDBQuery_Chain\n", "\$x = 1;\ntrait noneDBQuery_Chain\n", $s);
+            },
+            'unbalanced braces' => function (string $s) {
+                return preg_replace('/\}\n\z/', "}\n}\n", $s);
+            },
+            'syntax error' => function (string $s) {
+                return str_replace('public function where(', 'public function where(,', $s);
+            },
+            'a class in a body' => function (string $s) {
+                return preg_replace('/\}\n\z/', "}\n}\nclass Extra {\n}\n", $s);
+            },
         ];
         foreach ($cases as $name => $mutate) {
             $dir = $this->copyOfSrc();
             $file = "$dir/src/noneDBQuery/Chain.php";
-            file_put_contents($file, $mutate((string)file_get_contents($file)));
+            $before = (string)file_get_contents($file);
+            $after = $mutate($before);
+            $this->assertNotSame($before, $after, "$name: the mutation applies");
+            file_put_contents($file, $after);
+            // fail() outside the try: PHPUnit's failure is a RuntimeException too, and the catch would take it
+            $refused = null;
             try {
                 nonedb_build($dir);
-                $this->fail("$name: accepted");
             } catch (\RuntimeException $e) {
-                $this->assertNotSame('', $e->getMessage(), $name);
+                $refused = $e;
             }
+            $this->assertNotNull($refused, "$name: accepted");
+            $this->assertNotSame('', $refused->getMessage(), $name);
         }
         $dir = $this->copyOfSrc();
         unlink("$dir/src/noneDBQuery/Chain.php");
@@ -198,13 +218,27 @@ class BuildTest extends TestCase
     public function malformedClassFilesAreRejected(): void
     {
         $cases = [
-            'CR line ends' => function (string $s) { return str_replace("\n", "\r\n", $s); },
-            'another namespace' => function (string $s) { return str_replace('namespace noneDB\\Internal\\Query;', 'namespace Other;', $s); },
-            'no namespace' => function (string $s) { return str_replace("namespace noneDB\\Internal\\Query;\n", '', $s); },
-            'class named otherwise' => function (string $s) { return str_replace('final class Planner {', 'final class Planned {', $s); },
-            'a second class' => function (string $s) { return $s . "class Extra {\n}\n"; },
-            'a trait' => function (string $s) { return $s . "trait Extra {\n}\n"; },
-            'syntax error' => function (string $s) { return preg_replace('/public function (\w+)\(/', 'public function $1(,', $s, 1); },
+            'CR line ends' => function (string $s) {
+                return str_replace("\n", "\r\n", $s);
+            },
+            'another namespace' => function (string $s) {
+                return str_replace('namespace noneDB\\Internal\\Query;', 'namespace Other;', $s);
+            },
+            'no namespace' => function (string $s) {
+                return str_replace("namespace noneDB\\Internal\\Query;\n", '', $s);
+            },
+            'class named otherwise' => function (string $s) {
+                return str_replace("final class Planner\n", "final class Planned\n", $s);
+            },
+            'a second class' => function (string $s) {
+                return $s . "class Extra {\n}\n";
+            },
+            'a trait' => function (string $s) {
+                return $s . "trait Extra {\n}\n";
+            },
+            'syntax error' => function (string $s) {
+                return preg_replace('/public function (\w+)\(/', 'public function $1(,', $s, 1);
+            },
         ];
         foreach ($cases as $name => $mutate) {
             $dir = $this->copyOfSrc();
@@ -213,12 +247,14 @@ class BuildTest extends TestCase
             $after = $mutate($before);
             $this->assertNotSame($before, $after, "$name: the mutation applies");
             file_put_contents($file, $after);
+            $refused = null;
             try {
                 nonedb_build($dir);
-                $this->fail("$name: accepted");
             } catch (\RuntimeException $e) {
-                $this->assertNotSame('', $e->getMessage(), $name);
+                $refused = $e;
             }
+            $this->assertNotNull($refused, "$name: accepted");
+            $this->assertNotSame('', $refused->getMessage(), $name);
         }
         $dir = $this->copyOfSrc();
         unlink("$dir/src/Internal/Query/Planner.php");

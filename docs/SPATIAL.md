@@ -2,7 +2,7 @@
 
 GeoJSON geometries, the R-tree spatial index and spatial queries in noneDB.
 
-Geospatial indexes and queries of noneDB 4.0.0. The examples run in order (CI runs them).
+Geospatial indexes and queries of noneDB 4.1.0. The examples run in order (CI runs them).
 
 ---
 
@@ -39,6 +39,9 @@ Geospatial indexes and queries of noneDB 4.0.0. The examples run in order (CI ru
 
 Create an R-tree spatial index on a geometry field. A missing database is created when `autoCreateDB`
 is on. Field names may contain any characters (`home-loc`, `konum.ev`); `''` and `key` are rejected.
+A spatial field is a top-level field of that very name: `konum.ev` is the field named `konum.ev`, not a path into
+`konum` (filters, `sort()` and field indexes read dotted names as paths: [QUERY.md](QUERY.md#field-paths)). Keep
+geometries at the top level of the record.
 
 ```php
 $db = new noneDB();

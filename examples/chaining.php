@@ -1,4 +1,5 @@
 <?php
+
 /**
  * noneDB - Method Chaining (Fluent Interface) Example
  *
@@ -172,7 +173,7 @@ for ($page = 1; $page <= $totalPages; $page++) {
         ->get();
 
     echo "   Page $page: ";
-    $names = array_map(fn($u) => $u['name'], $users);
+    $names = array_map(fn ($u) => $u['name'], $users);
     echo implode(", ", $names) . "\n";
 }
 

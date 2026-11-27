@@ -167,8 +167,11 @@ class MigrationRulesTest extends MigrationTestCase
         $this->assertSame(2, $report['databases']['users']['buffered']);
         $this->assertSame(2, $report['databases']['users']['notCarried']['buffer lines that are not a record']);
         $this->migrate($dir);
-        $this->assertSame([0 => ['n' => 'a', 'key' => 0], 1 => ['n' => 'x', 'key' => 1], 2 => ['n' => 'y', 'key' => 2]],
-            $this->v4Records($this->v4($dir), 'users'), 'a "key" member of a buffered record is replaced by the assigned key');
+        $this->assertSame(
+            [0 => ['n' => 'a', 'key' => 0], 1 => ['n' => 'x', 'key' => 1], 2 => ['n' => 'y', 'key' => 2]],
+            $this->v4Records($this->v4($dir), 'users'),
+            'a "key" member of a buffered record is replaced by the assigned key'
+        );
     }
 
     /** @test §4.2: a shard with more entries than the meta's shard size, or a meta with a repeated shard id, stops */
@@ -177,7 +180,9 @@ class MigrationRulesTest extends MigrationTestCase
         $dir = $this->testDbDir . 'r/';
         $meta = function (array $ids) {
             return json_encode(['version' => 1, 'shardSize' => 2, 'totalRecords' => 3, 'deletedCount' => 0, 'nextKey' => 3,
-                'shards' => array_map(function ($id) { return ['id' => $id, 'file' => "_s$id", 'count' => 1, 'deleted' => 0]; }, $ids)]);
+                'shards' => array_map(function ($id) {
+                    return ['id' => $id, 'file' => "_s$id", 'count' => 1, 'deleted' => 0];
+                }, $ids)]);
         };
         $this->old($dir, 'users', ['.nonedb.meta' => $meta([0]), '_s0.nonedb' => '{"data":[{"n":1},{"n":2},{"n":3}]}']);
         $this->assertStringContainsString('more entries', $this->dryRun($dir)[1]['databases']['users']['reasons'][0]);

@@ -52,7 +52,9 @@ class FieldIndexFormatTest extends RegressionTestCase
             }
         }
         ksort($map, SORT_STRING);
-        return array_map(function ($keys) { return count($keys) === 1 ? $keys[0] : $keys; }, $map);
+        return array_map(function ($keys) {
+            return count($keys) === 1 ? $keys[0] : $keys;
+        }, $map);
     }
 
     private function crcBefore(string $file, int $s): string
@@ -116,7 +118,9 @@ class FieldIndexFormatTest extends RegressionTestCase
                 // Every shard holds the 40 values: 2048 bits (the smallest power of two of at least 1280)
                 [$global, $filters] = $this->readGlobalFieldFile($this->dbPath('fd', 'gfx', 'c'));
                 $this->assertSame(2048, $global['bits']);
-                $filter = $this->shardFilter(array_map(function ($v) { return 'c' . $v . str_repeat('-', 2500); }, range(0, 39)), 2048);
+                $filter = $this->shardFilter(array_map(function ($v) {
+                    return 'c' . $v . str_repeat('-', 2500);
+                }, range(0, 39)), 2048);
                 $this->assertSame(array_fill(0, 4, $filter), $filters);
             }
             foreach ([0, 17, 39] as $v) {
@@ -131,6 +135,7 @@ class FieldIndexFormatTest extends RegressionTestCase
      */
     public function wholeReadsAndDropsLeaveNoGarbageCycles(): void
     {
+        $this->withoutCacheCheck('counts the garbage cycles of the process: the check\'s own would be among them');
         $db = $this->db(['shardSize' => 500, 'cacheMemoryLimit' => 0]);
         $rows = [];
         for ($i = 0; $i < 3000; $i++) {
@@ -186,7 +191,9 @@ class FieldIndexFormatTest extends RegressionTestCase
     {
         $db = $this->db(['shardingEnabled' => false]);
         for ($start = 0; $start < 14000; $start += 2000) { // in batches: the suite's memory
-            $db->insert('fn', array_map(function ($i) { return ['c' => 'c' . ($i % 10)]; }, range($start, $start + 1999)));
+            $db->insert('fn', array_map(function ($i) {
+                return ['c' => 'c' . ($i % 10)];
+            }, range($start, $start + 1999)));
         }
         $db->createFieldIndex('fn', 'c');
         clearstatcache();
@@ -247,7 +254,9 @@ class FieldIndexFormatTest extends RegressionTestCase
         // entries (a file below 64 KiB): the rent-or-buy rule of larger files would wait for 50 operations
         $this->cleanTestDirectory();
         $db = $this->db(['shardingEnabled' => false, 'cacheMemoryLimit' => 0]);
-        $db->insert('fc', array_map(function ($i) { return ['c' => 'v' . $i]; }, range(0, 999)));
+        $db->insert('fc', array_map(function ($i) {
+            return ['c' => 'v' . $i];
+        }, range(0, 999)));
         $db->createFieldIndex('fc', 'c');
         $fx = $this->dbPath('fc', 'fx', 'c');
         clearstatcache();
@@ -293,13 +302,17 @@ class FieldIndexFormatTest extends RegressionTestCase
         // The largest shard holds 41 values: 2048 bits (the smallest power of two of at least 1312); 3 shards: 8 wide
         $this->assertSame([1, 41, 41], array_map('count', $ids));
         $this->assertSame([2048, 8], [$header['bits'], $header['width']]);
-        $this->assertSame(array_map(function ($shardIds) { return $this->shardFilterOfIds($shardIds, 2048); }, $ids), $filters);
+        $this->assertSame(array_map(function ($shardIds) {
+            return $this->shardFilterOfIds($shardIds, 2048);
+        }, $ids), $filters);
 
         // A lookup skips the shards whose filter rules the value out
         \noneDB::clearStaticCache();
         $db = $this->db(['shardSize' => 500]);
         $this->assertSame(500, count($db->find('fg', ['g' => 'only0'])));
-        $expected = array_map(function ($filter) { return $this->filterMayHold($filter, 'only0') ? 'index' : 'skip'; }, $filters);
+        $expected = array_map(function ($filter) {
+            return $this->filterMayHold($filter, 'only0') ? 'index' : 'skip';
+        }, $filters);
         $this->assertSame(['index', 'skip', 'skip'], $expected, 'precondition: no other filter answers "may" for it');
         $this->assertSame($expected, array_column($db->query('fg')->where(['g' => 'only0'])->explain()['plan'], 'access'));
     }
@@ -314,7 +327,9 @@ class FieldIndexFormatTest extends RegressionTestCase
                 $raw[$at] = chr(ord($raw[$at]) ^ 0x10);
                 file_put_contents($fx, $raw);
             },
-            'cut body' => function (string $fx) { file_put_contents($fx, substr(file_get_contents($fx), 0, -100)); },
+            'cut body' => function (string $fx) {
+                file_put_contents($fx, substr(file_get_contents($fx), 0, -100));
+            },
             'a body of JSON, no pages' => function (string $fx) {
                 [$header, $map] = $this->readFieldIndexFile($fx);
                 unset($header['pg']);
@@ -387,7 +402,9 @@ class FieldIndexFormatTest extends RegressionTestCase
     {
         $config = ['shardSize' => 10];
         $db = $this->db($config);
-        $db->insert('sf', array_map(function ($n) { return ['g' => 'g' . intdiv($n, 10)]; }, range(0, 39)));
+        $db->insert('sf', array_map(function ($n) {
+            return ['g' => 'g' . intdiv($n, 10)];
+        }, range(0, 39)));
         $db->createFieldIndex('sf', 'g');
         $this->assertSame(1, $this->db($config + ['fieldIndexEnabled' => false])->update('sf', [['key' => 25], ['set' => ['g' => 'new']]])['n']);
         unlink($this->dbPath('sf', 'fx', 'g', 2));
@@ -416,7 +433,9 @@ class FieldIndexFormatTest extends RegressionTestCase
     {
         $config = ['shardSize' => 100, 'autoCompactThreshold' => 1000]; // no compaction: it would replace shard 1's data
         $db = $this->db($config);
-        $db->insert('ud', array_map(function ($n) { return ['g' => 'g' . ($n % 7)]; }, range(0, 299)));
+        $db->insert('ud', array_map(function ($n) {
+            return ['g' => 'g' . ($n % 7)];
+        }, range(0, 299)));
         $db->createFieldIndex('ud', 'g');
         $gfx = $this->dbPath('ud', 'gfx', 'g');
         [$header] = $this->readGlobalFieldFile($gfx);
@@ -451,7 +470,9 @@ class FieldIndexFormatTest extends RegressionTestCase
             $this->cleanTestDirectory();
             $config = ['shardSize' => 100, 'autoCompactThreshold' => 1000]; // no compaction: it would replace shard 1's data
             $db = $this->db($config);
-            $db->insert('uc', array_map(function ($n) { return ['g' => 'g' . ($n % 7) . '-' . intdiv($n, 100)]; }, range(0, 100 * $shards - 1)));
+            $db->insert('uc', array_map(function ($n) {
+                return ['g' => 'g' . ($n % 7) . '-' . intdiv($n, 100)];
+            }, range(0, 100 * $shards - 1)));
             $db->createFieldIndex('uc', 'g');
             $gfx = $this->dbPath('uc', 'gfx', 'g');
             [$header, $before] = $this->readGlobalFieldFile($gfx);
@@ -493,12 +514,15 @@ class FieldIndexFormatTest extends RegressionTestCase
      */
     public function aCheckpointBuildsOnlyWhatTheDataChanged(): void
     {
+        $this->withoutCacheCheck('puts a field index with a value no record has in place, to see that its body is not taken for the process\'s own');
         foreach (['single layout' => ['shardingEnabled' => false], 'sharded' => ['shardSize' => 500]] as $label => $config) {
             $this->cleanTestDirectory();
             $config += ['autoCompactThreshold' => 1000]; // no compaction: it would make every index again
             $sharded = isset($config['shardSize']);
             $db = $this->db($config);
-            $db->insert('cb', array_map(function ($n) { return ['g' => 'g' . ($n % 7), 'pad' => '']; }, range(0, 999)));
+            $db->insert('cb', array_map(function ($n) {
+                return ['g' => 'g' . ($n % 7), 'pad' => ''];
+            }, range(0, 999)));
             $db->createFieldIndex('cb', 'g');
             $shard = $sharded ? 0 : null;
             $fx = $this->dbPath('cb', 'fx', 'g', $shard);
@@ -507,21 +531,37 @@ class FieldIndexFormatTest extends RegressionTestCase
             \noneDB::clearStaticCache();
             $db = $this->db($config);
             $this->assertSame(range(3, 999, 7), $db->getKeysFromFieldIndex('cb', 'g', 'g3'), "$label: this process uses the index");
-            $update = function (array $keys, array $set) use ($db) { return $db->update('cb', [['key' => $keys], ['set' => $set]])['n']; };
-            $every = function (int $from, int $to, int $value) { return array_values(array_filter(range($from, $to), function ($k) use ($value) { return $k % 7 === $value; })); };
+            $update = function (array $keys, array $set) use ($db) {
+                return $db->update('cb', [['key' => $keys], ['set' => $set]])['n'];
+            };
+            $every = function (int $from, int $to, int $value) {
+                return array_values(array_filter(range($from, $to), function ($k) use ($value) {
+                    return $k % 7 === $value;
+                }));
+            };
             $last = $sharded ? 499 : 999; // the segment's keys: shard 0, or the whole database
             // Each phase writes more than 64 KiB into the segment in one session: [write, records written, bodies built, filters built]
             $phases = [
                 // every line keeps its key's value: the same buckets, the same keys
-                'another field' => [function () use ($update) { return $update(range(0, 99), ['pad' => str_repeat('x', 1000)]); }, 100, 0, 0],
+                'another field' => [function () use ($update) {
+                    return $update(range(0, 99), ['pad' => str_repeat('x', 1000)]);
+                }, 100, 0, 0],
                 // keys of g1 to g2, g1 keeps keys: the same buckets, other keys
-                'keys moved' => [function () use ($update, $every) { return $update($every(100, 299, 1), ['g' => 'g2', 'pad' => str_repeat('y', 3000)]); }, 28, 1, 0],
+                'keys moved' => [function () use ($update, $every) {
+                    return $update($every(100, 299, 1), ['g' => 'g2', 'pad' => str_repeat('y', 3000)]);
+                }, 28, 1, 0],
                 // a value no record had: a new bucket
-                'a new value' => [function () use ($update) { return $update(range(400, 419), ['g' => 'new', 'pad' => str_repeat('z', 4000)]); }, 20, 1, 1],
+                'a new value' => [function () use ($update) {
+                    return $update(range(400, 419), ['g' => 'new', 'pad' => str_repeat('z', 4000)]);
+                }, 20, 1, 1],
                 // keys leave their buckets, every bucket keeps others: no key added
-                'a field removed' => [function () use ($db) { return $db->query('cb')->where(['key' => range(0, 69)])->removeFields(['g'])['n']; }, 70, 1, 0],
+                'a field removed' => [function () use ($db) {
+                    return $db->query('cb')->where(['key' => range(0, 69)])->removeFields(['g'])['n'];
+                }, 70, 1, 0],
                 // the same buckets as the file the last phase wrote
-                'another field again' => [function () use ($update) { return $update(range(300, 399), ['pad' => str_repeat('w', 1000)]); }, 100, 0, 0],
+                'another field again' => [function () use ($update) {
+                    return $update(range(300, 399), ['pad' => str_repeat('w', 1000)]);
+                }, 100, 0, 0],
                 // another valid file put in its place (with a value no record has): its body is not the process's
                 'a file replaced behind it' => [function () use ($update, $fx) {
                     [$header, $map] = $this->readFieldIndexFile($fx);
@@ -529,7 +569,9 @@ class FieldIndexFormatTest extends RegressionTestCase
                     return $update(range(0, 99), ['pad' => str_repeat('u', 1000)]);
                 }, 100, 1, 0],
                 // the last keys of g5 to g6: one bucket less, none new
-                'a value emptied' => [function () use ($update, $every, $last) { return $update($every(70, $last, 5), ['g' => 'g6', 'pad' => str_repeat('v', 1200)]); },
+                'a value emptied' => [function () use ($update, $every, $last) {
+                    return $update($every(70, $last, 5), ['g' => 'g6', 'pad' => str_repeat('v', 1200)]);
+                },
                     count($every(70, $last, 5)), 1, 1],
             ];
             foreach ($phases as $phase => [$write, $written, $bodies, $filters]) {
@@ -547,7 +589,9 @@ class FieldIndexFormatTest extends RegressionTestCase
                 $built = Testing::get('indexStats');
                 $this->assertSame($bodies, $built['bodiesBuilt'] - $stats['bodiesBuilt'], "$label, $phase: bodies built");
                 if ($bodies === 0) {
-                    $body = function (string $file) { return substr($file, strpos($file, "\n") + 1); };
+                    $body = function (string $file) {
+                        return substr($file, strpos($file, "\n") + 1);
+                    };
                     $this->assertSame($body($raw), $body((string)file_get_contents($fx)), "$label, $phase: the old body");
                     $this->assertSame([$before['pg'], $before['c'], $before['n']], [$after['pg'], $after['c'], $after['n']], "$label, $phase");
                 }
@@ -582,15 +626,21 @@ class FieldIndexFormatTest extends RegressionTestCase
             $rows[] = ['u' => sprintf('s%d-%d', intdiv($i, 1000), $i % 10)]; // shards 0-3, ten values each
         }
         $db->insert('rp', $rows);
-        $line = function ($prefix, $i) { return ['u' => sprintf('%s%04d', $prefix, $i), 'pad' => str_repeat('x', 120)]; };
-        $db->insert('rp', array_map(function ($i) use ($line) { return $line('b', $i); }, range(0, 7))); // shard 4
+        $line = function ($prefix, $i) {
+            return ['u' => sprintf('%s%04d', $prefix, $i), 'pad' => str_repeat('x', 120)];
+        };
+        $db->insert('rp', array_map(function ($i) use ($line) {
+            return $line('b', $i);
+        }, range(0, 7))); // shard 4
         $db->createFieldIndex('rp', 'u');
         $gfx = $this->dbPath('rp', 'gfx', 'u');
         [$old] = $this->readGlobalFieldFile($gfx);
         $this->assertSame(512, $old['bits'], 'precondition: ten values in the largest shard');
         // A writer that never reads (no index loaded) appends more than 64 KiB to shard 4
         \noneDB::clearStaticCache();
-        $this->db($config)->insert('rp', array_map(function ($i) use ($line) { return $line('a', $i); }, range(0, 499)));
+        $this->db($config)->insert('rp', array_map(function ($i) use ($line) {
+            return $line('a', $i);
+        }, range(0, 499)));
         $this->assertSame($old['w'], $this->readGlobalFieldFile($gfx)[0]['w'], 'precondition: the writer left the global file');
 
         // This process reads the global header. Its cache limit leaves no room for the exact map or the whole body:
@@ -627,7 +677,9 @@ class FieldIndexFormatTest extends RegressionTestCase
     {
         $config = ['shardSize' => 100];
         $db = $this->db($config);
-        $db->insert('hm', array_map(function ($n) { return ['u' => 'u' . $n, 'g' => 'g' . ($n % 9)]; }, range(0, 799)));
+        $db->insert('hm', array_map(function ($n) {
+            return ['u' => 'u' . $n, 'g' => 'g' . ($n % 9)];
+        }, range(0, 799)));
         $db->createFieldIndex('hm', 'u');
         $gfx = $this->dbPath('hm', 'gfx', 'u');
         $values = ['u0', 'u99', 'u100', 'u450', 'u799', 'none', 'u-1'];
@@ -662,7 +714,9 @@ class FieldIndexFormatTest extends RegressionTestCase
     {
         // 20 shards of 100 unique values: 4096 bits, width 32 (4-byte rows), pages of 1024 rows (4 KiB)
         $config = ['shardSize' => 100];
-        $this->db($config)->insert('gp', array_map(function ($n) { return ['u' => 'u' . $n]; }, range(0, 1999)));
+        $this->db($config)->insert('gp', array_map(function ($n) {
+            return ['u' => 'u' . $n];
+        }, range(0, 1999)));
         $this->db($config)->createFieldIndex('gp', 'u');
         $gfx = $this->dbPath('gp', 'gfx', 'u');
         $made = [];
@@ -693,7 +747,9 @@ class FieldIndexFormatTest extends RegressionTestCase
     {
         $config = ['shardSize' => 100];
         $db = $this->db($config);
-        $db->insert('nf', array_map(function ($n) { return ['u' => 'u' . $n]; }, range(0, 399))); // 4 shards
+        $db->insert('nf', array_map(function ($n) {
+            return ['u' => 'u' . $n];
+        }, range(0, 399))); // 4 shards
         $db->createFieldIndex('nf', 'u');
         // Shard 2's file without u250 (counters to match) and with another h: it doesn't fit the data
         $fx = $this->dbPath('nf', 'fx', 'u', 2);
@@ -725,7 +781,9 @@ class FieldIndexFormatTest extends RegressionTestCase
     public function anExactMapTakesTheBucketsThisProcessHoldsOfAFile(): void
     {
         $config = ['shardSize' => 100, 'cacheMemoryLimit' => 0]; // room for the map whatever the process holds
-        $this->db($config)->insert('mh', array_map(function ($n) { return ['g' => 'g' . ($n % 7) . '-' . intdiv($n, 100)]; }, range(0, 299)));
+        $this->db($config)->insert('mh', array_map(function ($n) {
+            return ['g' => 'g' . ($n % 7) . '-' . intdiv($n, 100)];
+        }, range(0, 299)));
         $this->db($config)->createFieldIndex('mh', 'g');
         $gfx = $this->dbPath('mh', 'gfx', 'g');
         $model = [];
@@ -770,7 +828,9 @@ class FieldIndexFormatTest extends RegressionTestCase
     {
         $config = ['shardSize' => 100, 'cacheMemoryLimit' => 0];
         // 8 shards, every value in every shard: 100 per shard (bits 4096: at most 8 × 128 pairs, 32 KiB)
-        $this->db($config)->insert('nf', array_map(function ($n) { return ['g' => 'g' . ($n % 100)]; }, range(0, 799)));
+        $this->db($config)->insert('nf', array_map(function ($n) {
+            return ['g' => 'g' . ($n % 100)];
+        }, range(0, 799)));
         $this->db($config)->createFieldIndex('nf', 'g');
         $gfx = $this->dbPath('nf', 'gfx', 'g');
         \noneDB::clearStaticCache();
@@ -794,23 +854,31 @@ class FieldIndexFormatTest extends RegressionTestCase
      * @test §6.5.2 "Exact map": a process keeps the map only with room for it once it is built. The file's sizes bound
      * it at about 32 bytes a pair, which long values pass by far, so the bound alone doesn't keep that promise: the
      * build stops at the shard that fills the room, reads no further shard and leaves no map. Answers stay a scan's.
+     * Its own process: megabytes of values.
+     * @runInSeparateProcess
      */
     public function anExactMapThatOutgrowsItsRoomIsDroppedWhileItIsBuilt(): void
     {
         $config = ['shardSize' => 100, 'cacheMemoryLimit' => 0];
-        $value = function (int $n): string { return str_pad('v' . $n, 2048, '.'); };
+        $value = function (int $n): string {
+            return str_pad('v' . $n, 2048, '.');
+        };
         // 8 shards of 100 values of 2 KiB: the bound is 8 × 4096 bytes, one shard's values alone are 200 KiB
-        $this->db($config)->insert('ov', array_map(function ($n) use ($value) { return ['v' => $value($n)]; }, range(0, 799)));
+        $this->db($config)->insert('ov', array_map(function ($n) use ($value) {
+            return ['v' => $value($n)];
+        }, range(0, 799)));
         $this->db($config)->createFieldIndex('ov', 'v');
         $gfx = $this->dbPath('ov', 'gfx', 'v');
         \noneDB::clearStaticCache();
         $db = $this->db($config);
         $this->assertSame(800, $db->count('ov')); // the process's first operation
+        $this->assertSame([], $db->find('ov', ['v' => 'none'])); // the first operation of the global index
         try {
-            // Room for 64 KiB at the global index's second operation: the bound of 32 KiB fits
+            // Room for 64 KiB at the global index's second operation: the bound of 32 KiB fits. Set here, right
+            // before that operation: the room is the process's, and what a process loads at its first lookup (the
+            // test runner's own classes with it: 66 KiB more on Linux with PHP 8.1 than on macOS) is no part of it
             Testing::set('cacheMemoryLimit', 2 * (memory_get_usage() + 65536));
             $decoded = Testing::get('indexStats')['bodiesDecoded'];
-            $this->assertSame([], $db->find('ov', ['v' => 'none']));
             $this->assertSame([], $db->find('ov', ['v' => 'none']), 'the second operation of the global index');
             $this->assertSame(1, Testing::get('indexStats')['bodiesDecoded'] - $decoded, 'the first shard fills the room, no other is read');
             $cache = Testing::get('staticFieldIndexCache');
@@ -819,6 +887,8 @@ class FieldIndexFormatTest extends RegressionTestCase
             foreach ([0, 99, 100, 450, 799] as $n) {
                 $this->assertSame([$n], array_column($db->find('ov', ['v' => $value($n)]), 'key'), "the answer for $n");
             }
+            $this->assertSame(1, Testing::get('indexStats')['bodiesDecoded'] - $decoded, 'a map that did not fit is not tried again: no file is read whole for it');
+
         } finally {
             Testing::set('cacheMemoryLimit', null);
         }
@@ -833,7 +903,9 @@ class FieldIndexFormatTest extends RegressionTestCase
     public function anExactMapIsMadeOnlyForADatabaseOfAtMostAMillionRecords(): void
     {
         $config = ['shardSize' => 100, 'cacheMemoryLimit' => 0];
-        $this->db($config)->insert('mr', array_map(function ($n) { return ['g' => 'g' . ($n % 7) . '-' . intdiv($n, 100)]; }, range(0, 799)));
+        $this->db($config)->insert('mr', array_map(function ($n) {
+            return ['g' => 'g' . ($n % 7) . '-' . intdiv($n, 100)];
+        }, range(0, 799)));
         $this->db($config)->createFieldIndex('mr', 'g');
         $gfx = $this->dbPath('mr', 'gfx', 'g');
         try {
@@ -864,7 +936,9 @@ class FieldIndexFormatTest extends RegressionTestCase
     public function aProcessOfAWebServerMakesNoExactMap(): void
     {
         $config = ['shardSize' => 100, 'cacheMemoryLimit' => 0];
-        $this->db($config)->insert('sa', array_map(function ($n) { return ['g' => 'g' . ($n % 7) . '-' . intdiv($n, 100)]; }, range(0, 799)));
+        $this->db($config)->insert('sa', array_map(function ($n) {
+            return ['g' => 'g' . ($n % 7) . '-' . intdiv($n, 100)];
+        }, range(0, 799)));
         $this->db($config)->createFieldIndex('sa', 'g');
         $gfx = $this->dbPath('sa', 'gfx', 'g');
         try {
@@ -897,7 +971,9 @@ class FieldIndexFormatTest extends RegressionTestCase
     {
         $config = ['shardSize' => 100, 'cacheMemoryLimit' => 0];
         $db = $this->db($config);
-        $db->insert('hb', array_map(function ($n) { return ['u' => 'u' . $n, 'g' => 'g' . ($n % 300)]; }, range(0, 799)));
+        $db->insert('hb', array_map(function ($n) {
+            return ['u' => 'u' . $n, 'g' => 'g' . ($n % 300)];
+        }, range(0, 799)));
         $db->createFieldIndex('hb', 'u');
         $db->createFieldIndex('hb', 'g');
         $gfx = $this->dbPath('hb', 'gfx', 'u');
@@ -965,14 +1041,18 @@ class FieldIndexFormatTest extends RegressionTestCase
     public function theGlobalIndexDecodesEachShardOnce(): void
     {
         $db = $this->db(['shardSize' => 100, 'cacheMemoryLimit' => 1]);
-        $db->insert('go', array_map(function ($n) { return ['g' => 'g' . ($n % 50)]; }, range(0, 399)));
+        $db->insert('go', array_map(function ($n) {
+            return ['g' => 'g' . ($n % 50)];
+        }, range(0, 399)));
         $decoded = Testing::get('indexStats')['bodiesDecoded'];
         $this->assertTrue($db->createFieldIndex('go', 'g')['success']);
         $this->assertSame(4, Testing::get('indexStats')['bodiesDecoded'] - $decoded, 'four shards, one decode each');
         [$header, $filters] = $this->readGlobalFieldFile($this->dbPath('go', 'gfx', 'g'));
         // 50 values in every shard: the smallest power of two of at least 32 × 50
         $this->assertSame([2048, 8], [$header['bits'], $header['width']]);
-        $ids = array_map(function ($n) { return $this->bucketIdOf('g' . $n); }, range(0, 49));
+        $ids = array_map(function ($n) {
+            return $this->bucketIdOf('g' . $n);
+        }, range(0, 49));
         foreach ([0, 1, 2, 3] as $shard) {
             $this->assertSame($this->shardFilterOfIds($ids, 2048), $filters[$shard], "shard $shard's filter");
             // Its entry describes the shard's .fx: that file's s, e and h
@@ -992,7 +1072,9 @@ class FieldIndexFormatTest extends RegressionTestCase
     {
         $config = ['shardSize' => 100, 'cacheMemoryLimit' => 0];
         $db = $this->db($config);
-        $db->insert('hm', array_map(function ($n) { return ['u' => 'u' . $n]; }, range(0, 799)));
+        $db->insert('hm', array_map(function ($n) {
+            return ['u' => 'u' . $n];
+        }, range(0, 799)));
         $db->createFieldIndex('hm', 'u');
         $gfx = $this->dbPath('hm', 'gfx', 'u');
         \noneDB::clearStaticCache();
@@ -1000,7 +1082,9 @@ class FieldIndexFormatTest extends RegressionTestCase
         $scan = $this->db($config + ['fieldIndexEnabled' => false]);
         $a->find('hm', ['u' => 'u7']);
         $a->find('hm', ['u' => 'u8']);
-        $map = function () use ($gfx) { return Testing::get('staticFieldIndexCache')[$gfx . '#hot'] ?? null; };
+        $map = function () use ($gfx) {
+            return Testing::get('staticFieldIndexCache')[$gfx . '#hot'] ?? null;
+        };
         $this->assertIsArray($map(), 'precondition: the map exists from the second operation');
         // u450 (shard 4) gains shards 1 and 0, u700 (shard 7) gains shard 2; the old values leave shards 0-2
         foreach ([150 => 'u450', 5 => 'u450', 250 => 'u700'] as $key => $value) {
@@ -1055,7 +1139,9 @@ class FieldIndexFormatTest extends RegressionTestCase
                 // The setting is process-wide: each instance sets it (0: no limit)
                 $db = $this->db($base + ['cacheMemoryLimit' => $room ? 0 : memory_get_usage() + 8 * 1048576]);
                 $label = ($room ? 'with room' : 'no room') . ", $layout";
-                $loaded = function () use (&$db, $fx) { return is_array(Testing::getOf($db, 'fieldIndexCache')[$fx] ?? null); };
+                $loaded = function () use (&$db, $fx) {
+                    return is_array(Testing::getOf($db, 'fieldIndexCache')[$fx] ?? null);
+                };
                 for ($op = 1; $op <= $due + 1; $op++) {
                     if ($sharded) {
                         $value = 'c' . (1200 + $op) . $pad;
@@ -1080,13 +1166,17 @@ class FieldIndexFormatTest extends RegressionTestCase
     public function aBodyInUseIsReadWholeAsBytes(): void
     {
         $pad = str_repeat('-', 40);
-        $value = function (int $i) use ($pad): string { return 'v' . $i . $pad; };
+        $value = function (int $i) use ($pad): string {
+            return 'v' . $i . $pad;
+        };
         // One key per value (2000 entries: the rent-or-buy load waits for 100 operations)
         $build = function (int $count) use ($value): string {
             $this->cleanTestDirectory();
             $db = $this->db(['shardingEnabled' => false, 'cacheMemoryLimit' => 0]);
             for ($start = 0; $start < $count; $start += 2000) { // in batches: the suite's memory
-                $db->insert('fb', array_map(function ($i) use ($value) { return ['c' => $value($i)]; }, range($start, min($count, $start + 2000) - 1)));
+                $db->insert('fb', array_map(function ($i) use ($value) {
+                    return ['c' => $value($i)];
+                }, range($start, min($count, $start + 2000) - 1)));
             }
             $db->createFieldIndex('fb', 'c');
             return $this->dbPath('fb', 'fx', 'c');
@@ -1095,7 +1185,9 @@ class FieldIndexFormatTest extends RegressionTestCase
             $raw = (string)file_get_contents($fx);
             return substr($raw, strpos($raw, "\n") + 1);
         };
-        $member = function (int $i) use ($value): string { return json_encode('s' . $value($i)) . ':' . $i; };
+        $member = function (int $i) use ($value): string {
+            return json_encode('s' . $value($i)) . ':' . $i;
+        };
         // One find per operation, in a process that starts now: [keys, pages read, bodies read] of each. Each
         // must leave the index unloaded, or with $whole, whether it did goes there.
         $run = function (array $values, $limit, ?array &$whole = null) use ($value): array {
@@ -1128,7 +1220,9 @@ class FieldIndexFormatTest extends RegressionTestCase
         $this->assertGreaterThan(65536, filesize($fx), 'precondition: read by pages');
         $this->assertLessThanOrEqual(262144, strlen($body), 'precondition: a body of at most 256 KiB');
         $this->assertSame(1, $header['pg']['levels'], 'precondition: data pages under the root');
-        $at = array_map(function ($i) use ($body, $member) { return strpos($body, $member($i)); }, [7, 1500, 1999, 1000]);
+        $at = array_map(function ($i) use ($body, $member) {
+            return strpos($body, $member($i));
+        }, [7, 1500, 1999, 1000]);
         sort($at);
         for ($n = 1; $n < count($at); $n++) {
             $this->assertGreaterThan(8192, $at[$n] - $at[$n - 1], 'precondition: the values lie on four different data pages');
@@ -1136,11 +1230,17 @@ class FieldIndexFormatTest extends RegressionTestCase
 
         // The first operation: the root and a data page. The second: the body, once. Then nothing is read: a
         // page of the body, the page kept before it was read, a value that isn't there.
-        $this->assertSame([[[7], 2, 0], [[1500], 0, 1], [[1999], 0, 0], [[1000], 0, 0], [[7], 0, 0], [[], 0, 0]],
-            $run([7, 1500, 1999, 1000, 7, 2500], 'room'), 'with room');
+        $this->assertSame(
+            [[[7], 2, 0], [[1500], 0, 1], [[1999], 0, 0], [[1000], 0, 0], [[7], 0, 0], [[], 0, 0]],
+            $run([7, 1500, 1999, 1000, 7, 2500], 'room'),
+            'with room'
+        );
         // Without room: a page per miss, never the body
-        $this->assertSame([[[7], 2, 0], [[1500], 1, 0], [[1999], 1, 0], [[7], 0, 0]],
-            $run([7, 1500, 1999, 7], 'no room'), 'no room');
+        $this->assertSame(
+            [[[7], 2, 0], [[1500], 1, 0], [[1999], 1, 0], [[7], 0, 0]],
+            $run([7, 1500, 1999, 7], 'no room'),
+            'no room'
+        );
 
         // A damaged page inside the body: its crc is checked at its first use, so the index is never trusted
         // (the data answers, the file is written again)
@@ -1209,7 +1309,9 @@ class FieldIndexFormatTest extends RegressionTestCase
             $values[] = sprintf('filler-%04d-', $i) . str_repeat('-', 10);
         }
         $db = $this->db(['shardingEnabled' => false, 'cacheMemoryLimit' => 0]);
-        $db->insert('fe', array_map(function ($v) { return ['v' => $v]; }, $values));
+        $db->insert('fe', array_map(function ($v) {
+            return ['v' => $v];
+        }, $values));
         $db->createFieldIndex('fe', 'v');
         $fx = $this->dbPath('fe', 'fx', 'v');
         clearstatcache();
@@ -1225,7 +1327,11 @@ class FieldIndexFormatTest extends RegressionTestCase
         }
         $this->assertLessThan(strpos($body, '"sb":'), strpos($body, '"sa\\"sb":'), 'precondition: the decoys come first');
         // The model: the keys of each value (===), in insert order
-        $expected = function ($value) use ($values): array { return array_keys(array_filter($values, function ($v) use ($value) { return $v === $value; })); };
+        $expected = function ($value) use ($values): array {
+            return array_keys(array_filter($values, function ($v) use ($value) {
+                return $v === $value;
+            }));
+        };
         $probes = array_merge($special, [1, -1, true, null, 'filler-0007-' . str_repeat('-', 10), '"sa', 'zz"', '\\\\', 'sa":1', ',"sa":', "\x1e"]);
         foreach (['room' => 0, 'pages' => null] as $mode => $limit) {
             \noneDB::clearStaticCache();
@@ -1236,7 +1342,8 @@ class FieldIndexFormatTest extends RegressionTestCase
                     $label = "$mode, round $round: " . json_encode($value);
                     $this->assertSame($expected($value), array_column($db->find('fe', ['v' => $value]), 'key'), $label);
                     $candidates = Testing::call($db, 'withLock', 'fe', false, function () use ($db, $value) {
-                        return Testing::call($db, 'fieldIndexCandidates', 'fe', null, ['v' => $value]);
+                        $this->assertSame(['v' => $value], Testing::call($db, 'indexedFilters', 'fe', ['v' => $value]), 'the index answers');
+                        return Testing::call($db, 'segmentCandidates', 'fe', null, ['v' => $value]);
                     }, 'read');
                     $this->assertSame($expected($value), $candidates, "$label (index candidates)");
                     $this->assertFalse(is_array(Testing::getOf($db, 'fieldIndexCache')[$fx] ?? null), "$label: answered by pages");
@@ -1249,6 +1356,7 @@ class FieldIndexFormatTest extends RegressionTestCase
     /** @test §6.5.1: an index written from the specification by the test is read as it is */
     public function anIndexWrittenFromTheSpecificationIsRead(): void
     {
+        $this->withoutCacheCheck('writes a field index of its own with other keys than the data has, to see that the engine reads the file');
         $db = $this->db(['shardingEnabled' => false]);
         $db->insert('fw', [['c' => 'a'], ['c' => 'b'], ['c' => 'a']]);
         $db->createFieldIndex('fw', 'c');
@@ -1278,7 +1386,9 @@ class FieldIndexFormatTest extends RegressionTestCase
         foreach ([7, -3, 1.5, true, false, null, ''] as $value) {
             $values[] = $value;
         }
-        $rows = array_map(function ($value) { return ['v' => $value]; }, $values);
+        $rows = array_map(function ($value) {
+            return ['v' => $value];
+        }, $values);
         for ($i = 0; $i < 1500; $i++) {
             $rows[] = ['v' => 'big,'];
             $rows[] = ['v' => 'large'];
@@ -1433,7 +1543,9 @@ class FieldIndexFormatTest extends RegressionTestCase
             $values[] = str_pad($letter, 65536, '+');
         }
         $db = $this->db(['shardingEnabled' => false]);
-        $db->insert('lg', array_map(function ($value) { return ['v' => $value]; }, $values));
+        $db->insert('lg', array_map(function ($value) {
+            return ['v' => $value];
+        }, $values));
         $this->assertTrue($db->createFieldIndex('lg', 'v')['success']);
 
         [$header, $map] = $this->readFieldIndexFile($this->dbPath('lg', 'fx', 'v'));
@@ -1496,7 +1608,9 @@ class FieldIndexFormatTest extends RegressionTestCase
             }
         }
         $db = $this->db(['shardingEnabled' => false]);
-        $db->insert('tl', array_map(function ($value) { return ['v' => $value]; }, $values));
+        $db->insert('tl', array_map(function ($value) {
+            return ['v' => $value];
+        }, $values));
         $this->assertTrue($db->createFieldIndex('tl', 'v')['success']);
 
         [$header, $map] = $this->readFieldIndexFile($this->dbPath('tl', 'fx', 'v'));
@@ -1527,7 +1641,9 @@ class FieldIndexFormatTest extends RegressionTestCase
     public function aWriterOfTheFormatGivesTheSameBytes(): void
     {
         $db = $this->db(['shardingEnabled' => false]);
-        $db->insert('by', array_map(function ($i) { return ['v' => sprintf('value-%06d', $i), 'w' => $i % 3]; }, range(0, 59999)));
+        $db->insert('by', array_map(function ($i) {
+            return ['v' => sprintf('value-%06d', $i), 'w' => $i % 3];
+        }, range(0, 59999)));
         $this->assertTrue($db->createFieldIndex('by', 'v')['success']);
         $path = $this->dbPath('by', 'fx', 'v');
         [$header, $map] = $this->readFieldIndexFile($path);
@@ -1554,13 +1670,19 @@ class FieldIndexFormatTest extends RegressionTestCase
             $stats = $this->stats();
             return $stats['pagesRead'] + $stats['bodiesRead'] + $stats['bodiesDecoded'];
         };
-        $reads = ['lookup' => function ($db) { return $db->find('vr', ['v' => 'b7777']); },
-            'whole read' => function ($db) { return $db->query('vr')->where(['v' => ['$gte' => 'b7777', '$lte' => 'b7777']])->get(); }];
+        $reads = ['lookup' => function ($db) {
+            return $db->find('vr', ['v' => 'b7777']);
+        },
+            'whole read' => function ($db) {
+                return $db->query('vr')->where(['v' => ['$gte' => 'b7777', '$lte' => 'b7777']])->get();
+            }];
         foreach ($reads as $read => $run) {
             foreach ([false, true] as $relabel) {
                 $this->cleanTestDirectory();
                 $db = $this->db(['shardingEnabled' => false]);
-                $db->insert('vr', array_map(function ($i) { return ['v' => 'b' . $i]; }, range(0, 19999)));
+                $db->insert('vr', array_map(function ($i) {
+                    return ['v' => 'b' . $i];
+                }, range(0, 19999)));
                 $this->assertTrue($db->createFieldIndex('vr', 'v')['success']);
                 if ($relabel) {
                     $path = $this->dbPath('vr', 'fx', 'v');
@@ -1593,7 +1715,9 @@ class FieldIndexFormatTest extends RegressionTestCase
     public function aDirectoryEntryThatLeavesItsPageMakesTheFileInvalid(): void
     {
         $db = $this->db(['shardingEnabled' => false]);
-        $db->insert('dp', array_map(function ($i) { return ['u' => sprintf('value-%06d', $i)]; }, range(0, 29999)));
+        $db->insert('dp', array_map(function ($i) {
+            return ['u' => sprintf('value-%06d', $i)];
+        }, range(0, 29999)));
         $this->assertTrue($db->createFieldIndex('dp', 'u')['success']);
         $path = $this->dbPath('dp', 'fx', 'u');
         $intact = (string)file_get_contents($path);

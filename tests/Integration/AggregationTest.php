@@ -38,8 +38,10 @@ class AggregationTest extends noneDBTestCase
      */
     private function assertNumber($expected, $actual, string $message = ''): void
     {
-        $this->assertTrue((is_int($actual) || is_float($actual)) && (float)$actual === (float)$expected,
-            $message . ': ' . var_export($actual, true) . ' is not the number ' . var_export($expected, true));
+        $this->assertTrue(
+            (is_int($actual) || is_float($actual)) && (float)$actual === (float)$expected,
+            $message . ': ' . var_export($actual, true) . ' is not the number ' . var_export($expected, true)
+        );
     }
 
     // ==========================================
@@ -440,4 +442,3 @@ class AggregationTest extends noneDBTestCase
         $this->assertSame(4, $db->count('aggshard', ['odd' => false]));
     }
 }
-

@@ -1,4 +1,5 @@
 <?php
+
 /**
  * Migration fixtures (tests/Migration/fixtures/): databases written by the old releases themselves, and what each
  * release returns for them, the oracle of the migration tests (docs/MIGRATION.md).
@@ -16,6 +17,10 @@
  * A fixture is tests/Migration/fixtures/{name}/db/ (the files, byte for byte) and fixture.json: the steps, the files
  * changed by hand afterwards (crafted crash states), and for every release asked, in a new process on a copy of the
  * files: each database's records as [key, record] pairs, its count and the key a new insert gets.
+ *
+ * It also writes tests/Migration/fixtures/releases/noneDB-4.0.0.inc, the released engine of storage format 4 from its
+ * git tag: the compatibility tests run it beside the current engine on the same database (a database written by
+ * 4.0.0 needs no migration: tests/Differential/Release40CompatibilityTest.php). --only does not leave it out.
  */
 
 error_reporting(E_ALL);
@@ -450,3 +455,15 @@ foreach ($fixtures as $name => $fixture) {
     echo "$name\n";
 }
 removeTree($work);
+
+// The released engines of the current storage format
+foreach (['4.0.0' => 'v4.0.0'] as $version => $tag) {
+    $code = (string)shell_exec('git -C ' . escapeshellarg($root) . ' show ' . escapeshellarg("$tag:noneDB.php"));
+    if ($code === '') {
+        fwrite(STDERR, "cannot read noneDB.php of the tag $tag\n");
+        exit(1);
+    }
+    @mkdir("$target/releases", 0777, true);
+    file_put_contents("$target/releases/noneDB-$version.inc", $code);
+    echo "releases/noneDB-$version.inc\n";
+}

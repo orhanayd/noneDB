@@ -135,7 +135,9 @@ abstract class MigrationTestCase extends RegressionTestCase
         $size = is_array($meta) ? $meta['shardSize'] : null;
         if (is_array($meta)) {
             $next = max($next, (int)($meta['nextKey'] ?? 0));
-            $segments = array_map(function ($shard) { return (int)$shard['id']; }, $meta['shards']);
+            $segments = array_map(function ($shard) {
+                return (int)$shard['id'];
+            }, $meta['shards']);
         } else {
             $segments = [null];
         }

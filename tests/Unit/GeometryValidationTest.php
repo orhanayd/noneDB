@@ -73,8 +73,11 @@ class GeometryValidationTest extends RegressionTestCase
 
         $pairs->setValue(null, 0);
         $this->assertTrue($db->validateGeoJSON(['type' => 'Polygon', 'coordinates' => [$ring]])['valid']);
-        $this->assertLessThan(40 * $edges * self::log2($edges), $pairs->getValue(),
-            'edge pairs compared (all pairs: about 4,500,000)');
+        $this->assertLessThan(
+            40 * $edges * self::log2($edges),
+            $pairs->getValue(),
+            'edge pairs compared (all pairs: about 4,500,000)'
+        );
 
         // The same comb with one tooth reaching into the next one: found, also at the far end
         foreach ([3, (int)($n / 2), $n - 3] as $tooth) {
@@ -110,8 +113,11 @@ class GeometryValidationTest extends RegressionTestCase
         $points->setValue(null, 0);
         $this->assertTrue($db->validateGeoJSON(['type' => 'Polygon', 'coordinates' => array_merge([$outer], $holes)])['valid']);
         $this->assertGreaterThan(0, $points->getValue());
-        $this->assertLessThan(40 * $vertices * self::log2($vertices), $points->getValue(),
-            'point-edge tests (each hole vertex against every edge: about 28,800,000)');
+        $this->assertLessThan(
+            40 * $vertices * self::log2($vertices),
+            $points->getValue(),
+            'point-edge tests (each hole vertex against every edge: about 28,800,000)'
+        );
 
         $holes[450] = [[60, 0], [61, 0], [60, 1], [60, 0]];
         $points->setValue(null, 0);
@@ -243,8 +249,11 @@ class GeometryValidationTest extends RegressionTestCase
                 }
                 $expected = self::refRingIntersects($ring);
                 $checked[$expected ? 'invalid' : 'valid']++;
-                $this->assertSame($expected, $this->call('ringSelfIntersects', $ring),
-                    'budget ' . var_export($budget, true) . ': ' . json_encode($ring));
+                $this->assertSame(
+                    $expected,
+                    $this->call('ringSelfIntersects', $ring),
+                    'budget ' . var_export($budget, true) . ': ' . json_encode($ring)
+                );
             }
         }
         $this->assertGreaterThan(500, $checked['valid']);
@@ -274,7 +283,9 @@ class GeometryValidationTest extends RegressionTestCase
                         $points[] = [mt_rand(0, 40) / 2, mt_rand(0, 40) / 2];
                     }
                 }
-                $expected = array_map(function ($p) use ($outer) { return self::refLocate($p, $outer); }, $points);
+                $expected = array_map(function ($p) use ($outer) {
+                    return self::refLocate($p, $outer);
+                }, $points);
                 foreach ($expected as $e) {
                     $seen[$e]++;
                 }
@@ -321,8 +332,11 @@ class GeometryValidationTest extends RegressionTestCase
                 $p[4] = $p[0] + ($p[2] - $p[0]) * 0.5; // near the line
                 $p[5] = $p[1] + ($p[3] - $p[1]) * 0.5;
             }
-            $this->assertSame(self::exactOrientSign([$p[0], $p[1]], [$p[2], $p[3]], [$p[4], $p[5]]),
-                $this->call('orient', $p[0], $p[1], $p[2], $p[3], $p[4], $p[5]), json_encode($p));
+            $this->assertSame(
+                self::exactOrientSign([$p[0], $p[1]], [$p[2], $p[3]], [$p[4], $p[5]]),
+                $this->call('orient', $p[0], $p[1], $p[2], $p[3], $p[4], $p[5]),
+                json_encode($p)
+            );
         }
     }
 
@@ -419,7 +433,9 @@ class GeometryValidationTest extends RegressionTestCase
     {
         $whole = intdiv($bits, 24);
         $rest = $bits % 24;
-        $out = array_merge(array_fill(0, $whole, 0), array_map(function ($x) use ($rest) { return $x * (1 << $rest); }, $d));
+        $out = array_merge(array_fill(0, $whole, 0), array_map(function ($x) use ($rest) {
+            return $x * (1 << $rest);
+        }, $d));
         return self::bigNormalize($out);
     }
 

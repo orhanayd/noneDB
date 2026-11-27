@@ -218,9 +218,15 @@ class CreateDBTest extends noneDBTestCase
     /** @test A line feed is not one of the characters of a name, at the end either (`$` of a pattern matches before it) */
     public function aNameEndingInALineFeedIsRefused(): void
     {
-        foreach (['createDB' => function () { $this->noneDB->createDB("a\n"); },
-                  'insert' => function () { $this->noneDB->insert("b\n", ['x' => 1]); },
-                  'find' => function () { $this->noneDB->find("c\n", []); }] as $call => $run) {
+        foreach (['createDB' => function () {
+            $this->noneDB->createDB("a\n");
+        },
+                  'insert' => function () {
+                      $this->noneDB->insert("b\n", ['x' => 1]);
+                  },
+                  'find' => function () {
+                      $this->noneDB->find("c\n", []);
+                  }] as $call => $run) {
             try {
                 $run();
                 $this->fail("$call took it");

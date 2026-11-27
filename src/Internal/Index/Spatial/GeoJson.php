@@ -1,15 +1,19 @@
 <?php
+
 // GeoJSON validation (exact orientation tests)
+
 namespace noneDB\Internal\Index\Spatial;
 
 use function array_fill, array_is_list, array_keys, array_multisort, asort, count, is_array, is_finite,
-    is_numeric, is_string, ksort, log, pack;
+is_numeric, is_string, ksort, log, pack;
+
 use const SORT_NUMERIC;
 
 /**
  * @internal
  */
-final class GeoJson {
+final class GeoJson
+{
     /** @var \noneDB\Internal\Core\Kernel */
     private $k;
     /** @var \noneDB\Internal\Cache\Runtime */
@@ -21,7 +25,8 @@ final class GeoJson {
     private $sweepBudget; // @test
     private $geometry;
 
-    public function __construct(\noneDB\Internal\Core\Kernel $k){
+    public function __construct(\noneDB\Internal\Core\Kernel $k)
+    {
         $this->k = $k;
         $this->rt = $k->rt;
         unset($this->geometry);
@@ -31,7 +36,8 @@ final class GeoJson {
      * Bind what this service uses: the instance's values and the process-wide ones by reference, the
      * other services by handle (Kernel calls it once every service exists)
      */
-    public function bind(): void {
+    public function bind(): void
+    {
         $this->geometryValidations = &$this->rt->geometryValidations; // @test
         $this->pointEdgeTests = &$this->rt->pointEdgeTests; // @test
         $this->segmentPairTests = &$this->rt->segmentPairTests; // @test
@@ -41,14 +47,16 @@ final class GeoJson {
     /**
      * A handle to another service, bound on first use
      */
-    public function __get(string $name) {
+    public function __get(string $name)
+    {
         return $this->$name = $this->k->$name;
     }
 
     /**
      * Drop the handles to the kernel and the other services (the instance is gone)
      */
-    public function unbind(): void {
+    public function unbind(): void
+    {
         $this->geometry = null;
         $this->k = null;
         $this->rt = null;
@@ -65,7 +73,8 @@ final class GeoJson {
      * @param array $geometry GeoJSON geometry object
      * @return array ['valid' => bool, 'error' => ?string, 'type' => ?string]
      */
-    public function validateGeoJSON($geometry): array {
+    public function validateGeoJSON($geometry): array
+    {
         $this->geometryValidations++; // @test
         // Never throws: a stored record that fails here is simply not indexed (a malformed geometry must
         // never make later operations on the database fail)
@@ -122,14 +131,16 @@ final class GeoJson {
     /**
      * An array with keys 0..n-1 in order (a JSON array)
      */
-    private static function isJsonList($value): bool {
+    private static function isJsonList($value): bool
+    {
         return is_array($value) && array_is_list($value);
     }
 
     /**
      * Validate Point coordinates [lon, lat] or [lon, lat, altitude]
      */
-    private function validateGeoJSONPoint($coords): array {
+    private function validateGeoJSONPoint($coords): array
+    {
         // A position: values at 0 and 1 (checked below) are enough, no list check per position
         if (!is_array($coords) || count($coords) < 2) {
             return ['valid' => false, 'error' => 'Point must have at least 2 coordinates', 'type' => null];
@@ -152,7 +163,8 @@ final class GeoJson {
     /**
      * Validate LineString coordinates [[lon,lat], [lon,lat], ...]
      */
-    private function validateGeoJSONLineString($coords): array {
+    private function validateGeoJSONLineString($coords): array
+    {
         if (!self::isJsonList($coords) || count($coords) < 2) {
             return ['valid' => false, 'error' => 'LineString must have at least 2 positions', 'type' => null];
         }
@@ -169,7 +181,8 @@ final class GeoJson {
      * Validate Polygon coordinates [[[lon,lat], ...], ...]
      * First ring is outer boundary, subsequent rings are holes
      */
-    private function validateGeoJSONPolygon($coords): array {
+    private function validateGeoJSONPolygon($coords): array
+    {
         if (!self::isJsonList($coords) || count($coords) < 1) {
             return ['valid' => false, 'error' => 'Polygon must have at least one ring', 'type' => null];
         }
@@ -234,7 +247,8 @@ final class GeoJson {
      * passes 16 edge pairs per edge (rings built against it, e.g. a comb whose edges all overlap in x),
      * a sweep line over a balanced tree finishes the check: O(n log n) for every ring.
      */
-    private function ringSelfIntersects(array $ring): bool {
+    private function ringSelfIntersects(array $ring): bool
+    {
         $n = count($ring) - 1; // edges; edge i runs from vertex i to vertex i + 1
         if ($n < 4) {
             return false; // every pair of a triangle's edges is adjacent
@@ -247,9 +261,9 @@ final class GeoJson {
         }
         $budget = 16 * $n + 256; // @prod
         $budget = $this->sweepBudget ?? 16 * $n + 256; // @test
-        if ($budget === 0) {
-            return $this->ringSelfIntersectsSweep($xs, $ys, $n);
-        }
+        if ($budget === 0) { // @test
+            return $this->ringSelfIntersectsSweep($xs, $ys, $n); // @test
+        } // @test
         $minX = [];
         $maxX = [];
         for ($i = 0; $i < $n; $i++) {
@@ -291,7 +305,8 @@ final class GeoJson {
      * start there and no other edge passes through it; between events two edges can only cross after
      * they became neighbours in the tree, and every new pair of neighbours is tested.
      */
-    private function ringSelfIntersectsSweep(array $xs, array $ys, int $n): bool {
+    private function ringSelfIntersectsSweep(array $xs, array $ys, int $n): bool
+    {
         [$lo, $hi, $ex, $ey, $ee] = self::sweepEvents($xs, $ys, $n);
         $tree = self::avlTree(array_fill(0, $n, 0));
         $cmp = self::sweepOrder($xs, $ys, $lo, $hi); // @prod
@@ -375,7 +390,8 @@ final class GeoJson {
      * smaller and larger end in (x, y) order, and the events (both ends of every edge, code edge * 2
      * for the start, edge * 2 + 1 for the end) sorted by x, then y
      */
-    private static function sweepEvents(array $xs, array $ys, int $n): array {
+    private static function sweepEvents(array $xs, array $ys, int $n): array
+    {
         $lo = [];
         $hi = [];
         $ex = [];
@@ -406,8 +422,9 @@ final class GeoJson {
      * to top): compared where the later one starts, then by direction; equal edges by number (the test
      * build counts the comparisons)
      */
-    private static function sweepOrder(array $xs, array $ys, array $lo, array $hi): \Closure { // @prod
-    private static function sweepOrder(array $xs, array $ys, array $lo, array $hi, int &$counter): \Closure { // @test
+    private static function sweepOrder(array $xs, array $ys, array $lo, array $hi): \Closure // @prod
+    private static function sweepOrder(array $xs, array $ys, array $lo, array $hi, int &$counter): \Closure // @test
+    {
         return function (int $s, int $t) use ($xs, $ys, $lo, $hi): int { // @prod
         return function (int $s, int $t) use ($xs, $ys, $lo, $hi, &$counter): int { // @test
             $counter++; // @test
@@ -438,7 +455,8 @@ final class GeoJson {
      * the edges with the points as events, O((n + m) log n): the edges below a point, each counted +1 or
      * -1 by its direction, give its winding number (a ray straight down).
      */
-    private function locatePointsInRing(array $ring, array $points): array {
+    private function locatePointsInRing(array $ring, array $points): array
+    {
         $xs = [];
         $ys = [];
         foreach ($ring as $position) {
@@ -460,7 +478,7 @@ final class GeoJson {
         [$lo, $hi, $ex, $ey, $ee] = self::sweepEvents($xs, $ys, $n);
         $vertices = [];
         for ($i = 0; $i < $n; $i++) {
-            $vertices[pack('dd', $xs[$i] + 0.0, $ys[$i] + 0.0)] = true;
+            $vertices[pack('dd', $xs[$i] == 0 ? 0.0 : $xs[$i], $ys[$i] == 0 ? 0.0 : $ys[$i])] = true; // -0.0 is 0.0 (never by "+ 0.0": Values::valueKey())
         }
         $weights = [];
         for ($i = 0; $i < $n; $i++) {
@@ -469,7 +487,7 @@ final class GeoJson {
         foreach ($points as $k => $point) {
             $x = (float)$point[0];
             $y = (float)$point[1];
-            if (isset($vertices[pack('dd', $x + 0.0, $y + 0.0)])) {
+            if (isset($vertices[pack('dd', $x == 0 ? 0.0 : $x, $y == 0 ? 0.0 : $y)])) {
                 $out[$k] = 0;
                 continue;
             }
@@ -531,7 +549,8 @@ final class GeoJson {
     /**
      * One point against a ring, exact: 1 inside, 0 on its boundary, -1 outside (winding number)
      */
-    private static function locatePointInRing(float $x, float $y, array $xs, array $ys, int $n): int {
+    private static function locatePointInRing(float $x, float $y, array $xs, array $ys, int $n): int
+    {
         \noneDB\Internal\Cache\Runtime::get()->pointEdgeTests += $n; // @test
         $winding = 0;
         for ($i = 0; $i < $n; $i++) {
@@ -561,7 +580,8 @@ final class GeoJson {
     /**
      * True when two closed segments share a point (exact)
      */
-    private static function segmentsMeet(float $ax, float $ay, float $bx, float $by, float $cx, float $cy, float $dx, float $dy): bool {
+    private static function segmentsMeet(float $ax, float $ay, float $bx, float $by, float $cx, float $cy, float $dx, float $dy): bool
+    {
         if (($ax < $bx ? $ax : $bx) > ($cx > $dx ? $cx : $dx) || ($cx < $dx ? $cx : $dx) > ($ax > $bx ? $ax : $bx)
             || ($ay < $by ? $ay : $by) > ($cy > $dy ? $cy : $dy) || ($cy < $dy ? $cy : $dy) > ($ay > $by ? $ay : $by)) {
             return false; // bounding boxes apart
@@ -578,7 +598,8 @@ final class GeoJson {
             || ($o3 === 0 && self::inBox($cx, $cy, $dx, $dy, $ax, $ay)) || ($o4 === 0 && self::inBox($cx, $cy, $dx, $dy, $bx, $by));
     }
 
-    private static function inBox(float $ax, float $ay, float $bx, float $by, float $px, float $py): bool {
+    private static function inBox(float $ax, float $ay, float $bx, float $by, float $px, float $py): bool
+    {
         return ($ax < $bx ? $ax <= $px && $px <= $bx : $bx <= $px && $px <= $ax)
             && ($ay < $by ? $ay <= $py && $py <= $by : $by <= $py && $py <= $ay);
     }
@@ -588,7 +609,8 @@ final class GeoJson {
      * Exact for all finite doubles: the floating-point determinant decides when it is clearly away from
      * zero (Shewchuk's error bound), otherwise it is summed exactly.
      */
-    private static function orient(float $ax, float $ay, float $bx, float $by, float $cx, float $cy): int {
+    private static function orient(float $ax, float $ay, float $bx, float $by, float $cx, float $cy): int
+    {
         $detLeft = ($ax - $cx) * ($by - $cy);
         $detRight = ($ay - $cy) * ($bx - $cx);
         $det = $detLeft - $detRight;
@@ -616,7 +638,8 @@ final class GeoJson {
      * Exact sign of (a - c) x (b - c): the differences and products as exact float sums (Dekker,
      * Knuth), added into a nonoverlapping expansion whose largest part has the sign
      */
-    private static function orientExact(float $ax, float $ay, float $bx, float $by, float $cx, float $cy): int {
+    private static function orientExact(float $ax, float $ay, float $bx, float $by, float $cx, float $cy): int
+    {
         [$acx, $acxTail] = self::twoDiff($ax, $cx);
         [$bcy, $bcyTail] = self::twoDiff($by, $cy);
         [$acy, $acyTail] = self::twoDiff($ay, $cy);
@@ -639,7 +662,8 @@ final class GeoJson {
     }
 
     /** Add $b to a nonoverlapping expansion (smallest part first), zero parts dropped */
-    private static function growExpansion(array $parts, float $b): array {
+    private static function growExpansion(array $parts, float $b): array
+    {
         if ($b == 0.0) {
             return $parts;
         }
@@ -656,7 +680,8 @@ final class GeoJson {
     }
 
     /** a + b = x + y exactly */
-    private static function twoSum(float $a, float $b): array {
+    private static function twoSum(float $a, float $b): array
+    {
         $x = $a + $b;
         $bVirtual = $x - $a;
         $aVirtual = $x - $bVirtual;
@@ -664,7 +689,8 @@ final class GeoJson {
     }
 
     /** a - b = x + y exactly */
-    private static function twoDiff(float $a, float $b): array {
+    private static function twoDiff(float $a, float $b): array
+    {
         $x = $a - $b;
         $bVirtual = $a - $x;
         $aVirtual = $x + $bVirtual;
@@ -672,7 +698,8 @@ final class GeoJson {
     }
 
     /** a * b = x + y exactly (Dekker's split into 26-bit halves) */
-    private static function twoProduct(float $a, float $b): array {
+    private static function twoProduct(float $a, float $b): array
+    {
         $x = $a * $b;
         $c = 134217729.0 * $a; // 2^27 + 1
         $aHigh = $c - ($c - $a);
@@ -688,12 +715,14 @@ final class GeoJson {
      * An empty AVL tree for the sweeps; $weights[node] is summed per subtree ('s'). Index -1 is the
      * empty child (height 0, sum 0).
      */
-    private static function avlTree(array $weights): array {
+    private static function avlTree(array $weights): array
+    {
         return ['l' => [-1 => -1], 'r' => [-1 => -1], 'h' => [-1 => 0], 's' => [-1 => 0], 'w' => $weights, 'root' => -1];
     }
 
     /** Insert $node below $x, return the new subtree root; $pred/$succ get its neighbours */
-    private static function avlInsert(array &$t, int $x, int $node, \Closure $cmp, int &$pred, int &$succ): int {
+    private static function avlInsert(array &$t, int $x, int $node, \Closure $cmp, int &$pred, int &$succ): int
+    {
         if ($x < 0) {
             $t['l'][$node] = -1;
             $t['r'][$node] = -1;
@@ -712,7 +741,8 @@ final class GeoJson {
     }
 
     /** Remove $node (it is in the tree) below $x, return the new subtree root */
-    private static function avlDelete(array &$t, int $x, int $node, \Closure $cmp): int {
+    private static function avlDelete(array &$t, int $x, int $node, \Closure $cmp): int
+    {
         if ($x < 0) {
             return -1;
         }
@@ -741,7 +771,8 @@ final class GeoJson {
         return self::avlBalance($t, $next);
     }
 
-    private static function avlDeleteMin(array &$t, int $x): int {
+    private static function avlDeleteMin(array &$t, int $x): int
+    {
         if ($t['l'][$x] < 0) {
             return $t['r'][$x];
         }
@@ -749,7 +780,8 @@ final class GeoJson {
         return self::avlBalance($t, $x);
     }
 
-    private static function avlBalance(array &$t, int $x): int {
+    private static function avlBalance(array &$t, int $x): int
+    {
         self::avlUpdate($t, $x);
         $left = $t['l'][$x];
         $right = $t['r'][$x];
@@ -770,7 +802,8 @@ final class GeoJson {
     }
 
     /** Rotate: $left = the right child goes up, else the left child; returns the new subtree root */
-    private static function avlRotate(array &$t, int $x, bool $left): int {
+    private static function avlRotate(array &$t, int $x, bool $left): int
+    {
         if ($left) {
             $y = $t['r'][$x];
             $t['r'][$x] = $t['l'][$y];
@@ -785,7 +818,8 @@ final class GeoJson {
         return $y;
     }
 
-    private static function avlUpdate(array &$t, int $x): void {
+    private static function avlUpdate(array &$t, int $x): void
+    {
         $left = $t['l'][$x];
         $right = $t['r'][$x];
         $t['h'][$x] = ($t['h'][$left] > $t['h'][$right] ? $t['h'][$left] : $t['h'][$right]) + 1;
@@ -795,7 +829,8 @@ final class GeoJson {
     /**
      * True when a point lies on a ring's boundary
      */
-    public function pointOnRing(float $lon, float $lat, array $ring): bool {
+    public function pointOnRing(float $lon, float $lat, array $ring): bool
+    {
         $n = count($ring);
         for ($i = 0; $i < $n - 1; $i++) {
             if ($this->geometry->crossProductDirection($ring[$i], $ring[$i + 1], [$lon, $lat]) == 0
@@ -809,7 +844,8 @@ final class GeoJson {
     /**
      * Validate MultiPoint coordinates [[lon,lat], [lon,lat], ...]
      */
-    private function validateGeoJSONMultiPoint($coords): array {
+    private function validateGeoJSONMultiPoint($coords): array
+    {
         if (!self::isJsonList($coords) || count($coords) < 1) {
             return ['valid' => false, 'error' => 'MultiPoint must have at least one point', 'type' => null];
         }
@@ -825,7 +861,8 @@ final class GeoJson {
     /**
      * Validate MultiLineString coordinates [[[lon,lat], ...], ...]
      */
-    private function validateGeoJSONMultiLineString($coords): array {
+    private function validateGeoJSONMultiLineString($coords): array
+    {
         if (!self::isJsonList($coords) || count($coords) < 1) {
             return ['valid' => false, 'error' => 'MultiLineString must have at least one linestring', 'type' => null];
         }
@@ -841,7 +878,8 @@ final class GeoJson {
     /**
      * Validate MultiPolygon coordinates [[[[lon,lat], ...], ...], ...]
      */
-    private function validateGeoJSONMultiPolygon($coords): array {
+    private function validateGeoJSONMultiPolygon($coords): array
+    {
         if (!self::isJsonList($coords) || count($coords) < 1) {
             return ['valid' => false, 'error' => 'MultiPolygon must have at least one polygon', 'type' => null];
         }
@@ -857,7 +895,8 @@ final class GeoJson {
     /**
      * Validate GeometryCollection
      */
-    private function validateGeometryCollection(array $geometry): array {
+    private function validateGeometryCollection(array $geometry): array
+    {
         if (!isset($geometry['geometries']) || !self::isJsonList($geometry['geometries'])) {
             return ['valid' => false, 'error' => 'GeometryCollection must have geometries array', 'type' => null];
         }

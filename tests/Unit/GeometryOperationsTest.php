@@ -1,4 +1,5 @@
 <?php
+
 /**
  * Geometry Operations Unit Tests
  * Tests MBR calculation, Haversine distance, Point-in-polygon, etc.
@@ -389,8 +390,14 @@ class GeometryOperationsTest extends noneDBTestCase
         // X pattern
         $intersects = $method->invoke(
             null,
-            0, 0, 10, 10,  // Line 1: diagonal
-            0, 10, 10, 0   // Line 2: other diagonal
+            0,
+            0,
+            10,
+            10,  // Line 1: diagonal
+            0,
+            10,
+            10,
+            0   // Line 2: other diagonal
         );
 
         $this->assertTrue($intersects);
@@ -405,8 +412,14 @@ class GeometryOperationsTest extends noneDBTestCase
 
         $intersects = $method->invoke(
             null,
-            0, 0, 10, 0,  // Horizontal line at y=0
-            0, 5, 10, 5   // Horizontal line at y=5
+            0,
+            0,
+            10,
+            0,  // Horizontal line at y=0
+            0,
+            5,
+            10,
+            5   // Horizontal line at y=5
         );
 
         $this->assertFalse($intersects);
@@ -421,8 +434,14 @@ class GeometryOperationsTest extends noneDBTestCase
 
         $intersects = $method->invoke(
             null,
-            0, 0, 5, 5,    // Short diagonal
-            6, 0, 10, 4    // Other segment far away
+            0,
+            0,
+            5,
+            5,    // Short diagonal
+            6,
+            0,
+            10,
+            4    // Other segment far away
         );
 
         $this->assertFalse($intersects);

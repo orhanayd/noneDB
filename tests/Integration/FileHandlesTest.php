@@ -40,7 +40,9 @@ class FileHandlesTest extends RegressionTestCase
     /** The keys of a value in a shard of 100, as records() makes them */
     private static function keysOf(string $value, int $shard): array
     {
-        return array_values(array_filter(range(100 * $shard, 100 * $shard + 99), function ($key) use ($value) { return 'g' . ($key % 7) === $value; }));
+        return array_values(array_filter(range(100 * $shard, 100 * $shard + 99), function ($key) use ($value) {
+            return 'g' . ($key % 7) === $value;
+        }));
     }
 
     /** @test a shard's filter goes into the global file: the old file, which its rows are copied from, is closed by then */

@@ -1,6 +1,6 @@
 # noneDB
 
-[![Version](https://img.shields.io/badge/version-4.0.0-blue.svg)](CHANGES.md)
+[![Version](https://img.shields.io/badge/version-4.1.0-blue.svg)](CHANGES.md)
 [![PHP Version](https://img.shields.io/badge/PHP-8.1%2B-blue.svg)](https://php.net)
 [![License](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 [![Concurrency](https://img.shields.io/badge/multi--process-safe-success.svg)](#concurrency-and-crashes)
@@ -11,8 +11,15 @@ records in a directory.
 ## Features
 
 - **One file, no dependencies**: `noneDB.php`, PHP 8.1 or later
-- **Records and queries**: insert, find, update, delete; a fluent query builder with MongoDB-style operators,
-  sorting, joins, grouping, aggregates and `explain()`
+- **Records and queries**: insert, find, update, delete; MongoDB-style operators and field paths
+  (`address.city`) in every filter; a fluent query builder with sorting, joins, grouping, aggregates, cursors
+  and `explain()`
+- **Atomic writes**: update operators (`inc`, `push`, `addToSet`, ...), upserts, `increment()`,
+  `findOneAndUpdate()` for job queues, `bulkWrite()`; each reads and writes under one lock, so concurrent
+  processes never lose an update
+- **Transactions**: `transaction()` commits what a callback writes to one or several databases together or not
+  at all, also when the process is killed half-way; `bulkWrite()` is all or nothing in the same way
+- **Rules**: unique values, a schema, expiring records (TTL), checked by every write
 - **Indexes on disk**: key lookups through key-index checkpoints, paged field indexes, a global field index
   per sharded database, R-tree spatial indexes for GeoJSON; a lookup reads only the pages it needs
 - **Large databases**: automatic sharding; queries on 10 million records run in PHP's default `memory_limit` (128 MB)
@@ -110,6 +117,12 @@ $db->query("products")->where(['name' => ['$like' => '^La']])->first();
 | `$like` | a pattern: `^` starts with, `$` ends with | `['name' => ['$like' => '^Jo']]` |
 | `$regex` | a regular expression, case-insensitive | `['email' => ['$regex' => '@gmail\\.com$']]` |
 | `$contains` | an array element or a substring | `['tags' => ['$contains' => 'featured']]` |
+| `$all`, `$size`, `$elemMatch` | arrays: every value, a length, an element that matches | `['tags' => ['$all' => ['a', 'b']]]` |
+| `$type`, `$mod`, `$not` | a type, a remainder, the negation of operators | `['age' => ['$type' => 'int']]` |
+| `$or`, `$and`, `$nor` | filters combined inside a filter | `['$or' => [['a' => 1], ['b' => 2]]]` |
+
+The same filters work in `find()`, `count()`, `update()`, `delete()` and the other methods of `$db`, and a dotted
+name is a path into nested arrays (`['address.city' => 'Izmir']`).
 
 A field index makes equality, `$in` and range filters read only the matching records:
 
@@ -119,6 +132,48 @@ $db->query("products")->where(['category' => 'home'])->explain(); // the plan: w
 ```
 
 The query reference: [docs/QUERY.md](docs/QUERY.md).
+
+## Atomic writes and rules
+
+```php
+$db->insert("counters", ["page" => "home", "views" => 0]);
+$db->increment("counters", ["page" => "home"], "views");     // read and written under one lock
+
+$db->update("users", [["email" => "mia@example.com"], ["set" => ["name" => "Mia"], "inc" => ["visits" => 1]]],
+            ["upsert" => true]);                              // inserted once, however many processes race
+
+$db->insert("jobs", [["task" => "mail", "state" => "new"], ["task" => "report", "state" => "new"]]);
+$job = $db->query("jobs")->where(["state" => "new"])
+    ->findOneAndUpdate(["set" => ["state" => "running"]]);   // no two workers get the same job
+
+$db->setRules("accounts", [
+    "unique" => ["email"],
+    "schema" => ["required" => ["email"], "fields" => ["email" => ["type" => "string"]]],
+    "ttl" => ["field" => "expiresAt", "seconds" => 0],        // records expire at expiresAt
+]);
+$db->insert("accounts", ["email" => "a@example.com"]);       // ["n" => 1, "keys" => [0]]
+$db->insert("accounts", ["email" => "a@example.com"]);       // ["n" => 0, "error" => "unique: 'email' already holds ..."]
+```
+
+Every operator and rule: [docs/API.md](docs/API.md) ("update()", "Rules").
+
+## Transactions
+
+```php
+$db->insert("wallets", [["owner" => "ada", "balance" => 100], ["owner" => "bo", "balance" => 20]]);
+
+$db->transaction(["wallets", "ledger"], function (noneDB $db) {
+    $db->increment("wallets", ["owner" => "ada"], "balance", -30);
+    $db->increment("wallets", ["owner" => "bo"], "balance", 30);
+    $db->insert("ledger", ["from" => "ada", "to" => "bo", "amount" => 30]);
+});   // both balances and the ledger line, or nothing: also when the callback throws or the process is killed
+```
+
+The databases a transaction names are locked for the whole callback; reads inside see its own writes; a write
+that is refused (a unique value, the schema) throws and rolls everything back. After a kill the next process
+that opens one of the databases puts it back before it does anything else. `bulkWrite()` gives the same
+guarantee for a list of writes to one database. Everything allowed and refused inside:
+[docs/API.md](docs/API.md) ("Transactions").
 
 ## Spatial queries
 
@@ -148,7 +203,9 @@ Geometries, rules and the R-tree: [docs/SPATIAL.md](docs/SPATIAL.md).
   next writer cuts it, indexes replay the data after their checkpoints.
 - Files that don't fit their checksums or their records are never silently used: a database that can't be
   proven consistent fails with `FORMAT_DAMAGED`, and `restore()` from a backup is the way out.
-- A multi-record call (`insert([...1000 records])`) is not a transaction under a kill: a prefix of it may stay.
+- `transaction()` and `bulkWrite()` are all or nothing under a kill, too. Any other call that writes several
+  records (`insert([...1000 records])`, an `update()` by filter) is undone when it throws, but may leave a part of
+  itself when the process is killed: wrap it in a transaction when that matters.
 
 | Mode | A write that returned survives |
 |---|---|
@@ -217,6 +274,7 @@ php tools/make-migration-fixtures.php  # first: the databases the Migration suit
 composer test                          # build check + every PHPUnit suite
 vendor/bin/phpunit --testsuite Crash   # Unit, Integration, Crash, Concurrency, Differential, Migration
 php tests/Docs/doctest.php             # the examples of the documentation, against noneDB.php
+vendor/bin/php-cs-fixer fix            # the code style: PSR-12 (CI checks it)
 ```
 
 ## Disclaimer

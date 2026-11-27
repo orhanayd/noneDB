@@ -1,4 +1,5 @@
 <?php
+
 /**
  * Query Documentation Tests
  *
@@ -35,7 +36,7 @@ class QueryDocumentationTest extends noneDBTestCase
             ['name' => 'Diana', 'email' => 'diana@test.com', 'age' => 22, 'role' => 'user', 'status' => 'active', 'salary' => 45000, 'department' => 'Support', 'created_at' => $now - 15 * $day, 'tags' => ['support']],
             ['name' => 'Eve', 'email' => 'eve@gmail.com', 'age' => 33, 'role' => 'admin', 'status' => 'active', 'salary' => 80000, 'department' => 'Engineering', 'created_at' => $now - 20 * $day, 'tags' => ['developer', 'lead']],
         ];
-        $this->assertSame(['n' => 7], $this->noneDB->insert($this->testDbName, $this->people));
+        $this->assertSame(['n' => 7, 'keys' => range(0, 6)], $this->noneDB->insert($this->testDbName, $this->people));
     }
 
     // ========== HELPERS ==========
@@ -61,7 +62,10 @@ class QueryDocumentationTest extends noneDBTestCase
     private function assertSameRecords(array $expected, array $actual, string $message = ''): void
     {
         $normalize = function (array $rows) {
-            return array_map(function ($row) { ksort($row); return $row; }, array_values($rows));
+            return array_map(function ($row) {
+                ksort($row);
+                return $row;
+            }, array_values($rows));
         };
         $this->assertSame($normalize($expected), $normalize($actual), $message);
     }
@@ -979,9 +983,9 @@ class QueryDocumentationTest extends noneDBTestCase
     public function testSum(): void
     {
         // 75000 + 65000 + 55000 + 60000 + 0 + 45000 + 80000
-        $this->assertSame(380000.0, $this->q()->sum('salary'));
-        $this->assertSame(280000.0, $this->q()->where(['status' => 'active'])->where(['department' => ['$ne' => 'Support']])->sum('salary'));
-        $this->assertSame(0.0, $this->q()->where(['role' => 'nobody'])->sum('salary'));
+        $this->assertSame(380000, $this->q()->sum('salary'));
+        $this->assertSame(280000, $this->q()->where(['status' => 'active'])->where(['department' => ['$ne' => 'Support']])->sum('salary'));
+        $this->assertSame(0, $this->q()->where(['role' => 'nobody'])->sum('salary'));
     }
 
     /**
@@ -1057,7 +1061,7 @@ class QueryDocumentationTest extends noneDBTestCase
      */
     public function testAggregatesIgnoreSelectAndExcept(): void
     {
-        $this->assertSame(380000.0, $this->q()->select(['name'])->sum('salary'));
+        $this->assertSame(380000, $this->q()->select(['name'])->sum('salary'));
         $this->assertSame(218 / 7, $this->q()->except(['age'])->avg('age'));
         $this->assertSame(22, $this->q()->select(['name'])->min('age'));
         $this->assertSame(80000, $this->q()->except(['salary'])->max('salary'));
@@ -1085,14 +1089,18 @@ class QueryDocumentationTest extends noneDBTestCase
         $this->assertSame(['name' => 'Ann', 'key' => 0], $orders[0]['users']);
         $this->assertSame(['name' => 'Cid', 'key' => 2], $orders[1]['users']);
         $this->assertNull($orders[2]['users']);
-        $this->assertSame(['Ann', 'Cid', '-'], array_map(function ($o) { return $o['users']['name'] ?? '-'; }, $orders));
+        $this->assertSame(['Ann', 'Cid', '-'], array_map(function ($o) {
+            return $o['users']['name'] ?? '-';
+        }, $orders));
         // stored records are never changed
         $this->assertSame('stored value', $this->noneDB->find('orders', ['key' => 1])[0]['users']);
         $this->assertArrayNotHasKey('users', $this->noneDB->find('orders', ['key' => 0])[0]);
 
         // alias
         $buyers = $this->q('orders')->join('users', 'user_id', 'key', 'buyer')->get();
-        $this->assertSame(['Ann', 'Cid', null], array_map(function ($o) { return $o['buyer']['name'] ?? null; }, $buyers));
+        $this->assertSame(['Ann', 'Cid', null], array_map(function ($o) {
+            return $o['buyer']['name'] ?? null;
+        }, $buyers));
         $this->assertArrayNotHasKey('users', $buyers[0]);
         $this->assertSame('stored value', $buyers[1]['users']);
     }
@@ -1141,7 +1149,9 @@ class QueryDocumentationTest extends noneDBTestCase
         $this->noneDB->insert('items', [
             ['c' => 1.0], ['c' => '1'], ['c' => 1.5], ['c' => true], ['c' => false], ['c' => '007'], ['c' => 7.0], ['c' => 'x'], ['c' => null], ['c' => 2],
         ]);
-        $labels = array_map(function ($r) { return $r['codes']['label'] ?? null; }, $this->q('items')->join('codes', 'c', 'code')->get());
+        $labels = array_map(function ($r) {
+            return $r['codes']['label'] ?? null;
+        }, $this->q('items')->join('codes', 'c', 'code')->get());
         $this->assertSame(['one', 'one', 'one and a half', 'yes', 'no', 'agent', 'seven', 'last x', null, null], $labels);
     }
 
@@ -1155,7 +1165,9 @@ class QueryDocumentationTest extends noneDBTestCase
 
         $this->assertCount(7, $byKey);
         $this->assertSame(array_fill(0, 7, null), array_column($byKey, 'nope'));
-        $this->assertSame(array_fill(0, 7, null), array_map(function ($r) { return $r['nope2']; }, $byField));
+        $this->assertSame(array_fill(0, 7, null), array_map(function ($r) {
+            return $r['nope2'];
+        }, $byField));
         $this->assertFalse($this->noneDB->getDBs('nope'));
         $this->assertFalse($this->noneDB->getDBs('nope2'));
         $this->assertNotContains('nope', $this->noneDB->getDBs(false));
@@ -1179,8 +1191,12 @@ class QueryDocumentationTest extends noneDBTestCase
             ->join('products', 'product_id', 'key')
             ->get();
 
-        $this->assertSame(['A-2', 'A-1', null], array_map(function ($i) { return $i['orders']['no'] ?? null; }, $data));
-        $this->assertSame(['Pen', 'Ink', 'Ink'], array_map(function ($i) { return $i['products']['title'] ?? null; }, $data));
+        $this->assertSame(['A-2', 'A-1', null], array_map(function ($i) {
+            return $i['orders']['no'] ?? null;
+        }, $data));
+        $this->assertSame(['Pen', 'Ink', 'Ink'], array_map(function ($i) {
+            return $i['products']['title'] ?? null;
+        }, $data));
     }
 
     // ========== GROUPING & HAVING ==========
@@ -1194,7 +1210,11 @@ class QueryDocumentationTest extends noneDBTestCase
 
         $byValue = [];
         foreach ($groups as $group) {
-            $this->assertSame(['_count', '_group', '_items'], (function ($g) { $k = array_keys($g); sort($k); return $k; })($group));
+            $this->assertSame(['_count', '_group', '_items'], (function ($g) {
+                $k = array_keys($g);
+                sort($k);
+                return $k;
+            })($group));
             $byValue[$group['_group']] = [$group['_count'], array_column($group['_items'], 'name')];
         }
         ksort($byValue);
@@ -1224,7 +1244,9 @@ class QueryDocumentationTest extends noneDBTestCase
         foreach ($this->q('typed')->groupBy('v')->get() as $group) {
             $counts[] = [gettype($group['_group']) . ':' . var_export($group['_group'], true), $group['_count'], array_column($group['_items'], 'key')];
         }
-        usort($counts, function ($a, $b) { return strcmp($a[0], $b[0]); });
+        usort($counts, function ($a, $b) {
+            return strcmp($a[0], $b[0]);
+        });
         $this->assertSame([
             ['NULL:NULL', 2, [4, 5]],
             ['double:-0.0', 2, [6, 7]],
@@ -1246,17 +1268,26 @@ class QueryDocumentationTest extends noneDBTestCase
         ]);
 
         $rows = $this->q('orders')->groupBy('status')->select(['_group', 'total'])->get();
-        usort($rows, function ($a, $b) { return strcmp($a['_group'], $b['_group']); });
+        usort($rows, function ($a, $b) {
+            return strcmp($a['_group'], $b['_group']);
+        });
 
         $this->assertSame([
             ['_group' => 'completed', '_items' => [['total' => 20, 'key' => 1]]],
             ['_group' => 'pending', '_items' => [['total' => 12.5, 'key' => 0], ['total' => 7.25, 'key' => 2]]],
-        ], array_map(function ($row) { ksort($row); return $row; }, $rows));
+        ], array_map(function ($row) {
+            ksort($row);
+            return $row;
+        }, $rows));
 
         // _group/_count/_items select or drop parts of each row; other fields apply to the items
         $counts = $this->q('orders')->groupBy('status')->select(['_group', '_count'])->get();
         foreach ($counts as $row) {
-            $this->assertSame(['_count', '_group'], (function ($r) { $k = array_keys($r); sort($k); return $k; })($row));
+            $this->assertSame(['_count', '_group'], (function ($r) {
+                $k = array_keys($r);
+                sort($k);
+                return $k;
+            })($row));
         }
         $noItems = $this->q('orders')->groupBy('status')->except(['_items'])->get();
         foreach ($noItems as $row) {
@@ -1268,7 +1299,11 @@ class QueryDocumentationTest extends noneDBTestCase
         foreach ($itemsExcept as $row) {
             $this->assertArrayHasKey('_count', $row);
             foreach ($row['_items'] as $item) {
-                $this->assertSame(['key', 'total'], (function ($r) { $k = array_keys($r); sort($k); return $k; })($item));
+                $this->assertSame(['key', 'total'], (function ($r) {
+                    $k = array_keys($r);
+                    sort($k);
+                    return $k;
+                })($item));
             }
         }
     }
@@ -1298,7 +1333,9 @@ class QueryDocumentationTest extends noneDBTestCase
             sort($values);
             return $values;
         };
-        $p = function () { return $this->q('products')->groupBy('category'); };
+        $p = function () {
+            return $this->q('products')->groupBy('category');
+        };
 
         $this->assertSame(['A', 'C'], $groups($p()->having('avg:rating', '>=', 4)));      // A 4.5, B 3.5, C 4
         $this->assertSame(['B'], $groups($p()->having('avg:rating', '<', 4)));
@@ -1368,8 +1405,10 @@ class QueryDocumentationTest extends noneDBTestCase
 
         $result = $this->q()->where(['name' => 'UpdateTest'])->update(['status' => 'active']);
         $this->assertSame(['n' => 1], $result);
-        $this->assertSame([['name' => 'UpdateTest', 'status' => 'active', 'age' => 25, 'key' => 7]],
-            $this->noneDB->find($this->testDbName, ['key' => 7]));
+        $this->assertSame(
+            [['name' => 'UpdateTest', 'status' => 'active', 'age' => 25, 'key' => 7]],
+            $this->noneDB->find($this->testDbName, ['key' => 7])
+        );
 
         // QUERY.md example: inactive -> archived
         $this->assertSame(['n' => 1], $this->q()->where(['status' => 'inactive'])->update(['status' => 'archived']));
@@ -1412,9 +1451,15 @@ class QueryDocumentationTest extends noneDBTestCase
     {
         $before = $this->noneDB->find($this->testDbName);
         $writes = [
-            'update' => function () { return $this->q()->groupBy('role')->update(['x' => 1]); },
-            'delete' => function () { return $this->q()->groupBy('role')->delete(); },
-            'removeFields' => function () { return $this->q()->groupBy('role')->removeFields(['age']); },
+            'update' => function () {
+                return $this->q()->groupBy('role')->update(['x' => 1]);
+            },
+            'delete' => function () {
+                return $this->q()->groupBy('role')->delete();
+            },
+            'removeFields' => function () {
+                return $this->q()->groupBy('role')->removeFields(['age']);
+            },
         ];
         foreach ($writes as $name => $write) {
             try {
@@ -1469,11 +1514,17 @@ class QueryDocumentationTest extends noneDBTestCase
             ['name' => 'b', 'legacy' => true, 'key' => 1],
             ['name' => 'c', 'legacy' => false, 'old_password' => 'z', 'key' => 2],
             ['name' => 'd', 'legacy' => true, 'key' => 3],
-        ], array_map(function ($r) { $k = $r['key']; unset($r['key']); return $r + ['key' => $k]; }, $this->noneDB->find('users')));
+        ], array_map(function ($r) {
+            $k = $r['key'];
+            unset($r['key']);
+            return $r + ['key' => $k];
+        }, $this->noneDB->find('users')));
 
         // never affected by select()/except()/join(): the stored record keeps its other fields
-        $this->assertSame(['n' => 1, 'fields_removed' => ['legacy']],
-            $this->q('users')->where(['name' => 'a'])->select(['name'])->except(['legacy'])->join('nope', 'x', 'key')->removeFields(['legacy']));
+        $this->assertSame(
+            ['n' => 1, 'fields_removed' => ['legacy']],
+            $this->q('users')->where(['name' => 'a'])->select(['name'])->except(['legacy'])->join('nope', 'x', 'key')->removeFields(['legacy'])
+        );
         $this->assertSame([['name' => 'a', 'key' => 0]], $this->noneDB->find('users', ['key' => 0]));
     }
 
@@ -1495,7 +1546,7 @@ class QueryDocumentationTest extends noneDBTestCase
             // 380 of the 500 users of each city are 30 or older
             $records[] = ['city' => $cities[intdiv($i, 500)], 'age' => ($i % 500) < 380 ? 30 + $i % 40 : 20 + $i % 10];
         }
-        $this->assertSame(['n' => 2000], $db->insert('users', $records));
+        $this->assertSame(['n' => 2000, 'keys' => range(0, 1999)], $db->insert('users', $records));
         $this->assertTrue($db->createFieldIndex('users', 'city')['success']);
         $this->assertTrue($db->createFieldIndex('users', 'age')['success']);
 
@@ -1739,8 +1790,14 @@ class QueryDocumentationTest extends noneDBTestCase
 
         $results = $this->q()->where(['email' => null])->get();
 
-        $this->assertSame([['name' => 'NullTest', 'email' => null, 'age' => 30, 'key' => 7]],
-            array_map(function ($r) { $k = $r['key']; unset($r['key']); return $r + ['key' => $k]; }, $results));
+        $this->assertSame(
+            [['name' => 'NullTest', 'email' => null, 'age' => 30, 'key' => 7]],
+            array_map(function ($r) {
+                $k = $r['key'];
+                unset($r['key']);
+                return $r + ['key' => $k];
+            }, $results)
+        );
     }
 
     public function testSpecialCharactersInSearch(): void

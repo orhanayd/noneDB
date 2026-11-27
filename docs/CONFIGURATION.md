@@ -1,6 +1,6 @@
 # noneDB Configuration
 
-Every setting of noneDB 4.0.0, the files it keeps, and how to size its cache.
+Every setting of noneDB 4.1.0, the files it keeps, and how to size its cache.
 
 ---
 
@@ -86,7 +86,7 @@ arrays, `"10abc"` and NAN are refused.
 | `shardingEnabled` | bool | `true` | A database switches to the sharded layout once it has assigned `shardSize` keys. With `false` it stays in the single layout until `convertToSharded()`. |
 | `shardSize` | int ≥ 1 | `10000` | Keys per shard of databases **created from now on**; each database keeps the size it was created with. |
 | `autoCompactThreshold` | float > 0 | `0.3` | Compact a segment when its deleted and superseded lines exceed this share of its lines. |
-| `lockTimeout` | float ≥ 0 | `5` | Seconds to wait for a lock before `LOCK_FAILED`; fractions work, `0` waits forever. |
+| `lockTimeout` | float ≥ 0 | `5` | Seconds to wait for a lock before `LOCK_FAILED`; fractions work, `0` waits forever. A `transaction()` has this long for all its locks together. |
 | `lockRetryDelay` | int ≥ 1 | `10000` | Microseconds between lock attempts. |
 | `bufferEnabled` | bool | `false` | Collect inserts in a buffer file and add them in batches (API.md "Write buffer"). |
 | `fieldIndexEnabled` | bool | `true` | Use field indexes in queries. Indexes are kept up to date either way. |
@@ -287,6 +287,10 @@ new noneDB(['cacheMemoryLimit' => 'auto']);           // the default: half of me
   below what the process needs without the cache leaves nothing cached, and every lookup loads again
   (`getMetrics()`: `indexCache.evictions` and `misses` grow with every operation).
 - The setting is process-wide: the last instance created with it in its configuration sets it.
+- **Many databases.** A process also remembers things of every database it has used: its shard list, its rules, the
+  state of its files (a few KiB each, more with many shards). They are not dropped one by one. Over the limit a
+  process forgets the databases it holds no index of, except the 64 it used last: a worker that goes through
+  databases without end stays within the limit, and a database it comes back to is opened as by a new process.
 - **Data bytes.** In a database of more than 16 segments, a data file in repeated use is held whole while the process
   stays under half of the limit, and its records no longer cost an open and a read each. Repeated indexed queries over
   many shards gain from a limit that leaves room for the shards they use; with `memory_limit = 512M` (a limit of 256 MiB,

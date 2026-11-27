@@ -1,4 +1,5 @@
 <?php
+
 /**
  * noneDB - Insert Example
  *

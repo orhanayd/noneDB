@@ -1,4 +1,5 @@
 <?php
+
 /**
  * Builds the two artifacts from their sources:
  * - noneDB.php from src/: src/header.php, then every namespaced class file of src/manifest.php in a bracketed
@@ -15,10 +16,10 @@
  *   php tools/build.php --test FILE    the test build of noneDB.php to FILE
  *   php tools/build.php --test-tool FILE   the test build of noneDB-migrate.php to FILE
  *
- * A class file <dir>/.../<Name>.php is "<?php\n", "//" comment lines, "namespace <prefix>...;\n" and the rest of the
- * file (use statements and one class named <Name>), copied as it is.
- * A module file src/<class>/<Module>.php is "<?php\n", "//" comment lines, "trait <class>_<Module> {\n",
- * the body and "}\n", LF line ends only. The traits are never loaded: they only let editors understand
+ * A class file <dir>/.../<Name>.php is "<?php\n", "//" comment lines and blank lines, "namespace <prefix>...;\n" and
+ * the rest of the file (use statements and one class named <Name>), copied as it is.
+ * A module file src/<class>/<Module>.php is "<?php\n", "//" comment lines and blank lines, "trait <class>_<Module>",
+ * "{" on its own line (PSR-12) or after the name, the body and "}\n", LF line ends only. The traits are never loaded: they only let editors understand
  * the files. The output depends on nothing but the files.
  *
  * Test seams: the artifacts hold only what they need to run. A line ending in "// @test" (fault points, test hooks
@@ -59,8 +60,8 @@ if (!function_exists('nonedb_build')) {
             foreach ($class['modules'] as $module) {
                 $file = "$name/$module.php";
                 $content = $read($src . $file);
-                if (!preg_match('/\A<\?php\n(?:\/\/[^\n]*\n)*trait (\w+) \{\n(.*)\}\n\z/s', $content, $m)) {
-                    throw new RuntimeException("src/$file: expected \"<?php\", // comments, \"trait {$name}_$module {\", the body, \"}\"");
+                if (!preg_match('/\A<\?php\n(?:(?:\/\/[^\n]*)?\n)*trait (\w+)[ \n]\{\n(.*)\}\n\z/s', $content, $m)) {
+                    throw new RuntimeException("src/$file: expected \"<?php\", // comments, \"trait {$name}_$module\" and \"{\", the body, \"}\"");
                 }
                 if ($m[1] !== "{$name}_$module") {
                     throw new RuntimeException("src/$file: the trait must be named {$name}_$module");
@@ -116,7 +117,7 @@ if (!function_exists('nonedb_build')) {
     function nonedb_build_class(string $dir, string $file, string $prefix, callable $read, string &$code, array &$map, array &$expected): void
     {
         $content = $read($dir . $file);
-        if (!preg_match('/\A<\?php\n(?:\/\/[^\n]*\n)*namespace (' . preg_quote($prefix, '/') . '(?:\\\\\w+)*);\n(.*)\z/s', $content, $m)) {
+        if (!preg_match('/\A<\?php\n(?:(?:\/\/[^\n]*)?\n)*namespace (' . preg_quote($prefix, '/') . '(?:\\\\\w+)*);\n(.*)\z/s', $content, $m)) {
             throw new RuntimeException("$dir$file: expected \"<?php\", // comments, \"namespace $prefix...;\", the rest");
         }
         $name = basename($file, '.php');
@@ -153,7 +154,7 @@ if (!function_exists('nonedb_build')) {
         foreach ($manifest['files'] as $file) {
             nonedb_build_class($dir, $file, 'noneDB\\Migrate', $read, $code, $map, $expected);
         }
-        if (!preg_match('/\A<\?php\n(?:\/\/[^\n]*\n)*(namespace \{\n.*\}\n)\z/s', $read($dir . $manifest['footer']), $m)) {
+        if (!preg_match('/\A<\?php\n(?:(?:\/\/[^\n]*)?\n)*(namespace \{\n.*\}\n)\z/s', $read($dir . $manifest['footer']), $m)) {
             throw new RuntimeException('migrate/' . $manifest['footer'] . ': expected "<?php", // comments, one "namespace {" block');
         }
         $code .= $m[1];
@@ -178,10 +179,43 @@ if (!function_exists('nonedb_build')) {
      */
     function nonedb_build_verify(string $code, array $classes): void
     {
-        $tokens = token_get_all($code);
         $declared = [];
         $depth = 0;
         $previous = null;
+        // One bracketed namespace block at a time (depth and the previous token carry over): the tokens of the whole
+        // build at once take about 100 MiB on PHP 8.1. php -l below reads the whole build.
+        foreach (preg_split('/^(?=namespace\b)/m', $code) as $block => $part) {
+            $tokens = token_get_all($block === 0 ? $part : "<?php\n" . $part);
+            if ($block > 0) {
+                unset($tokens[0]); // the open tag added above
+            }
+            nonedb_build_verify_tokens($tokens, $declared, $depth, $previous);
+        }
+        if ($depth !== 0) {
+            throw new RuntimeException('unbalanced braces in the build');
+        }
+        if ($declared !== $classes) {
+            throw new RuntimeException('the build must declare exactly the classes ' . implode(', ', $classes) . ', found: ' . implode(', ', $declared));
+        }
+        $process = proc_open([PHP_BINARY, '-n', '-l'], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
+        if (!is_resource($process)) {
+            throw new RuntimeException('cannot run php -l');
+        }
+        fwrite($pipes[0], $code);
+        fclose($pipes[0]);
+        $output = stream_get_contents($pipes[1]) . stream_get_contents($pipes[2]);
+        fclose($pipes[1]);
+        fclose($pipes[2]);
+        if (proc_close($process) !== 0) {
+            throw new RuntimeException('php -l: ' . trim($output));
+        }
+    }
+
+    /**
+     * The checks of nonedb_build_verify() on the tokens of one block: no trait, braces never below 0, the classes
+     */
+    function nonedb_build_verify_tokens(array $tokens, array &$declared, int &$depth, &$previous): void
+    {
         foreach ($tokens as $i => $token) {
             if (is_array($token)) {
                 if ($token[0] === T_TRAIT) {
@@ -208,24 +242,6 @@ if (!function_exists('nonedb_build')) {
                 }
             }
             $previous = $token;
-        }
-        if ($depth !== 0) {
-            throw new RuntimeException('unbalanced braces in the build');
-        }
-        if ($declared !== $classes) {
-            throw new RuntimeException('the build must declare exactly the classes ' . implode(', ', $classes) . ', found: ' . implode(', ', $declared));
-        }
-        $process = proc_open([PHP_BINARY, '-n', '-l'], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
-        if (!is_resource($process)) {
-            throw new RuntimeException('cannot run php -l');
-        }
-        fwrite($pipes[0], $code);
-        fclose($pipes[0]);
-        $output = stream_get_contents($pipes[1]) . stream_get_contents($pipes[2]);
-        fclose($pipes[1]);
-        fclose($pipes[2]);
-        if (proc_close($process) !== 0) {
-            throw new RuntimeException('php -l: ' . trim($output));
         }
     }
 }

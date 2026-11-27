@@ -234,11 +234,16 @@ class SpecStorageTest extends RegressionTestCase
         $db = $this->db(['shardingEnabled' => false, 'autoCompactThreshold' => 1]);
         $file = $this->dataFile('log');
 
-        $this->assertSame(['n' => 3], $db->insert('log', [['v' => 'a'], ['v' => 'b'], ['v' => 'c']]));
+        $this->assertSame(['n' => 3, 'keys' => [0, 1, 2]], $db->insert('log', [['v' => 'a'], ['v' => 'b'], ['v' => 'c']]));
         [$lines, $tail] = $this->linesOf($file);
         $this->assertSame('', $tail, 'every line ends with "\n"');
-        $this->assertSame([['key' => 0, 'v' => 'a'], ['key' => 1, 'v' => 'b'], ['key' => 2, 'v' => 'c']],
-            array_map(function ($l) { return self::sorted(json_decode($l, true)); }, $lines), 'one line per record, carrying its key');
+        $this->assertSame(
+            [['key' => 0, 'v' => 'a'], ['key' => 1, 'v' => 'b'], ['key' => 2, 'v' => 'c']],
+            array_map(function ($l) {
+                return self::sorted(json_decode($l, true));
+            }, $lines),
+            'one line per record, carrying its key'
+        );
         $inserted = $lines;
 
         $this->assertSame(['n' => 1], $db->update('log', [['key' => 1], ['set' => ['v' => 'B']]]));
@@ -415,7 +420,7 @@ class SpecStorageTest extends RegressionTestCase
                 throw new \RuntimeException('checkpoint failed');
             }
         });
-        $this->assertSame(['n' => 1], $db->insert('cpf', ['i' => 67]), 'the 68th insert ends with a checkpoint (see above), which fails');
+        $this->assertSame(['n' => 1, 'keys' => [67]], $db->insert('cpf', ['i' => 67]), 'the 68th insert ends with a checkpoint (see above), which fails');
         $armed = false;
         \noneDB::clearStaticCache();
         $this->assertSame(range(0, 67), array_column($this->db(['shardingEnabled' => false])->find('cpf', 0), 'i'));
@@ -435,6 +440,7 @@ class SpecStorageTest extends RegressionTestCase
      */
     public function anIndexPointingAtTheWrongLineIsRebuiltByReadsAndByCompaction(): void
     {
+        $this->withoutCacheCheck('writes a checkpoint that points a key at another line');
         foreach (['read', 'compact'] as $case) {
             $this->cleanTestDirectory();
             $db = $this->db(['shardingEnabled' => false]);
@@ -479,7 +485,9 @@ class SpecStorageTest extends RegressionTestCase
     {
         // threshold 0.5, 10 records, k deletes: d = k, live = 10 - k: k > 0.5 * 10 first for k = 6
         $db = $this->db(['shardingEnabled' => false, 'autoCompactThreshold' => 0.5]);
-        $db->insert('ct', array_map(function ($n) { return ['n' => $n]; }, range(0, 9)));
+        $db->insert('ct', array_map(function ($n) {
+            return ['n' => $n];
+        }, range(0, 9)));
         [$original] = $this->linesOf($this->dataFile('ct'));
         for ($k = 1; $k <= 5; $k++) {
             $db->delete('ct', ['key' => $k - 1]);
@@ -489,13 +497,18 @@ class SpecStorageTest extends RegressionTestCase
         $db->delete('ct', ['key' => 5]);
         $this->assertSame(0, $this->memIndex($db, 'ct')['d'], '6 of 10: compacted');
         clearstatcache();
-        $this->assertSame(implode("\n", array_slice($original, 6)) . "\n", file_get_contents($this->dataFile('ct')),
-            'only the live records, in key order, as they were written (the highest key 9 is live: no tombstone)');
+        $this->assertSame(
+            implode("\n", array_slice($original, 6)) . "\n",
+            file_get_contents($this->dataFile('ct')),
+            'only the live records, in key order, as they were written (the highest key 9 is live: no tombstone)'
+        );
 
         // threshold 0.3 (default), 10 records, k updates of different keys: d = k, live = 10:
         // k > 0.3 * (10 + k) first for k = 5 (4 > 4.2 is false, 5 > 4.5 is true)
         $db = $this->db(['shardingEnabled' => false]);
-        $db->insert('cu', array_map(function ($n) { return ['n' => $n]; }, range(0, 9)));
+        $db->insert('cu', array_map(function ($n) {
+            return ['n' => $n];
+        }, range(0, 9)));
         for ($k = 1; $k <= 4; $k++) {
             $db->update('cu', [['key' => $k - 1], ['set' => ['u' => true]]]);
             $this->assertSame($k, $this->memIndex($db, 'cu')['d'], "$k updates");
@@ -507,8 +520,13 @@ class SpecStorageTest extends RegressionTestCase
         foreach (range(0, 9) as $n) {
             $expected[] = $n < 5 ? ['key' => $n, 'n' => $n, 'u' => true] : ['key' => $n, 'n' => $n];
         }
-        $this->assertSame($expected, array_map(function ($l) { return self::sorted(json_decode($l, true)); }, $lines),
-            'one line per record, the current version, in key order');
+        $this->assertSame(
+            $expected,
+            array_map(function ($l) {
+                return self::sorted(json_decode($l, true));
+            }, $lines),
+            'one line per record, the current version, in key order'
+        );
     }
 
     /** @test docs/API.md compact(): keys never change; STORAGE_FORMAT.md 6.2: compaction keeps a tombstone for the highest key */
@@ -521,8 +539,11 @@ class SpecStorageTest extends RegressionTestCase
         [$lines] = $this->linesOf($this->dataFile('hk'));
         // Lines: a, b, c, A, tombstone 2. Garbage: a (replaced) and c (deleted)
         $this->assertSame(['success' => true, 'freedSlots' => 2, 'totalRecords' => 2, 'sharded' => false], $db->compact('hk'));
-        $this->assertSame($lines[3] . "\n" . $lines[1] . "\n" . '{"__nonedb_deleted":2}' . "\n", file_get_contents($this->dataFile('hk')),
-            'live records in key order (key 0 is the line of A), then the tombstone of the highest key ever used');
+        $this->assertSame(
+            $lines[3] . "\n" . $lines[1] . "\n" . '{"__nonedb_deleted":2}' . "\n",
+            file_get_contents($this->dataFile('hk')),
+            'live records in key order (key 0 is the line of A), then the tombstone of the highest key ever used'
+        );
         $this->assertSame(['d' => 0, 't' => 1, 'n' => 3], array_intersect_key(self::core($this->memIndex($db, 'hk')), ['d' => 0, 't' => 0, 'n' => 0]));
 
         $this->deleteCheckpoints();
@@ -533,7 +554,9 @@ class SpecStorageTest extends RegressionTestCase
 
         // Sharded: shard 1 (keys 5..9) loses 7, 8, 9; its auto-compaction keeps tombstone 9
         $db = $this->db(['shardSize' => 5]);
-        $db->insert('hks', array_map(function ($n) { return ['n' => $n]; }, range(0, 9)));
+        $db->insert('hks', array_map(function ($n) {
+            return ['n' => $n];
+        }, range(0, 9)));
         [$shard1] = $this->linesOf($this->dataFile('hks', 1));
         $this->assertSame(['n' => 3], $db->delete('hks', ['key' => [7, 8, 9]]));
         // shard 1: d = 3 > 0.3 * (2 + 3): compacted
@@ -635,7 +658,9 @@ class SpecStorageTest extends RegressionTestCase
         foreach ($cases as $case => [$config, $shard, $segment]) {
             $this->cleanTestDirectory();
             $db = $this->db($config);
-            $db->insert('tq', array_map(function ($n) { return ['v' => $n]; }, range(0, 6)));
+            $db->insert('tq', array_map(function ($n) {
+                return ['v' => $n];
+            }, range(0, 6)));
             $file = $this->dataFile('tq', $shard);
             $before = file_get_contents($file);
             file_put_contents($file, $fragment, FILE_APPEND);
@@ -710,7 +735,9 @@ class SpecStorageTest extends RegressionTestCase
         $this->assertSame([$this->quarantineName('bt', 'buffer', strlen($before), $fragment)], $this->quarantineFiles('bt'));
         [$lines, $tail] = $this->linesOf($buffer);
         $this->assertSame('', $tail);
-        $this->assertSame([['v' => 'one'], ['v' => 'two']], array_map(function ($l) { return json_decode($l, true); }, $lines));
+        $this->assertSame([['v' => 'one'], ['v' => 'two']], array_map(function ($l) {
+            return json_decode($l, true);
+        }, $lines));
         $this->assertSame(['one', 'two'], array_column($db->find('bt', 0), 'v'));
     }
 
@@ -741,12 +768,17 @@ class SpecStorageTest extends RegressionTestCase
         $this->assertSame(2, $index['n']);
         $db->insert('nl', ['v' => 'two']);
         $this->assertSame([0, 1, 2], array_column($db->find('nl', 0), 'key'));
-        $this->assertSame(array_fill(0, count($bad), 'skip-line'), array_column($db->getRecoveryLog('nl'), 'action'),
-            'each one reported, logged by the write session');
+        $this->assertSame(
+            array_fill(0, count($bad), 'skip-line'),
+            array_column($db->getRecoveryLog('nl'), 'action'),
+            'each one reported, logged by the write session'
+        );
 
         // Shards: a line whose key belongs to another shard (key K lives in shard intdiv(K, shardSize))
         $db = $this->db(['shardSize' => 5]);
-        $db->insert('nls', array_map(function ($n) { return ['n' => $n]; }, range(0, 6)));
+        $db->insert('nls', array_map(function ($n) {
+            return ['n' => $n];
+        }, range(0, 6)));
         file_put_contents($this->dataFile('nls', 1), '{"n":"intruder","key":2}' . "\n", FILE_APPEND);
         \noneDB::clearStaticCache();
         $db = $this->db(['shardSize' => 5]);
@@ -813,7 +845,9 @@ class SpecStorageTest extends RegressionTestCase
 
     private function dataRecords(string $name): array
     {
-        return array_map(function ($l) { return json_decode($l, true); }, $this->linesOf($this->dataFile($name))[0]);
+        return array_map(function ($l) {
+            return json_decode($l, true);
+        }, $this->linesOf($this->dataFile($name))[0]);
     }
 
     /**
@@ -862,7 +896,9 @@ class SpecStorageTest extends RegressionTestCase
         $db->setBufferSizeLimit(1024);
         $db->insert('bo', ['i' => 4]);
         $this->assertSame([0, 1, 2, 3], array_column($this->dataRecords('bo'), 'i'));
-        $this->assertSame([['i' => 4]], array_map(function ($l) { return json_decode($l, true); }, $this->bufferLines('bo')));
+        $this->assertSame([['i' => 4]], array_map(function ($l) {
+            return json_decode($l, true);
+        }, $this->bufferLines('bo')));
 
         // Flush interval 30 s: a buffer whose last flush is 31 s old is flushed by the next insert (before its
         // append, which then starts a new buffer)
@@ -890,8 +926,11 @@ class SpecStorageTest extends RegressionTestCase
             echo is_file(' . var_export($this->dbPath('sd', 'buffer'), true) . ') ? "buffered" : "not buffered";');
         $this->assertSame('buffered', $out, 'the records were in the buffer when the script ended');
         $this->assertFileDoesNotExist($this->dbPath('sd', 'buffer'));
-        $this->assertSame([['key' => 0, 'v' => 'a'], ['key' => 1, 'v' => 'b'], ['key' => 2, 'v' => 'c']],
-            array_map([self::class, 'sorted'], $this->dataRecords('sd')), 'flushed at shutdown, in order');
+        $this->assertSame(
+            [['key' => 0, 'v' => 'a'], ['key' => 1, 'v' => 'b'], ['key' => 2, 'v' => 'c']],
+            array_map([self::class, 'sorted'], $this->dataRecords('sd')),
+            'flushed at shutdown, in order'
+        );
     }
 
     /**
@@ -920,7 +959,9 @@ class SpecStorageTest extends RegressionTestCase
 
         // Sharded: keys 7, 8, 9 go to shard 1 and 10 to shard 2; the writer dies after the shard 1 append
         $config = ['bufferEnabled' => true, 'shardSize' => 5];
-        $this->db(['shardSize' => 5])->insert('fxs', array_map(function ($n) { return ['v' => $n]; }, range(0, 6)));
+        $this->db(['shardSize' => 5])->insert('fxs', array_map(function ($n) {
+            return ['v' => $n];
+        }, range(0, 6)));
         \noneDB::clearStaticCache();
         $this->runChild('$db = ' . $this->childDb($config) . ';
             foreach ([7, 8, 9, 10] as $v) { $db->insert("fxs", ["v" => $v]); }
@@ -928,8 +969,12 @@ class SpecStorageTest extends RegressionTestCase
             noneDB\Tests\Support\Testing::setFaultHook(function ($point, $ctx) { if ($point === "append:after" && preg_match("#/segments/s\\\\d+\\\\.jsonl$#", $ctx["path"] ?? "")) { exit(0); } });
             $db->flush("fxs");');
         $this->assertFileExists($this->dbPath('fxs', 'flushing', 7), 'precondition: interrupted flush starting at key 7');
-        $this->assertSame([5, 6, 7, 8, 9], array_column(array_map(function ($l) { return json_decode($l, true); },
-            $this->linesOf($this->dataFile('fxs', 1))[0]), 'key'), 'precondition: only the shard 1 append happened');
+        $this->assertSame([5, 6, 7, 8, 9], array_column(array_map(
+            function ($l) {
+                return json_decode($l, true);
+            },
+            $this->linesOf($this->dataFile('fxs', 1))[0]
+        ), 'key'), 'precondition: only the shard 1 append happened');
         \noneDB::clearStaticCache();
         $db = $this->db(['shardSize' => 5]);
         $all = $db->find('fxs', 0);
@@ -999,6 +1044,39 @@ class SpecStorageTest extends RegressionTestCase
     // ------------------------------------------------------------------
 
     /**
+     * @test docs/API.md "Floats keep their type", STORAGE_FORMAT.md §6.1 (`JSON_PRESERVE_ZERO_FRACTION`,
+     * `serialize_precision -1`): the same for a record that passes the write buffer, one record or a list
+     */
+    public function aRecordThatPassesTheWriteBufferKeepsItsFloats(): void
+    {
+        $this->precision = ini_get('serialize_precision');
+        ini_set('serialize_precision', '5');
+        $db = $this->db(['shardingEnabled' => false, 'bufferEnabled' => true]);
+        $one = ['f' => 28.980345, 'sum' => 0.1 + 0.2, 'two' => 2.0, 'negzero' => -0.0, 'int' => 2, 'nested' => [1.0, 2.5]];
+        $this->assertSame(['n' => 1], $db->insert('bfl', $one));
+        $this->assertSame(['n' => 2], $db->insert('bfl', [['two' => 4.0, 'sum' => 0.7 + 0.1], ['two' => 6.0, 'sum' => 0.1 + 0.2]]));
+        ini_set('serialize_precision', (string)$this->precision);
+        $this->assertFileDoesNotExist($this->dataFile('bfl') . '.none', 'precondition');
+        $found = $db->find('bfl', 0); // flushes the buffer
+        [$lines] = $this->linesOf($this->dataFile('bfl'));
+        $stored = array_map(function ($line) {
+            return json_decode($line, true);
+        }, $lines);
+        foreach ([$stored, $found] as $which => $records) {
+            $label = $which === 0 ? 'data file' : 'find()';
+            $this->assertCount(3, $records, $label);
+            foreach (['f', 'sum', 'two', 'int', 'nested'] as $field) {
+                $this->assertSame($one[$field], $records[0][$field], "$label: $field");
+            }
+            $this->assertIsFloat($records[0]['two'], "$label: 2.0 stays a float");
+            $this->assertIsFloat($records[0]['nested'][0], "$label: 1.0 in a list stays a float");
+            $this->assertSame('-0.0', json_encode($records[0]['negzero'], JSON_PRESERVE_ZERO_FRACTION), "$label: -0.0 keeps its sign");
+            $this->assertSame([4.0, 0.7 + 0.1], [$records[1]['two'], $records[1]['sum']], "$label: of a list");
+            $this->assertSame([6.0, 0.1 + 0.2], [$records[2]['two'], $records[2]['sum']], "$label: of a list");
+        }
+    }
+
+    /**
      * @test docs/API.md "Floats keep their type"; serialize_precision never truncates stored floats
      * (STORAGE_FORMAT.md 2: serialize_precision = -1); "Values JSON can't represent (invalid UTF-8, NAN, INF): nothing is written"
      */
@@ -1027,7 +1105,7 @@ class SpecStorageTest extends RegressionTestCase
             'empty' => [],
             'emptyObject' => new \stdClass(),
         ];
-        $this->assertSame(['n' => 1], $db->insert('fl', $values));
+        $this->assertSame(['n' => 1, 'keys' => [0]], $db->insert('fl', $values));
         $this->assertSame(['n' => 1], $db->update('fl', [['key' => 0], ['set' => ['upd' => 1.0000000000000002, 'f2' => 0.30000000000000004]]]));
         ini_set('serialize_precision', (string)$this->precision);
 
@@ -1111,11 +1189,12 @@ class SpecStorageTest extends RegressionTestCase
         $updateError = ['n' => 0, 'error' => 'Please check your update parameters'];
         foreach ([
             'string', null, 5, [], [['v' => 1]], ['v', ['set' => ['a' => 1]]], [1 => ['set' => ['a' => 1]]],
-            [['v' => 1], 'set'], [['v' => 1], []], [['v' => 1], ['values' => ['a' => 1]]], [['v' => 1], ['set' => 'a']],
+            [['v' => 1], 'set'], [['v' => 1], []], [['v' => 1], ['set' => 'a']],
             [['v' => 1], ['set' => ['key' => 5]]], [[], ['set' => ['a' => 1, 'key' => 5]]],
         ] as $i => $data) {
             $this->assertSame($updateError, $db->update('ia', $data), "update #$i");
         }
+        $this->assertSame(['n' => 0, 'error' => "unknown update operator 'values'"], $db->update('ia', [['v' => 1], ['values' => ['a' => 1]]]));
         foreach (['string', 0, null, 1.5, true] as $i => $filter) {
             $this->assertSame(['n' => 0, 'error' => 'Please check your delete parameters'], $db->delete('ia', $filter), "delete #$i");
         }
@@ -1124,8 +1203,8 @@ class SpecStorageTest extends RegressionTestCase
         $this->assertSame([1, 2], array_column($db->find('ia', 0), 'v'));
 
         // A record with a nested "key" and a single record whose first field is numeric are valid
-        $this->assertSame(['n' => 1], $db->insert('ia', ['data' => ['key' => 'nested']]));
-        $this->assertSame(['n' => 1], $db->insert('ia', ['a' => 1, 0 => ['x']]));
+        $this->assertSame(['n' => 1, 'keys' => [2]], $db->insert('ia', ['data' => ['key' => 'nested']]));
+        $this->assertSame(['n' => 1, 'keys' => [3]], $db->insert('ia', ['a' => 1, 0 => ['x']]));
         $this->assertSame([['data' => ['key' => 'nested'], 'key' => 2]], $db->find('ia', ['key' => 2]));
         $this->assertSame([['a' => 1, 0 => ['x'], 'key' => 3]], $db->find('ia', ['key' => 3]));
     }
@@ -1218,8 +1297,10 @@ class SpecStorageTest extends RegressionTestCase
                 }
                 $this->assertSame($expected, $records, "shard $shard: its key range, in key order, current versions only");
             }
-            $this->assertSame(['sharded' => true, 'shards' => 3, 'totalRecords' => 8, 'deletedCount' => 0, 'shardSize' => 4, 'nextKey' => 11],
-                $db->getShardInfo('mg'));
+            $this->assertSame(
+                ['sharded' => true, 'shards' => 3, 'totalRecords' => 8, 'deletedCount' => 0, 'shardSize' => 4, 'nextKey' => 11],
+                $db->getShardInfo('mg')
+            );
             $expectedAll = [];
             foreach ($model as $k => $r) {
                 $expectedAll[] = $r + ['key' => $k];
@@ -1251,7 +1332,9 @@ class SpecStorageTest extends RegressionTestCase
     public function theSwitchToShardsKeepsATombstoneForTheHighestKey(): void
     {
         $db = $this->db(['shardSize' => 4, 'shardingEnabled' => false, 'autoCompactThreshold' => 1]);
-        $db->insert('mt', array_map(function ($n) { return ['n' => $n]; }, range(0, 10)));
+        $db->insert('mt', array_map(function ($n) {
+            return ['n' => $n];
+        }, range(0, 10)));
         $db->delete('mt', ['key' => [9, 10]]);
         $this->assertSame(['success' => true, 'status' => 'converted'], $db->convertToSharded('mt'));
         $this->deleteCheckpoints();
@@ -1275,7 +1358,9 @@ class SpecStorageTest extends RegressionTestCase
             $this->cleanTestDirectory();
             $config = ['shardSize' => 1000, 'shardingEnabled' => false, 'autoCompactThreshold' => 1000];
             $db = $this->db($config);
-            $db->insert('mb', array_map(function ($i) { return ['i' => $i]; }, range(0, $n - 1)));
+            $db->insert('mb', array_map(function ($i) {
+                return ['i' => $i];
+            }, range(0, $n - 1)));
             if ($early !== []) {
                 $this->assertSame(count($early), $db->delete('mb', ['key' => $early])['n']);
             }
@@ -1302,16 +1387,65 @@ class SpecStorageTest extends RegressionTestCase
     public function aSwitchWritesEveryShardWithItsCheckpoint(): void
     {
         $db = $this->db(['shardSize' => 10, 'shardingEnabled' => false]);
-        $db->insert('sc', array_map(function ($i) { return ['i' => $i]; }, range(0, 34)));
+        $db->insert('sc', array_map(function ($i) {
+            return ['i' => $i];
+        }, range(0, 34)));
         $db->delete('sc', ['key' => [3, 12, 34]]);
         $this->assertSame(['success' => true, 'status' => 'converted'], $db->convertToSharded('sc'));
         foreach (range(0, 3) as $shard) {
             $data = $this->dbPath('sc', 'data', $shard);
             $kix = $this->readKeyIndexFile($this->dbPath('sc', 'kix', $shard));
             clearstatcache();
-            $this->assertSame([filesize($data), 10 * $shard, $shard, 10, $this->keyIndexOfData($data)],
-                [$kix['header']['s'], $kix['header']['base'], $kix['header']['sid'], $kix['header']['z'], $kix['entries']], "shard $shard");
+            $this->assertSame(
+                [filesize($data), 10 * $shard, $shard, 10, $this->keyIndexOfData($data)],
+                [$kix['header']['s'], $kix['header']['base'], $kix['header']['sid'], $kix['header']['z'], $kix['entries']],
+                "shard $shard"
+            );
         }
+    }
+
+    /**
+     * @test STORAGE_FORMAT.md §6.4: a checkpoint is the key index of the bytes it covers: a process that reads it
+     * knows what a process knows that reads the lines. After a switch that holds for the counters too, also in a
+     * shard whose highest keys were deleted before the switch (no line names them any more) and in one that lost
+     * every record. The highest key of all is kept by its tombstone (§5.2).
+     */
+    public function theCheckpointOfASwitchedShardCountsWhatItsLinesSay(): void
+    {
+        $db = $this->db(['shardSize' => 10, 'shardingEnabled' => false]);
+        $db->insert('sn', array_map(function ($i) {
+            return ['i' => $i];
+        }, range(0, 34)));
+        // the highest keys of shard 0, every key of shard 1, a key in the middle of shard 2, the highest key of all
+        $db->delete('sn', ['key' => array_merge([8, 9], range(10, 19), [25], [34])]);
+        $this->assertSame(['success' => true, 'status' => 'converted'], $db->convertToSharded('sn'));
+        $expected = [0 => [8, 8], 1 => [0, 0], 2 => [10, 9], 3 => [5, 4]]; // shard => [next local key, live keys] of its lines
+        foreach ($expected as $shard => [$next, $live]) {
+            $data = $this->dbPath('sn', 'data', $shard);
+            $model = \noneDB\Tests\Support\Formats::segmentOfData($data, null, 10 * $shard, 10 * $shard + 10);
+            $this->assertSame([$next, $live, true], [$model['n'], count($model['live']), $model['clean']], "shard $shard: its lines");
+            $header = $this->readKeyIndexFile($this->dbPath('sn', 'kix', $shard))['header'];
+            $this->assertSame(
+                ['s' => filesize($data), 'n' => $model['n'], 'live' => count($model['live']), 'd' => $model['d'], 't' => $model['t']],
+                ['s' => $header['s'], 'n' => $header['n'], 'live' => $header['live'], 'd' => $header['d'], 't' => $header['t']],
+                "shard $shard: its checkpoint"
+            );
+        }
+        $this->assertSame("{\"__nonedb_deleted\":34}\n", substr((string)file_get_contents($this->dbPath('sn', 'data', 3)), -24));
+        // With the checkpoints or without them, the next key is 35
+        foreach (['with the checkpoints' => false, 'without them' => true] as $label => $lose) {
+            \noneDB::clearStaticCache();
+            if ($lose) {
+                foreach (range(0, 3) as $shard) {
+                    unlink($this->dbPath('sn', 'kix', $shard));
+                }
+            }
+            $db = $this->db(['shardSize' => 10, 'shardingEnabled' => false]);
+            $this->assertSame(35, $db->getShardInfo('sn')['nextKey'], $label);
+            $this->assertSame(21, $db->count('sn'), $label);
+            $this->assertTrue($db->checkIntegrity('sn')['ok'], $label);
+        }
+        $this->assertSame(['n' => 1, 'keys' => [35]], $db->insert('sn', ['i' => 'next']));
     }
 
     /**
@@ -1323,7 +1457,9 @@ class SpecStorageTest extends RegressionTestCase
     {
         $config = ['shardSize' => 10, 'shardingEnabled' => false];
         $db = $this->db($config);
-        $db->insert('sv', array_map(function ($i) { return ['i' => $i]; }, range(0, 29)));
+        $db->insert('sv', array_map(function ($i) {
+            return ['i' => $i];
+        }, range(0, 29)));
         $home = $this->dbPath('sv', 'home');
         $this->setFaultHook(function ($point, $context) use ($home) {
             if ($point === 'switch:shard-written' && $context['shard'] === 1) {
@@ -1353,12 +1489,17 @@ class SpecStorageTest extends RegressionTestCase
     public function theSwitchToShardsStartsOnceShardSizeKeysWereAssigned(): void
     {
         $db = $this->db(['shardSize' => 5]);
-        $db->insert('am', array_map(function ($n) { return ['n' => $n]; }, range(0, 3)));
+        $db->insert('am', array_map(function ($n) {
+            return ['n' => $n];
+        }, range(0, 3)));
         $db->delete('am', ['key' => [0, 1]]);
         $this->assertFalse($db->getShardInfo('am')['sharded'], '4 keys assigned');
         $db->insert('am', ['n' => 4]);
-        $this->assertSame(['sharded' => true, 'shards' => 1, 'totalRecords' => 3, 'deletedCount' => 0, 'shardSize' => 5, 'nextKey' => 5],
-            $db->getShardInfo('am'), '5 keys assigned, 3 live');
+        $this->assertSame(
+            ['sharded' => true, 'shards' => 1, 'totalRecords' => 3, 'deletedCount' => 0, 'shardSize' => 5, 'nextKey' => 5],
+            $db->getShardInfo('am'),
+            '5 keys assigned, 3 live'
+        );
         $this->assertSame([2, 3, 4], array_column($db->find('am', 0), 'key'));
     }
 
@@ -1371,7 +1512,9 @@ class SpecStorageTest extends RegressionTestCase
         $next = 0;
         // Shards of 3: [0,3) [3,6) [6,9) [9,12) [12,15); step 5 empties shard 2, which compact() removes
         $script = [
-            ['insert', array_map(function ($n) { return ['n' => $n, 'g' => $n % 4]; }, range(0, 9))],
+            ['insert', array_map(function ($n) {
+                return ['n' => $n, 'g' => $n % 4];
+            }, range(0, 9))],
             ['update', ['g' => 1], ['u' => 'one']],
             ['delete', ['key' => [0, 6, 8]]],
             ['insert', [['n' => 10, 'g' => 2], ['n' => 11, 'g' => 1]]],
@@ -1393,7 +1536,7 @@ class SpecStorageTest extends RegressionTestCase
         foreach ($script as $step => $op) {
             if ($op[0] === 'insert') {
                 foreach ([$plain, $sharded] as $db) {
-                    $this->assertSame(['n' => count($op[1])], $db->insert($db === $plain ? 'eqp' : 'eqs', $op[1]));
+                    $this->assertSame(['n' => count($op[1]), 'keys' => range($next, $next + count($op[1]) - 1)], $db->insert($db === $plain ? 'eqp' : 'eqs', $op[1]));
                 }
                 foreach ($op[1] as $r) {
                     $model[$next++] = $r;
@@ -1456,7 +1599,9 @@ class SpecStorageTest extends RegressionTestCase
     public function anUnreadableMetaIsRebuiltWithTheShardSizeTheKeysAllow(): void
     {
         $db = $this->db(['shardSize' => 5]);
-        $db->insert('rm', array_map(function ($n) { return ['n' => $n]; }, range(0, 11)));
+        $db->insert('rm', array_map(function ($n) {
+            return ['n' => $n];
+        }, range(0, 11)));
         $this->deleteCheckpoints();
         file_put_contents($this->dbPath('rm', 'shards'), '');
         \noneDB::clearStaticCache();
@@ -1475,8 +1620,11 @@ class SpecStorageTest extends RegressionTestCase
     /** @test STORAGE_FORMAT.md 6.4: a checkpoint that doesn't fit is rebuilt from the data, together with the shard counters */
     public function aShardCheckpointThatDoesNotFitIsRebuiltAndTheCountersRecounted(): void
     {
+        $this->withoutCacheCheck('writes a checkpoint that does not fit and wrong counters into shards.json');
         $db = $this->db(['shardSize' => 5]);
-        $db->insert('sc', array_map(function ($n) { return ['n' => $n]; }, range(0, 11)));
+        $db->insert('sc', array_map(function ($n) {
+            return ['n' => $n];
+        }, range(0, 11)));
         $ckpt = $this->dbPath('sc', 'kix', 1);
         $file = $this->readKeyIndexFile($ckpt);
         $checkpoint = $file['header'];
@@ -1510,12 +1658,16 @@ class SpecStorageTest extends RegressionTestCase
         foreach (['plain' => ['shardingEnabled' => false], 'sharded' => ['shardSize' => 3]] as $case => $config) {
             $this->cleanTestDirectory();
             $db = $this->db($config);
-            $db->insert('fd', array_map(function ($n) { return ['n' => $n]; }, range(0, 6)));
+            $db->insert('fd', array_map(function ($n) {
+                return ['n' => $n];
+            }, range(0, 6)));
             $db->find('fd', 0);
             $before = $this->snapshot('fd');
             unset($before['LOCK']);
             $info = $db->getShardInfo('fd');
-            $this->setStatic('flushFn', function () { return false; });
+            $this->setStatic('flushFn', function () {
+                return false;
+            });
             try {
                 $db->delete('fd', ['n' => 4]);
                 $this->fail("$case: the delete must fail");
@@ -1540,18 +1692,22 @@ class SpecStorageTest extends RegressionTestCase
     public function aCompactionThatCannotSyncItsNewFileFailsAndLosesNothing(): void
     {
         $db = $this->db(['shardingEnabled' => false, 'autoCompactThreshold' => 1]);
-        $db->insert('cs', array_map(function ($n) { return ['n' => $n]; }, range(0, 9)));
+        $db->insert('cs', array_map(function ($n) {
+            return ['n' => $n];
+        }, range(0, 9)));
         $db->delete('cs', ['key' => [1, 2, 3]]);
         $bytes = file_get_contents($this->dataFile('cs'));
         $this->setStatic('syncFn', function ($handle, string $kind) {
             return $kind !== 'file';
         });
+        $thrown = null;
         try {
             $db->compact('cs');
-            $this->fail('the compaction must fail');
         } catch (\RuntimeException $e) {
-            $this->assertStringContainsString('compaction', $e->getMessage());
+            $thrown = $e;
         }
+        $this->assertNotNull($thrown, 'the compaction must fail');
+        $this->assertStringContainsString('compaction', $thrown->getMessage());
         $this->setStatic('syncFn', null);
         clearstatcache();
         $this->assertSame($bytes, file_get_contents($this->dataFile('cs')), 'the data file was not replaced');
@@ -1570,6 +1726,7 @@ class SpecStorageTest extends RegressionTestCase
      */
     public function aDataFileThatShrankBehindACachedIndexIsDetected(): void
     {
+        $this->withoutCacheCheck('puts an older copy of the data file in place behind the process\'s cached index');
         foreach (['after a write of this process' => true, 'after a read only' => false] as $case => $wrote) {
             $this->cleanTestDirectory();
             $db = $this->db(['shardingEnabled' => false]);
@@ -1592,9 +1749,10 @@ class SpecStorageTest extends RegressionTestCase
                 clearstatcache();
                 $this->assertSame($restored, file_get_contents($this->dataFile('sh')), "$case: nothing written");
             }
-            $this->assertSame(['n' => 1], $db->insert('sh', ['v' => 'd']), $case);
+            $inserted = $db->insert('sh', ['v' => 'd']);
             $all = $db->find('sh', 0);
             $this->assertSame(['a', 'b', 'd'], array_column($all, 'v'), $case);
+            $this->assertSame(['n' => 1, 'keys' => [$all[2]['key']]], $inserted, "$case: the key reported is the record's");
             $this->assertSame(count($all), count(array_unique(array_column($all, 'key'))), "$case: keys unique");
             \noneDB::clearStaticCache();
             $this->assertSame($all, $this->db(['shardingEnabled' => false])->find('sh', 0), "$case: the same for a new process");

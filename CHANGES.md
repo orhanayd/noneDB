@@ -1,5 +1,300 @@
 # noneDB Changelog
 
+## v4.1.0 (2026-11-27)
+
+### Atomic writes, transactions, rules and the query language of MongoDB
+
+noneDB 4.1 adds what applications reach for most after `find()` and `insert()`: changes that read and write a record
+under one lock (counters, upserts, job queues), transactions over several records and databases that hold when the
+process is killed, rules the data must keep (unique values, a schema, expiry), and the query operators, paths,
+aggregates and cursors of MongoDB, in the facade and the query builder alike. The storage format stays 4:
+databases of noneDB 4.0.0 open as they are.
+
+Two experiments on 4.0.0 show why. Four processes that each ran `first()` and then `update(v + 1)` 500 times ended
+with 500 instead of 2000. Four processes that inserted 200 e-mails after an `exists()` check inserted 203 records.
+With 4.1, `increment()` gives exactly 2000, and the upsert exactly 200 records.
+
+---
+
+### Upgrading from 4.0.0 (read first)
+
+There is nothing to migrate: replace `noneDB.php`. A database 4.0.0 wrote is opened as it is, a write buffer a 4.0.0
+process left behind included, and reading it changes none of its data files. The released 4.0.0 and this version
+take turns on the same files in `tests/Differential/Release40CompatibilityTest.php`.
+
+1. **Stop every 4.0.0 process first**, as for any new version. Above all, never let noneDB 4.0.0 write a
+   database that has rules: it doesn't know them. It would write records that break them, switch the database to
+   shards without its rules file, and back it up without it. `checkIntegrity()` of 4.1 finds such records.
+2. **Field indexes of dotted names** (`address.city`) are built again once, at their first use: their files now
+   say `v` 2. Every other index file is used as it is.
+3. **Changed behaviour:**
+   - **The facade's filters take operators.** A value whose keys all start with `$` is a set of operators:
+     `find("users", ["age" => ['$gte' => 18]])` used to look for the array `['$gte' => 18]`. To find such an array,
+     write `['$eq' => [...]]`. An unknown operator, or an array that mixes `$` keys with others, throws
+     `InvalidArgumentException` (it matched nothing before). `["key" => ['$gt' => 5]]` compares the keys (before:
+     the key 5). A list of keys (`["key" => [1, 2]]`) means what it did.
+   - **`$or`, `$and` and `$nor`** at the top of a filter combine filters; they used to be field names. Every
+     other name, also one starting with `$`, is still a field.
+   - **Dotted names are paths** into nested arrays: in filters, `sort()`, `select()`, `groupBy()`, the
+     aggregates, field indexes and writes. A record with a top-level field of that very name is read and written
+     on that field, as before. So `update` with `set ['a.b' => 1]` writes `b` inside `a` when the record has no
+     field `a.b`; so do `removeFields(['a.b'])` and `getKeysFromFieldIndex()`.
+   - **`insert()` returns the keys**: `["n" => 2, "keys" => [7, 8]]`. A buffered insert gets its keys at the
+     flush and returns `["n" => N]`.
+   - **Sums are exact.** `sum()` adds integers exactly and returns an `int` while the sum fits in one (the
+     query builder's `sum()` returned a `float`: 9007199254740993 came back as 9007199254740992.0); floats are
+     added with a compensated sum (`0.1` ten times is `1.0`, it was 0.9999999999999999). `avg()` is always a
+     `float`, in the facade too. A numeric string too large for a float (`"1e400"`) is not a number. `having()`
+     adds the same way.
+   - **An update writes only the records it changes.** `n` is still the number of matching records; an update
+     that changes nothing writes nothing (the generation and `getDurability()['lastOperation']` stay).
+   - **Messages:** an unknown update operator answers `unknown update operator 'x'` (was `Please check your update
+     parameters`); the unknown-operator message of filters lists the new operators; a query builder write with
+     `groupBy()` names every write in its `LogicException`.
+   - **Reports:** `checkIntegrity()` compares the global indexes of a sharded database too: one that would make a
+     lookup skip a shard for a value or an area a record of the shard holds is an index mismatch (`global field F`,
+     `global spatial F`; `rebuildIndex()` repairs it).
+   - **Reports:** `checkIntegrity()` has a `rules` member, and its `ok` is false when the rules file can't be read
+     or a record breaks a rule; `getMetrics($db)['database']` has a `rules` member, and `bytes.metadata` counts the
+     `rules` and `ttl.next` files. `checkIntegrity()` also has a `transaction` member (`null` unless a killed
+     process left one).
+4. **Transactions and noneDB 4.0.0.** A database that a killed 4.1 process left inside a transaction (or a
+   `bulkWrite()`) answers every call of 4.0.0 with `MAINTENANCE_IN_PROGRESS` until a 4.1 process has opened it.
+   Never run `migrateKey()` of 4.0.0 on such a store: it clears that mark without undoing the transaction, and
+   4.1 can then only report it (`checkIntegrity()`: `transaction.state` `abandoned`), not take it back
+   (docs/OPERATIONS.md §9).
+
+---
+
+### Atomic writes
+
+- **Update operators** in `update()`, the query builder's new `modify()`, `upsert()` and `findOneAndUpdate()`, and
+  `bulkWrite()`: `set`, `unset`, `rename`, `inc`, `mul`, `min`, `max`, `push` (with `$each`, `$slice`),
+  `addToSet`, `pull` (with `$in`), `pop`, `setOnInsert` (docs/API.md "update()"). Each matching record is read,
+  changed and written under the database's exclusive lock. Overflowing integers, a number operator on a value
+  that is no number, a path through a scalar refuse the write; the whole call is undone.
+- **Upsert** (`update(..., ["upsert" => true])`, builder `upsert()`): no match inserts one record built from the
+  filter's equalities, `setOnInsert` and the operators.
+- **`increment()` / `decrement()`** in the facade and the builder.
+- **`findOneAndUpdate()` / `findOneAndDelete()`** (builder): the first record of the query, changed or deleted, and
+  returned, under one lock: a job queue no two workers share.
+- **`bulkWrite()`**: inserts, updates and deletes in order under one lock; when one is refused or throws, all of
+  them are undone, and when the process is killed half-way the next session undoes them (below).
+- **`noneDB::WRITE_REJECTED`** (3312): the `RuntimeException` code of a refused `findOneAndUpdate()` /
+  `findOneAndDelete()`, and of every refused write inside a transaction; outside one the other writes answer the
+  message in `error`.
+
+### Transactions
+
+- **`transaction($databases, $fn)`**: the callback runs with every named database locked exclusively, and what it
+  writes is committed together or not at all: when it throws, when a write is refused (which throws
+  `WRITE_REJECTED` inside a transaction and leaves it rollback-only), and when the process is killed at any
+  point. Reads inside see the transaction's own writes; the rules hold against them. The result is the
+  callback's value (docs/API.md "Transactions").
+- **Several databases commit at one moment.** After a kill every database of a transaction is as before it or
+  every one is as after it; the next session of any process, a read included, sees to that before it does
+  anything else.
+- **`bulkWrite()` is crash-atomic** in the same way: after a kill the database holds all of its entries or none.
+- **Refused inside a transaction** (`LogicException`): a database that was not named, another store, a nested
+  transaction, `setRules()`, the index methods, `rebuildIndex()`, `compact()`, `convertToSharded()`, `dropDB()`,
+  `backup()`, `restore()`, key maintenance.
+- **Reports**: `getDurability()['lastOperation']` of a transaction (`op` `transaction`, `dbs`,
+  `pendingRecovery`); `checkIntegrity()` and `getMetrics()` show a pending transaction without touching it; the
+  recovery log's `txn-undo`, `transaction-rolled-back`, `transaction-completed`, `transaction-abandoned`,
+  `transaction-discarded`.
+- **Limits:**
+  - Durable mode syncs a transaction three times at least (its journal, its data, its commit): a `bulkWrite()`
+    of one entry costs three syncs there where the single call costs one; one of many entries costs far fewer
+    than the single calls (1200 updates of one segment: 3 syncs, not 1200).
+  - A transaction keeps every other process out of its databases while its callback runs; they fail with
+    `LOCK_FAILED` after `lockTimeout`. Locks are not fair: readers that never stop can keep a writer waiting.
+  - Calls that write several records outside `transaction()` (`insert()` of a list, `update()` and `delete()` by
+    filter) may still leave a part of themselves when the process is killed.
+  - Performance mode promises nothing after a power loss. The undo after the restart may cut lines written in
+    the last seconds before it (they are kept in quarantine).
+  - Undoing the transaction of a killed process copies what it had written to quarantine: time and disk in
+    proportion to that.
+  - In a database without shards the keys of rolled-back inserts are given again; a sharded one leaves them
+    unused.
+  - The journal rests on the assumption the state record already rests on: one write of at most 384 bytes at the
+    start of a file reaches the disk whole or not at all (it lies within one sector).
+
+### Rules
+
+`setRules($db, ["unique" => [...], "schema" => [...], "ttl" => [...]])`, `getRules()`, `purgeExpired()`:
+- **unique**: no two records hold the same value (typed; `null` and missing values are free) at these paths;
+  checked through field indexes under the write lock, so concurrent inserts never duplicate a value.
+- **schema**: `required` paths; per path `type`, `enum`, `min`/`max`, `minLength`/`maxLength`,
+  `minItems`/`maxItems`, `pattern`; `additional`.
+- **ttl**: records expire at their time field plus `seconds`. `purgeExpired()` deletes them; writes purge what is
+  due a part at a time (`ttl.next` remembers when). Reads don't hide expired records.
+- `setRules()` checks the existing records first and changes nothing when one breaks a new rule. The rules are a
+  checksummed file of the database's generation: they go with backups, restores and the switch to shards. A
+  damaged file stops writes (`FORMAT_DAMAGED`), never reads; `checkIntegrity()` reports records that break the
+  rules. `dropFieldIndex()` refuses a field a rule uses.
+
+### Queries
+
+- **The facade takes the builder's operators**, and both take new ones: `$all`, `$size`, `$elemMatch`, `$type`,
+  `$mod`, `$not`, and `$or` / `$and` / `$nor` inside a filter. `$or` and `$and` use field indexes; one plan for
+  both APIs.
+- **Field paths**: `address.city`, `tags.0` everywhere a field name is taken (spatial fields excepted: they stay
+  top-level names, docs/SPATIAL.md).
+- **`aggregate()`**: several aggregates in one pass, per group with `groupBy()`, filtered by `having()`, sorted and
+  sliced as rows; memory grows with the groups, not the records.
+- **`cursor()` / `chunk()`**: the records of a query a batch at a time, with no lock held while the caller works;
+  each record at most once, none inserted after the start.
+
+### Fixes
+
+- **A rolled-back write could leave an index of its lines behind.** A write of several steps (`bulkWrite()`, a
+  write by filter over several shards) that built an index or wrote a checkpoint after its first append, and was
+  then rolled back, left that file in place. A global field index made that way went on being used: a lookup
+  could miss a record the rollback had restored, and a unique rule could accept its value a second time. A field
+  index or a checkpoint of the rolled-back lines could be used again once later lines had the same length and the
+  same end. A rollback now removes what the write derived from its appends. A full recovery (`J`) removes the
+  global indexes and every checkpoint or index that covers more bytes than its segment has, and fails while it
+  can't: it used to go on with a file it could not remove (DURABILITY.md §4, STORAGE_FORMAT.md §7.3).
+- **A spatial query could miss a record after `compact()` removed an emptied shard** (in 4.0.0 too). The
+  compaction wrote the global spatial index again without the removed shard, and with that vouched for the
+  entries of the shards it had just replaced. A record that had moved before the compaction was then not found
+  at its new place by `withinBBox()`, `withinDistance()` and the other spatial queries, until the shard's index
+  was built again. The compaction now removes the global spatial index (the lookups make it again). A database
+  that 4.0.0 compacted that way needs no step: a global spatial index that 4.0.0 wrote is used entry by entry,
+  each checked against its shard, and written again once checked (STORAGE_FORMAT.md §6.5, header member `lv`).
+- **A lookup could skip a shard the global field index had no room for yet** (in 4.0.0 too). A sharded database's
+  global field index is made for a number of shards and of values per shard. When a lookup made the field index of
+  a shard beyond that (the ninth, the seventeenth, … shard, or one with more values than the file has bits for), the
+  shard was listed in the global index at once, but without its filter, which came only when the lock session
+  ended. Every later lookup of that session then took the shard to hold no value: a unique rule accepted a value
+  the shard held (an `insert()` of several records, a `bulkWrite()`), and an `update()` or `delete()` by that field
+  later in the same `bulkWrite()` missed the shard's records. It happened in a process's first operations on the
+  index, so in any web request. A shard's entry now always goes with its filter: until the file is made again, a
+  lookup reads the shard, or its lines since the filter the file has for it.
+- **A process went on with the epoch of a segment whose checkpoint had been made again** (in 4.0.0 too). A
+  segment's checkpoint names the segment's epoch, which the segment's index files and the entries of the global
+  indexes refer to. A checkpoint that was lost (it is a derived file), one that did not fit its data and was
+  rebuilt, and every checkpoint `rebuildIndex()` made got a new epoch, and nothing told the other processes: a
+  long-running one kept the key index it held, under the epoch that was gone. No answer was wrong for it. It read
+  shards the global index could have ruled out, and the index files it then wrote named an epoch no other process
+  had, which made those processes build the same files again. A new epoch of a segment that was there now comes
+  under a new lock epoch, which makes every process read the database's files again (STORAGE_FORMAT.md §6.4).
+- **`getMetrics()`, `explain()` and `backup()` could write index files** (in 4.0.0 too). They change nothing of a
+  database. But when one of them met a checkpoint that did not fit its data file, it rebuilt the segment's indexes
+  as a read does: the field and spatial index files of the segment were written again, and the checkpoint was not,
+  so those files named an epoch no checkpoint had and the next process built them once more. They now replay the
+  lines in memory, as for a checkpoint that is missing, and leave every file as it is; the next read or write that
+  loads the segment rebuilds the checkpoint.
+- **A refused write left the database marked for recovery.** In a sharded database a write that was refused after
+  it had written records (an `update()` whose fifth record can't take the change, a later entry of a
+  `bulkWrite()`) was undone, but the shards it had touched stayed noted in the state record: until the next read or
+  write, which ran a recovery, `checkIntegrity()` answered `ok` false with `pendingRecovery`, and `getMetrics()`
+  `recoveryPending`. A refused write leaves nothing behind now. A write that fails (an error of the disk) still
+  leaves the recovery to the next session.
+- **`setRules()` and `checkIntegrity()` could take minutes with a unique rule under a small cache limit.** The
+  check that no two records hold one value compares the values a share at a time, a pass over the records for
+  each share, so that the values held at once fit the limit. With a small `cacheMemoryLimit` a share was a fraction
+  of one value: a database of 80 records was read twenty-five thousand times. A share is at least the values of
+  one batch of records (10 000) now, which are decoded together whatever the limit is.
+- **`compact()` wrote a line into a shard that had never held one** (a shard an insert had begun before it was
+  undone): the tombstone of the last key of the shard before it. `checkIntegrity()` then reported a bad line, and
+  every later `compact()` moved it to quarantine and wrote it again. No record was affected.
+- **Removing the rules, or the last index, could report success when nothing was removed.** `setRules($db, [])`
+  removes the rules file, and dropping the last field or spatial index removes the index list. When that file
+  could not be removed the call answered as if it had worked: the process went on without the rules (or the
+  index) while the file said otherwise to every other process. Both now throw a `RuntimeException`, and nothing
+  changes.
+- **A buffered insert could be lost after another process died in the middle of its own** (in 4.0.0 too). A process
+  that had flushed its write buffer remembered that the buffer file was gone. When another process then buffered a
+  record and was killed in the middle of the line, the first process appended its next record without looking at
+  the file: the record ended on the torn line, and the flush set both aside as one damaged line. What a process
+  remembers of the buffer's end now goes with everything else a write of another process makes stale: the torn
+  line is set aside and cut first, and the record is kept.
+- **A long-running process that used many databases grew without bound** (in 4.0.0 too). What a process remembers
+  of each database it has used (a few KiB) was not covered by `cacheMemoryLimit`: a worker that went through
+  thousands of databases was over the limit for good, lost its cache with every operation, and ended at PHP's
+  `memory_limit` (at 32M: after about 3500 small databases). Over the limit a process now forgets the databases it
+  holds no index of, except the 64 it used last. The lines parsed after an index's checkpoint are dropped by the limit as
+  the indexes are. A process also kept things of databases that had been dropped and of shards a compaction had
+  removed; it keeps nothing of them now.
+- **A restore that was refused or failed left a damaged database open to the process that tried** (in 4.0.0
+  too). After `restore()` was refused, or failed, for a database that answers `FORMAT_DAMAGED`, the same process
+  read records of an old generation of it, or nothing, and could write. The database stays damaged to that
+  process as to every other.
+- **`getMetrics()` of a sharded database whose `shards.json` can't be read said `records` 0.** The number comes
+  from the shards then.
+- **A state record with an empty token was accepted.** By STORAGE_FORMAT.md §4.2 it is damaged, and is read so.
+- **`-0.0` and `0.0` were two values in a process with opcache** (in 4.0.0 too). The engine made them one by
+  adding `0.0`, and opcache's optimizer takes that sum for the float itself. With opcache on (the usual setup of
+  a web SAPI) `distinct()` and groups listed both zeros, and a find of `0.0` through a field index missed the
+  record that holds `-0.0` (a scan found it). They are one value everywhere again, by a comparison. A field index
+  written by a process with opcache may hold `-0.0` in a bucket of its own: `createFieldIndex()` on the field
+  builds it again.
+- **The first look at a database cost more the more databases a process knew** (in 4.0.0 too). A process that opens
+  a database for the first time looked through everything it kept, of every database, for entries of that one to
+  drop; there are none. A worker that went through 2000 small databases spent 3 to 4 seconds on that where 1 is
+  the work (400 databases: 255 ms where 181 are). Nothing is searched at a first look now.
+- **An instance with caches of its own, used inside an operation of another instance** (in 4.0.0 too). After
+  `disableStaticCache()` every instance has its own caches. One that was used while another instance of the process
+  held the database's lock (an error handler or a callback that reads the same database) answered from what it had
+  read earlier: it missed records written since, and the instance that held the lock did not see a record the
+  other one wrote. Both now compare what they hold with the state of the lock session.
+- **A lookup threw when a lost global field index could not be written again** (in 4.0.0 too). In a sharded
+  database whose `.gfx` was gone and whose directory took no new file (a full disk, a read-only directory), a
+  `find()`, `update()` or `delete()` by the indexed field and the check of a unique rule on it threw
+  `RuntimeException` ("failed to write index"). The lookup now reads the shards and their field indexes as it does
+  without the file, with the same answer and the same unique check; the next session that can write makes the file
+  again (STORAGE_FORMAT.md §6.5, DURABILITY.md §3: a derived file only costs a rebuild).
+- **`deletedCount` after a rolled-back delete.** In a sharded database the counters of deleted records
+  (`getShardInfo()['deletedCount']`, `compact()['freedSlots']`) stayed raised when a delete was rolled back.
+  They are put back to what they were before the write.
+### Storage format and durability
+
+- A switch to shards writes each shard's checkpoint with the counters of the shard's own lines (`n` was the shard
+  size whatever the lines held; keys were never affected: the highest key is kept by its tombstone). A checkpoint
+  4.0.0 wrote that way stays valid (STORAGE_FORMAT.md §6.4: a shard's `n` is at least what its lines say).
+- A global spatial index (`.grx`) says with the header member `lv` 2 that its lock epoch vouches for its entries
+  (§6.5). One without it, as 4.0.0 wrote them, is used entry by entry and written again once checked; 4.0.0 reads
+  a file with `lv` as its own.
+- STORAGE_FORMAT.md §5.1: the optional `rules` file (a sealed record, replaced atomically and synced in both
+  modes) and the derived `ttl.next`; §6.5: the `v` of `.fx`/`.gfx` is 1 for a field name without `.`, 2 with one.
+  `.rx`/`.grx` stay 1. A 4.0.0 database has neither file and opens unchanged.
+- STORAGE_FORMAT.md §4.2.1, §7.4: the journal of a transaction lives in the database's `LOCK` file after the
+  state record (a header at bytes 128–255, lines from 256), and a transaction over several databases commits by
+  creating `.nonedb-maintenance/txn/{id}`. noneDB 4.0.0 reads the first 128 bytes of `LOCK` only and never
+  truncates the file: what keeps it out of a pending database is the flag `m`, which it knows. No new file in a
+  database directory, no new flag.
+- DURABILITY.md §3.1: the sync order of a transaction (`2F + 1` syncs for one database, `N + 2F + 2` for several);
+  §2 and §6: `pendingRecovery`; §5: `transaction()` and `bulkWrite()` are atomic under SIGKILL. An
+  `update()`/`increment()` by filter, an upsert that matched several records and `purgeExpired()` outside a
+  transaction may be applied in part after a SIGKILL (as any write of several records); a write of one record (an
+  `increment()` of one record, an upsert that inserts, `findOneAndUpdate()`) is before or after. §6: the operation
+  names `update`, `bulkWrite`, `findOneAndUpdate`, `findOneAndDelete`, `setRules`, `purgeExpired`, `transaction`.
+
+### Known issues
+
+- **Two instances with caches of their own in one transaction.** After `noneDB::disableStaticCache()`, a second
+  instance used inside a `transaction()` callback (or inside a lock session another instance opened) is brought
+  up to date once, not after every write of the first. It can miss a later record of the transaction, and a
+  write of it can cut that record off as an unfinished line (the bytes go to the quarantine); after a rollback
+  it can keep a key index of the lines that were undone. Use one instance inside a transaction while the static
+  cache is off. With the shared caches (the default) none of this happens.
+- **A rollback costs more the larger the database.** A transaction that is rolled back, or a `bulkWrite()` that
+  is refused after it wrote, drops what the process holds of the database and, in the sharded layout, counts
+  every shard again: about 11 ms with 50 shards, 35 ms with 200, 186 ms with 800, where a commit takes under
+  1 ms.
+- **Deleting many records that share one value of an indexed field is slow** (in 4.0.0 too): 10 000 of 60 000
+  records with the same value take about 13 s, against 0.2 s when the values differ.
+
+### Not in this release
+
+- **Change streams**: they need a server that keeps running.
+- **The aggregation pipeline language**: `aggregate()` covers the grouped aggregates.
+- **Savepoints and nested transactions**, and transactions that span more than one store.
+- **Paths in spatial fields.**
+
+---
+
 ## v4.0.0 (2026-11-01)
 
 ### A new engine and a new storage format

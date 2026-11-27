@@ -1,4 +1,5 @@
 <?php
+
 /**
  * Spatial + Comparison Operator Combination Tests
  * Tests combining spatial queries with MongoDB-style comparison operators
@@ -162,7 +163,9 @@ class SpatialOperatorCombinationTest extends noneDBTestCase
         foreach ($results as $record) {
             $this->assertGreaterThanOrEqual(4.5, $record['rating']);
         }
-        $this->assertNames(array_keys($this->expected(2000, function ($p) { return $p['rating'] >= 4.5; })), $results);
+        $this->assertNames(array_keys($this->expected(2000, function ($p) {
+            return $p['rating'] >= 4.5;
+        })), $results);
         $this->assertNames(['Ottoman Kitchen', 'Sultan Kebab'], $results);
     }
 
@@ -180,7 +183,9 @@ class SpatialOperatorCombinationTest extends noneDBTestCase
         foreach ($results as $record) {
             $this->assertGreaterThan(100, $record['review_count']);
         }
-        $this->assertNames(array_keys($this->expected(2000, function ($p) { return $p['review_count'] > 100; })), $results);
+        $this->assertNames(array_keys($this->expected(2000, function ($p) {
+            return $p['review_count'] > 100;
+        })), $results);
         $this->assertNotEmpty($results);
     }
 
@@ -234,12 +239,14 @@ class SpatialOperatorCombinationTest extends noneDBTestCase
         // Verify sorted by distance
         for ($i = 1; $i < count($results); $i++) {
             $this->assertGreaterThanOrEqual(
-                $results[$i-1]['_distance'],
+                $results[$i - 1]['_distance'],
                 $results[$i]['_distance']
             );
         }
         // the 10 nearest among the cheap ones (all of them), nearest first; withDistance: 4 decimals
-        $expected = $this->expected(INF, function ($p) { return $p['price_range'] < 3; });
+        $expected = $this->expected(INF, function ($p) {
+            return $p['price_range'] < 3;
+        });
         $this->assertSame(array_keys($expected), array_column($results, 'name'));
         foreach ($results as $record) {
             $this->assertEqualsWithDelta($expected[$record['name']], $record['_distance'], 0.00006);
@@ -262,7 +269,9 @@ class SpatialOperatorCombinationTest extends noneDBTestCase
         foreach ($results as $record) {
             $this->assertNotEquals('fast_food', $record['category']);
         }
-        $this->assertNames(array_keys($this->expected(5000, function ($p) { return $p['category'] !== 'fast_food'; })), $results);
+        $this->assertNames(array_keys($this->expected(5000, function ($p) {
+            return $p['category'] !== 'fast_food';
+        })), $results);
         $this->assertCount(6, $results);
     }
 
@@ -284,7 +293,9 @@ class SpatialOperatorCombinationTest extends noneDBTestCase
         foreach ($results as $record) {
             $this->assertContains($record['category'], ['restaurant', 'cafe']);
         }
-        $this->assertNames(array_keys($this->expected(2000, function ($p) { return in_array($p['category'], ['restaurant', 'cafe'], true); })), $results);
+        $this->assertNames(array_keys($this->expected(2000, function ($p) {
+            return in_array($p['category'], ['restaurant', 'cafe'], true);
+        })), $results);
         $this->assertNames(['Blue Cafe', 'Ottoman Kitchen', 'Sultan Kebab'], $results);
     }
 
@@ -335,7 +346,9 @@ class SpatialOperatorCombinationTest extends noneDBTestCase
         foreach ($results as $record) {
             $this->assertNotContains($record['cuisine'], ['turkish', 'french']);
         }
-        $this->assertNames(array_keys($this->expected(10000, function ($p) { return !in_array($p['cuisine'], ['turkish', 'french'], true); })), $results);
+        $this->assertNames(array_keys($this->expected(10000, function ($p) {
+            return !in_array($p['cuisine'], ['turkish', 'french'], true);
+        })), $results);
         $this->assertCount(4, $results);
     }
 
@@ -356,7 +369,9 @@ class SpatialOperatorCombinationTest extends noneDBTestCase
             $this->assertGreaterThanOrEqual(2, $record['price_range']);
             $this->assertLessThanOrEqual(3, $record['price_range']);
         }
-        $this->assertNames(array_keys($this->expected(2000, function ($p) { return $p['price_range'] >= 2 && $p['price_range'] <= 3; })), $results);
+        $this->assertNames(array_keys($this->expected(2000, function ($p) {
+            return $p['price_range'] >= 2 && $p['price_range'] <= 3;
+        })), $results);
         $this->assertCount(3, $results);
     }
 
@@ -375,7 +390,9 @@ class SpatialOperatorCombinationTest extends noneDBTestCase
             $this->assertGreaterThanOrEqual(4.0, $record['rating']);
             $this->assertLessThan(4.6, $record['rating']);
         }
-        $this->assertNames(array_keys($this->expected(5000, function ($p) { return $p['rating'] >= 4.0 && $p['rating'] < 4.6; })), $results);
+        $this->assertNames(array_keys($this->expected(5000, function ($p) {
+            return $p['rating'] >= 4.0 && $p['rating'] < 4.6;
+        })), $results);
         $this->assertNotEmpty($results);
     }
 
@@ -454,7 +471,9 @@ class SpatialOperatorCombinationTest extends noneDBTestCase
         foreach ($results as $record) {
             $this->assertStringContainsStringIgnoringCase('Sultan', $record['name']);
         }
-        $this->assertNames(array_keys($this->expected(5000, function ($p) { return stripos($p['name'], 'Sultan') !== false; })), $results);
+        $this->assertNames(array_keys($this->expected(5000, function ($p) {
+            return stripos($p['name'], 'Sultan') !== false;
+        })), $results);
         $this->assertNames(['Sultan Kebab'], $results);
     }
 
@@ -472,7 +491,9 @@ class SpatialOperatorCombinationTest extends noneDBTestCase
         foreach ($results as $record) {
             $this->assertMatchesRegularExpression('/^B/i', $record['name']);
         }
-        $this->assertNames(array_keys($this->expected(10000, function ($p) { return stripos($p['name'], 'B') === 0; })), $results);
+        $this->assertNames(array_keys($this->expected(10000, function ($p) {
+            return stripos($p['name'], 'B') === 0;
+        })), $results);
         $this->assertNames(['Blue Cafe', 'Budget Bites'], $results);
     }
 
@@ -505,7 +526,9 @@ class SpatialOperatorCombinationTest extends noneDBTestCase
         foreach ($results as $record) {
             $this->assertArrayHasKey('delivery', $record);
         }
-        $this->assertNames(array_keys($this->expected(2000, function ($p) { return true; })), $results, 'every place within 2 km but the new one');
+        $this->assertNames(array_keys($this->expected(2000, function ($p) {
+            return true;
+        })), $results, 'every place within 2 km but the new one');
         $this->assertCount(3, $results);
 
         // Find places without delivery option specified
@@ -540,8 +563,12 @@ class SpatialOperatorCombinationTest extends noneDBTestCase
             $this->assertLessThanOrEqual($prevRating, $record['rating']);
             $prevRating = $record['rating'];
         }
-        $expected = $this->expected(5000, function ($p) { return $p['price_range'] <= 3; });
-        uksort($expected, function ($a, $b) { return $this->rating($b) <=> $this->rating($a); });
+        $expected = $this->expected(5000, function ($p) {
+            return $p['price_range'] <= 3;
+        });
+        uksort($expected, function ($a, $b) {
+            return $this->rating($b) <=> $this->rating($a);
+        });
         $this->assertSame(array_keys($expected), array_column($results, 'name'));
         $this->assertSame(['Sultan Kebab', 'Ottoman Kitchen', 'Blue Cafe', 'Street Food Corner', 'Budget Bites'], array_column($results, 'name'));
     }
@@ -575,7 +602,9 @@ class SpatialOperatorCombinationTest extends noneDBTestCase
             $this->assertGreaterThanOrEqual($prevDistance, $record['_distance']);
             $prevDistance = $record['_distance'];
         }
-        $expected = $this->expected(10000, function ($p) { return $p['rating'] >= 4.0; });
+        $expected = $this->expected(10000, function ($p) {
+            return $p['rating'] >= 4.0;
+        });
         $this->assertSame(array_keys($expected), array_column($results, 'name'));
         foreach ($results as $record) {
             $this->assertEqualsWithDelta($expected[$record['name']], $record['_distance'], 0.00006, 'withDistance: 4 decimals');
@@ -694,7 +723,9 @@ class SpatialOperatorCombinationTest extends noneDBTestCase
             $this->assertLessThanOrEqual(2, $record['price_range']);
             $this->assertGreaterThanOrEqual(3.5, $record['rating']);
         }
-        $this->assertNames(array_keys($this->expected(5000, function ($p) { return $p['price_range'] <= 2 && $p['rating'] >= 3.5; })), $results);
+        $this->assertNames(array_keys($this->expected(5000, function ($p) {
+            return $p['price_range'] <= 2 && $p['rating'] >= 3.5;
+        })), $results);
         $this->assertSame([1, 1, 2, 2], array_column($results, 'price_range'), 'sorted by price_range asc');
     }
 

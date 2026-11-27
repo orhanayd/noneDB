@@ -11,6 +11,12 @@ use noneDB\Tests\RegressionTestCase;
  */
 class DerivedFileDamageTest extends RegressionTestCase
 {
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->withoutCacheCheck('damages derived files in every test: wrong entries under headers that fit');
+    }
+
     /** A sharded database with every kind of derived file, written by a process that has ended */
     private function store(array $config = []): void
     {
@@ -60,7 +66,9 @@ class DerivedFileDamageTest extends RegressionTestCase
         $expected = $this->answers();
         $this->assertStringStartsWith('[1500,"value-777', $expected);
         $files = $this->derived();
-        $kinds = array_unique(array_map(function ($file) { return pathinfo($file, PATHINFO_EXTENSION); }, $files));
+        $kinds = array_unique(array_map(function ($file) {
+            return pathinfo($file, PATHINFO_EXTENSION);
+        }, $files));
         sort($kinds);
         $this->assertSame(['fx', 'gfx', 'grx', 'kix', 'rx'], $kinds, 'precondition: every kind');
         foreach ($files as $file) {
@@ -88,7 +96,9 @@ class DerivedFileDamageTest extends RegressionTestCase
     public function aRecordLongerThanItsFileIsNotRead(): void
     {
         $db = $this->db(['shardingEnabled' => false]);
-        $db->insert('dm', array_map(function ($i) { return ['n' => $i]; }, range(0, 199)));
+        $db->insert('dm', array_map(function ($i) {
+            return ['n' => $i];
+        }, range(0, 199)));
         $kix = $this->dbPath('dm', 'kix');
         $checkpoint = $this->readKeyIndexFile($kix);
         \noneDB::clearStaticCache();
@@ -110,7 +120,9 @@ class DerivedFileDamageTest extends RegressionTestCase
     public function aPageOutsideTheFileIsNotRead(): void
     {
         $db = $this->db(['shardingEnabled' => false]);
-        $db->insert('dm', array_map(function ($i) { return ['u' => sprintf('value-%06d', $i)]; }, range(0, 29999)));
+        $db->insert('dm', array_map(function ($i) {
+            return ['u' => sprintf('value-%06d', $i)];
+        }, range(0, 29999)));
         $this->assertTrue($db->createFieldIndex('dm', 'u')['success']);
         $path = $this->dbPath('dm', 'fx', 'u');
         $intact = (string)file_get_contents($path);
@@ -121,7 +133,9 @@ class DerivedFileDamageTest extends RegressionTestCase
         $sealed = function (array $changed) use ($path, $body): string {
             return $this->sealHeaderLine(json_encode($changed)) . "\n" . $body;
         };
-        $reseal = function (string $page): string { return $page . pack('V', crc32($page)); };
+        $reseal = function (string $page): string {
+            return $page . pack('V', crc32($page));
+        };
         $root = substr($body, $offset, $length - 4);
         $n = unpack('V', $root)[1];
         $cases = [
@@ -315,38 +329,100 @@ class DerivedFileDamageTest extends RegressionTestCase
     {
         $members = [];
         foreach ([0, 1, 2, 3] as $i) {
-            $members["box member $i"] = [function (&$h, &$n, $root, $leaf) use ($i) { $n[$leaf][1][$i] = 'x'; }];
+            $members["box member $i"] = [function (&$h, &$n, $root, $leaf) use ($i) {
+                $n[$leaf][1][$i] = 'x';
+            }];
         }
         return $members + [
-            'nodes that are a string' => [function (&$h, &$n, $root, $leaf) { $n = str_repeat('x', $root + 1); }],
-            'a node that is no array' => [function (&$h, &$n, $root, $leaf) { $n[$leaf] = 5; }],
-            'a leaf without a number of entries' => [function (&$h, &$n, $root, $leaf) { unset($n[$leaf][2]); }],
-            'a leaf of more entries than the body holds' => [function (&$h, &$n, $root, $leaf) { $n[$leaf][2]++; }],
-            'a leaf of fewer' => [function (&$h, &$n, $root, $leaf) { $n[$leaf][2]--; }],
-            'a number of entries that is no integer' => [function (&$h, &$n, $root, $leaf) { $n[$leaf][2] = 1.5; }],
-            'a number of entries that is an array' => [function (&$h, &$n, $root, $leaf) { $n[$leaf][2] = [1]; }],
-            'a number of entries below zero' => [function (&$h, &$n, $root, $leaf) { $other = $n[$root][2][1]; $n[$other][2] += $n[$leaf][2] + 1; $n[$leaf][2] = -1; }],
-            'a level that is no integer' => [function (&$h, &$n, $root, $leaf) { $n[$root][0] = 'x'; }],
-            'a root below the leaves' => [function (&$h, &$n, $root, $leaf) { $n[$root] = [-1, $n[$root][1], []]; }],
-            'children that are no array' => [function (&$h, &$n, $root, $leaf) { $n[$root][2] = 7; }],
-            'a box of three' => [function (&$h, &$n, $root, $leaf) { array_pop($n[$leaf][1]); }],
-            'no box on a node with entries' => [function (&$h, &$n, $root, $leaf) { $n[$leaf][1] = null; }],
-            'a child that is missing' => [function (&$h, &$n, $root, $leaf) { $n[$root][2][0] = $h['next'] + 7; }],
-            'a child that is no integer' => [function (&$h, &$n, $root, $leaf) { $n[$root][2][0] = 'x'; }],
-            'a child that is an array' => [function (&$h, &$n, $root, $leaf) { $n[$root][2][0] = [1]; }],
-            'a child at its parent\'s level' => [function (&$h, &$n, $root, $leaf) { $n[$leaf] = [$n[$root][0], $n[$leaf][1], [$root]]; }],
-            'a child of itself' => [function (&$h, &$n, $root, $leaf) { $n[$root][2][0] = $root; }],
-            'a child named twice' => [function (&$h, &$n, $root, $leaf) { $n[$root][2][1] = $leaf; }],
-            'a node id at the next id' => [function (&$h, &$n, $root, $leaf) { $n[$h['next']] = [0, null, []]; }],
-            'a root that is no node' => [function (&$h, &$n, $root, $leaf) { $h['root'] = $h['next'] + 5; }],
-            'a root that is no integer' => [function (&$h, &$n, $root, $leaf) { $h['root'] = [$root]; }],
-            'a next id that is no integer' => [function (&$h, &$n, $root, $leaf) { $h['next'] = 'x'; }],
-            'a node size of no integer' => [function (&$h, &$n, $root, $leaf) { $h['ns'] = 'x'; }],
-            'a node size of nothing' => [function (&$h, &$n, $root, $leaf) { $h['ns'] = 0; }],
-            'a next id among the nodes' => [function (&$h, &$n, $root, $leaf) { $h['next'] = $leaf; }],
-            'a version the engine does not know' => [function (&$h, &$n, $root, $leaf) { $h['v'] = 2; }],
-            'a highest key that is no integer' => [function (&$h, &$n, $root, $leaf) { $h['mk'] = []; }],
-            'a count that is no integer' => [function (&$h, &$n, $root, $leaf) { $h['cnt'] = []; }],
+            'nodes that are a string' => [function (&$h, &$n, $root, $leaf) {
+                $n = str_repeat('x', $root + 1);
+            }],
+            'a node that is no array' => [function (&$h, &$n, $root, $leaf) {
+                $n[$leaf] = 5;
+            }],
+            'a leaf without a number of entries' => [function (&$h, &$n, $root, $leaf) {
+                unset($n[$leaf][2]);
+            }],
+            'a leaf of more entries than the body holds' => [function (&$h, &$n, $root, $leaf) {
+                $n[$leaf][2]++;
+            }],
+            'a leaf of fewer' => [function (&$h, &$n, $root, $leaf) {
+                $n[$leaf][2]--;
+            }],
+            'a number of entries that is no integer' => [function (&$h, &$n, $root, $leaf) {
+                $n[$leaf][2] = 1.5;
+            }],
+            'a number of entries that is an array' => [function (&$h, &$n, $root, $leaf) {
+                $n[$leaf][2] = [1];
+            }],
+            'a number of entries below zero' => [function (&$h, &$n, $root, $leaf) {
+                $other = $n[$root][2][1];
+                $n[$other][2] += $n[$leaf][2] + 1;
+                $n[$leaf][2] = -1;
+            }],
+            'a level that is no integer' => [function (&$h, &$n, $root, $leaf) {
+                $n[$root][0] = 'x';
+            }],
+            'a root below the leaves' => [function (&$h, &$n, $root, $leaf) {
+                $n[$root] = [-1, $n[$root][1], []];
+            }],
+            'children that are no array' => [function (&$h, &$n, $root, $leaf) {
+                $n[$root][2] = 7;
+            }],
+            'a box of three' => [function (&$h, &$n, $root, $leaf) {
+                array_pop($n[$leaf][1]);
+            }],
+            'no box on a node with entries' => [function (&$h, &$n, $root, $leaf) {
+                $n[$leaf][1] = null;
+            }],
+            'a child that is missing' => [function (&$h, &$n, $root, $leaf) {
+                $n[$root][2][0] = $h['next'] + 7;
+            }],
+            'a child that is no integer' => [function (&$h, &$n, $root, $leaf) {
+                $n[$root][2][0] = 'x';
+            }],
+            'a child that is an array' => [function (&$h, &$n, $root, $leaf) {
+                $n[$root][2][0] = [1];
+            }],
+            'a child at its parent\'s level' => [function (&$h, &$n, $root, $leaf) {
+                $n[$leaf] = [$n[$root][0], $n[$leaf][1], [$root]];
+            }],
+            'a child of itself' => [function (&$h, &$n, $root, $leaf) {
+                $n[$root][2][0] = $root;
+            }],
+            'a child named twice' => [function (&$h, &$n, $root, $leaf) {
+                $n[$root][2][1] = $leaf;
+            }],
+            'a node id at the next id' => [function (&$h, &$n, $root, $leaf) {
+                $n[$h['next']] = [0, null, []];
+            }],
+            'a root that is no node' => [function (&$h, &$n, $root, $leaf) {
+                $h['root'] = $h['next'] + 5;
+            }],
+            'a root that is no integer' => [function (&$h, &$n, $root, $leaf) {
+                $h['root'] = [$root];
+            }],
+            'a next id that is no integer' => [function (&$h, &$n, $root, $leaf) {
+                $h['next'] = 'x';
+            }],
+            'a node size of no integer' => [function (&$h, &$n, $root, $leaf) {
+                $h['ns'] = 'x';
+            }],
+            'a node size of nothing' => [function (&$h, &$n, $root, $leaf) {
+                $h['ns'] = 0;
+            }],
+            'a next id among the nodes' => [function (&$h, &$n, $root, $leaf) {
+                $h['next'] = $leaf;
+            }],
+            'a version the engine does not know' => [function (&$h, &$n, $root, $leaf) {
+                $h['v'] = 2;
+            }],
+            'a highest key that is no integer' => [function (&$h, &$n, $root, $leaf) {
+                $h['mk'] = [];
+            }],
+            'a count that is no integer' => [function (&$h, &$n, $root, $leaf) {
+                $h['cnt'] = [];
+            }],
         ];
     }
 

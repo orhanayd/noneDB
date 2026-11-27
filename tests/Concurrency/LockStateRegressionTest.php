@@ -125,7 +125,9 @@ class LockStateRegressionTest extends RegressionTestCase
         }
 
         $sharded = $this->db(['shardSize' => 3]);
-        $sharded->insert('shard', array_map(function ($n) { return ['a' => $n]; }, range(0, 3))); // switched: shards 0, 1
+        $sharded->insert('shard', array_map(function ($n) {
+            return ['a' => $n];
+        }, range(0, 3))); // switched: shards 0, 1
         $seen = [];
         $sharded->insert('shard', ['a' => 4]); // key 4: shard 1
         $this->assertSame(1, count($seen));
@@ -150,7 +152,9 @@ class LockStateRegressionTest extends RegressionTestCase
             }
         });
         // keys 2-121: shards 1-60; "j=s1,s2,...,s60" alone is 232 bytes
-        $db->insert('many', array_map(function ($n) { return ['n' => $n]; }, range(2, 121)));
+        $db->insert('many', array_map(function ($n) {
+            return ['n' => $n];
+        }, range(2, 121)));
         $this->setFaultHook(null);
         $this->assertNotEmpty($states);
         foreach ($states as $state) {
@@ -172,7 +176,9 @@ class LockStateRegressionTest extends RegressionTestCase
         foreach (['J', 'j=s1'] as $journal) {
             $this->cleanTestDirectory();
             $db = $this->db(['shardSize' => 3]);
-            $db->insert('jr', array_map(function ($n) { return ['n' => $n]; }, range(0, 6))); // shards 0, 1, 2
+            $db->insert('jr', array_map(function ($n) {
+                return ['n' => $n];
+            }, range(0, 6))); // shards 0, 1, 2
             $metaPath = $this->dbPath('jr', 'shards');
             $meta = json_decode((string)file_get_contents($metaPath), true);
             $this->assertSame([3, 3, 1], array_map('intval', array_column($meta['shards'], 'count')), 'set up');
@@ -209,7 +215,9 @@ class LockStateRegressionTest extends RegressionTestCase
             foreach ($records as $label => $record) {
                 $this->cleanTestDirectory();
                 $db = $this->db($config);
-                $db->insert('nr', array_map(function ($n) { return ['n' => $n]; }, range(0, 6)));
+                $db->insert('nr', array_map(function ($n) {
+                    return ['n' => $n];
+                }, range(0, 6)));
                 $db->insert('nr', ['n' => 7]);
                 $epoch = $this->lockState('nr')['epoch'];
                 $this->assertMatchesRegularExpression('/^[0-9a-f]{8}$/', (string)$epoch, 'set up');

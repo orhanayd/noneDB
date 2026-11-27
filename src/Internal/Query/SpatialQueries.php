@@ -1,16 +1,20 @@
 <?php
+
 // Spatial queries: withinDistance(), withinBBox(), nearest(), withinPolygon()
+
 namespace noneDB\Internal\Query;
 
-use function abs, array_filter, array_key_exists, array_keys, array_map, array_slice, array_unique, array_values,
-    asort, atan2, cos, count, deg2rad, fmod, in_array, is_array, is_finite, is_float, is_int, is_nan, max, min, round,
-    sin, sort, sqrt, usort;
+use function abs, array_fill_keys, array_filter, array_key_exists, array_keys, array_map, array_slice, array_unique,
+array_values, asort, atan2, cos, count, deg2rad, fmod, in_array, is_array, is_finite, is_float, is_int,
+is_nan, max, min, round, sin, sort, sqrt, usort;
+
 use const INF;
 
 /**
  * @internal
  */
-final class SpatialQueries {
+final class SpatialQueries
+{
     /** @var \noneDB\Internal\Core\Kernel */
     private $k;
     /** @var \noneDB\Internal\Cache\Runtime */
@@ -29,7 +33,8 @@ final class SpatialQueries {
     private $rtree;
     private $segments;
 
-    public function __construct(\noneDB\Internal\Core\Kernel $k){
+    public function __construct(\noneDB\Internal\Core\Kernel $k)
+    {
         $this->k = $k;
         $this->rt = $k->rt;
         unset($this->cache, $this->fieldIndex, $this->geoJson, $this->geometry, $this->layout, $this->locks, $this->queryMethods, $this->records, $this->rtree, $this->segments);
@@ -39,7 +44,8 @@ final class SpatialQueries {
      * Bind what this service uses: the instance's values and the process-wide ones by reference, the
      * other services by handle (Kernel calls it once every service exists)
      */
-    public function bind(): void {
+    public function bind(): void
+    {
         $this->indexedCandidates = &$this->k->indexedCandidates;
         $this->spatialIndexEnabled = &$this->k->spatialIndexEnabled;
     }
@@ -47,14 +53,16 @@ final class SpatialQueries {
     /**
      * A handle to another service, bound on first use
      */
-    public function __get(string $name) {
+    public function __get(string $name)
+    {
         return $this->$name = $this->k->$name;
     }
 
     /**
      * Drop the handles to the kernel and the other services (the instance is gone)
      */
-    public function unbind(): void {
+    public function unbind(): void
+    {
         $this->cache = null;
         $this->fieldIndex = null;
         $this->geoJson = null;
@@ -80,46 +88,50 @@ final class SpatialQueries {
      * @param array $boxes List of MBRs
      * @return \Generator
      */
-    private function spatialCandidates(string $dbname, string $field, array $boxes) {
+    private function spatialCandidates(string $dbname, string $field, array $boxes)
+    {
         if (!$this->segments->dbExists($dbname)) {
             return;
         }
         $indexed = $this->spatialIndexEnabled && in_array($field, $this->fieldIndex->getIndexManifest($dbname)['spatial'], true);
-        $this->indexedCandidates = [];
         $sharded = $this->segments->isSharded($dbname);
         $global = ($indexed && $sharded) ? $this->rtree->readGlobalSpatialIndex($dbname, $field) : null;
 
         $done = false; // a segment was read: the cache may drop what it loaded before the next one (not after the last)
-        foreach ($this->segments->listSegments($dbname) as $segment) {
-            if ($done) {
-                $this->cache->evictBetweenSegments();
-                $done = false;
-            }
-            $keys = null; // null: every record of the segment
-            // Shard skip: only with an entry that fits the shard, misses the boxes, and no newer geometry of
-            // the shard in them. A missing entry (or global file) means unknown: searched.
-            if ($indexed && $global !== null && $this->rtree->globalSpatialSkips($dbname, $field, $segment, $global, $boxes)) {
-                continue;
-            }
-            if ($indexed) {
-                try {
-                    $keys = $this->rtree->rtreeSearchMBR($dbname, $field, $boxes, $segment);
-                    foreach ($keys as $key) {
-                        $this->indexedCandidates[$key] = true;
-                    }
-                } catch (\Throwable $e) {
-                    if ($e->getCode() === \noneDB::LOCK_FAILED) {
-                        throw $e;
-                    }
-                    $keys = null; // the index can't be built: scan
+        try {
+            foreach ($this->segments->listSegments($dbname) as $segment) {
+                if ($done) {
+                    $this->cache->evictBetweenSegments();
+                    $done = false;
                 }
-            }
-            if ($keys === null || !empty($keys)) {
-                foreach ($this->records->eachSegmentBatch($dbname, $segment, $keys) as $batch) {
-                    yield from $batch;
+                $keys = null; // null: every record of the segment
+                // Shard skip: only with an entry that fits the shard, misses the boxes, and no newer geometry of
+                // the shard in them. A missing entry (or global file) means unknown: searched.
+                if ($indexed && $global !== null && $this->rtree->globalSpatialSkips($dbname, $field, $segment, $global, $boxes)) {
+                    continue;
                 }
+                if ($indexed) {
+                    try {
+                        $keys = $this->rtree->rtreeSearchMBR($dbname, $field, $boxes, $segment);
+                        // The keys the segment's R-tree gives (its caller doesn't validate their geometries again):
+                        // those of one segment at a time, as its records are
+                        $this->indexedCandidates = array_fill_keys($keys, true);
+                    } catch (\Throwable $e) {
+                        if ($e->getCode() === \noneDB::LOCK_FAILED) {
+                            throw $e;
+                        }
+                        $keys = null; // the index can't be built: scan
+                    }
+                }
+                if ($keys === null || !empty($keys)) {
+                    foreach ($this->records->eachSegmentBatch($dbname, $segment, $keys) as $batch) {
+                        yield from $batch;
+                    }
+                }
+                $done = true;
             }
-            $done = true;
+        } finally {
+            $this->indexedCandidates = []; // they belong to the query: nothing of it stays with the instance
         }
     }
 
@@ -127,7 +139,8 @@ final class SpatialQueries {
      * Search boxes for a circle; splits at the antimeridian and covers all longitudes near the poles
      * @return array List of [minLon, minLat, maxLon, maxLat]
      */
-    private function circleToBBoxes(float $lon, float $lat, float $radiusMeters): array {
+    private function circleToBBoxes(float $lon, float $lat, float $radiusMeters): array
+    {
         $latDeg = $radiusMeters / 111000.0;
         $minLat = $lat - $latDeg;
         $maxLat = $lat + $latDeg;
@@ -154,7 +167,8 @@ final class SpatialQueries {
      * Distance in meters from a point to a geometry: 0 inside a polygon, otherwise to the nearest
      * vertex or edge (edges use a local equirectangular approximation)
      */
-    public function distanceToGeometry(float $lon, float $lat, array $geometry): float {
+    public function distanceToGeometry(float $lon, float $lat, array $geometry): float
+    {
         $type = $geometry['type'] ?? '';
         $coords = $geometry['coordinates'] ?? [];
         switch ($type) {
@@ -206,7 +220,8 @@ final class SpatialQueries {
      * t along the edge, which wraps at the antimeridian by itself); the other edges are skipped by a lower
      * bound of the haversine over their box.
      */
-    private function distanceToPath(float $lon, float $lat, array $points): float {
+    private function distanceToPath(float $lon, float $lat, array $points): float
+    {
         $n = count($points);
         if ($n === 0) {
             return INF;
@@ -245,7 +260,8 @@ final class SpatialQueries {
     /**
      * The "a" of haversineDistance() (the same operations, so a vertex gives the same distance)
      */
-    private function haversineA(float $lon, float $lat, float $cosLat, float $x, float $y): float {
+    private function haversineA(float $lon, float $lat, float $cosLat, float $x, float $y): float
+    {
         $latDelta = deg2rad($y - $lat);
         $lonDelta = deg2rad($x - $lon);
         return sin($latDelta / 2) * sin($latDelta / 2) + $cosLat * cos(deg2rad($y)) * sin($lonDelta / 2) * sin($lonDelta / 2);
@@ -256,7 +272,8 @@ final class SpatialQueries {
      * hav(dlon), each term bounded by the box's smallest latitude and longitude difference to the point
      * and its smallest cosine
      */
-    private function edgeBoxLowerBound(float $lon, float $lat, float $cosLat, float $ax, float $ay, float $bx, float $by): float {
+    private function edgeBoxLowerBound(float $lon, float $lat, float $cosLat, float $ax, float $ay, float $bx, float $by): float
+    {
         $loY = min($ay, $by);
         $hiY = max($ay, $by);
         $dLat = $lat < $loY ? $loY - $lat : ($lat > $hiY ? $lat - $hiY : 0.0);
@@ -282,7 +299,8 @@ final class SpatialQueries {
      * The smallest haversineA() of the points of an edge: golden-section search over t (60 steps: t to
      * about 1e-13), plus the point a local flat projection picks, whichever is nearer
      */
-    private function edgeMinimumA(float $lon, float $lat, float $cosLat, float $ax, float $ay, float $bx, float $by): float {
+    private function edgeMinimumA(float $lon, float $lat, float $cosLat, float $ax, float $ay, float $bx, float $by): float
+    {
         $dx = $bx - $ax;
         $dy = $by - $ay;
         $at = function (float $t) use ($lon, $lat, $cosLat, $ax, $ay, $dx, $dy) {
@@ -333,18 +351,20 @@ final class SpatialQueries {
      * @param array $options ['includeDistance' => false]
      * @return array Matching records (sorted by distance, with _distance in meters if includeDistance=true)
      */
-    public function withinDistance(string $dbname, string $field, float $lon, float $lat, float $distanceMeters, array $options = []): array{
+    public function withinDistance(string $dbname, string $field, float $lon, float $lat, float $distanceMeters, array $options = []): array
+    {
         \noneDB\Internal\Config\Configuration::checkNames($options, ['includeDistance'], 'option', ' of withinDistance()');
-        if(array_key_exists('includeDistance', $options)){
+        if (array_key_exists('includeDistance', $options)) {
             \noneDB\Internal\Config\Configuration::optionBool('includeDistance', $options['includeDistance']);
         }
         $dbname = $this->layout->normalizeDbName($dbname);
-        return $this->locks->withReadLock($dbname, function() use ($dbname, $field, $lon, $lat, $distanceMeters, $options){
+        return $this->locks->withReadLock($dbname, function () use ($dbname, $field, $lon, $lat, $distanceMeters, $options) {
             return $this->withinDistanceUnlocked($dbname, $field, $lon, $lat, $distanceMeters, $options);
         });
     }
 
-    private function withinDistanceUnlocked(string $dbname, string $field, float $lon, float $lat, float $distanceMeters, array $options = []): array{
+    private function withinDistanceUnlocked(string $dbname, string $field, float $lon, float $lat, float $distanceMeters, array $options = []): array
+    {
         $includeDistance = $options['includeDistance'] ?? false;
         if ($distanceMeters < 0 || is_nan($distanceMeters) || !is_finite($lon) || !is_finite($lat)) {
             return [];
@@ -379,14 +399,16 @@ final class SpatialQueries {
      * minLon > maxLon means the box crosses the antimeridian.
      * @return array Matching records
      */
-    public function withinBBox(string $dbname, string $field, float $minLon, float $minLat, float $maxLon, float $maxLat): array{
+    public function withinBBox(string $dbname, string $field, float $minLon, float $minLat, float $maxLon, float $maxLat): array
+    {
         $dbname = $this->layout->normalizeDbName($dbname);
-        return $this->locks->withReadLock($dbname, function() use ($dbname, $field, $minLon, $minLat, $maxLon, $maxLat){
+        return $this->locks->withReadLock($dbname, function () use ($dbname, $field, $minLon, $minLat, $maxLon, $maxLat) {
             return $this->withinBBoxUnlocked($dbname, $field, $minLon, $minLat, $maxLon, $maxLat);
         });
     }
 
-    private function withinBBoxUnlocked(string $dbname, string $field, float $minLon, float $minLat, float $maxLon, float $maxLat): array{
+    private function withinBBoxUnlocked(string $dbname, string $field, float $minLon, float $minLat, float $maxLon, float $maxLat): array
+    {
         if (is_nan($minLon) || is_nan($minLat) || is_nan($maxLon) || is_nan($maxLat)) {
             return [];
         }
@@ -432,16 +454,17 @@ final class SpatialQueries {
      * @param array $options ['maxDistance' => null (meters), 'includeDistance' => true]
      * @return array Up to k records sorted by distance (fewer when maxDistance cuts them off)
      */
-    public function nearest(string $dbname, string $field, float $lon, float $lat, int $k, array $options = []): array{
+    public function nearest(string $dbname, string $field, float $lon, float $lat, int $k, array $options = []): array
+    {
         \noneDB\Internal\Config\Configuration::checkNames($options, ['maxDistance', 'includeDistance'], 'option', ' of nearest()');
-        if(array_key_exists('maxDistance', $options) && $options['maxDistance'] !== null && !is_int($options['maxDistance']) && !is_float($options['maxDistance'])){
+        if (array_key_exists('maxDistance', $options) && $options['maxDistance'] !== null && !is_int($options['maxDistance']) && !is_float($options['maxDistance'])) {
             throw new \InvalidArgumentException("noneDB: 'maxDistance' must be a number of meters or null");
         }
-        if(array_key_exists('includeDistance', $options)){
+        if (array_key_exists('includeDistance', $options)) {
             \noneDB\Internal\Config\Configuration::optionBool('includeDistance', $options['includeDistance']);
         }
         $dbname = $this->layout->normalizeDbName($dbname);
-        return $this->locks->withReadLock($dbname, function() use ($dbname, $field, $lon, $lat, $k, $options){
+        return $this->locks->withReadLock($dbname, function () use ($dbname, $field, $lon, $lat, $k, $options) {
             return $this->nearestUnlocked($dbname, $field, $lon, $lat, $k, $options);
         });
     }
@@ -449,15 +472,17 @@ final class SpatialQueries {
     /**
      * True when spatial queries on the field use the R-tree (used by the query builder)
      */
-    public function usesSpatialIndex(string $dbname, string $field): bool{
+    public function usesSpatialIndex(string $dbname, string $field): bool
+    {
         $dbname = $this->layout->normalizeDbName($dbname);
-        return $this->locks->withReadLock($dbname, function() use ($dbname, $field){
+        return $this->locks->withReadLock($dbname, function () use ($dbname, $field) {
             return $this->spatialIndexEnabled && $this->segments->dbExists($dbname)
                 && in_array($field, $this->fieldIndex->getIndexManifest($dbname)['spatial'], true);
         });
     }
 
-    private function nearestUnlocked(string $dbname, string $field, float $lon, float $lat, int $k, array $options = []): array{
+    private function nearestUnlocked(string $dbname, string $field, float $lon, float $lat, int $k, array $options = []): array
+    {
         $maxDistance = isset($options['maxDistance']) ? (float)$options['maxDistance'] : null; // an int or a float (nearest())
         $includeDistance = $options['includeDistance'] ?? true;
         // NaN matches nothing (and NaN radii made the expanding search below loop forever)
@@ -530,14 +555,16 @@ final class SpatialQueries {
      * @param array $polygon GeoJSON Polygon or MultiPolygon geometry
      * @return array Matching records
      */
-    public function withinPolygon(string $dbname, string $field, array $polygon): array{
+    public function withinPolygon(string $dbname, string $field, array $polygon): array
+    {
         $dbname = $this->layout->normalizeDbName($dbname);
-        return $this->locks->withReadLock($dbname, function() use ($dbname, $field, $polygon){
+        return $this->locks->withReadLock($dbname, function () use ($dbname, $field, $polygon) {
             return $this->withinPolygonUnlocked($dbname, $field, $polygon);
         });
     }
 
-    private function withinPolygonUnlocked(string $dbname, string $field, array $polygon): array{
+    private function withinPolygonUnlocked(string $dbname, string $field, array $polygon): array
+    {
         $validation = $this->geoJson->validateGeoJSON($polygon);
         if (!$validation['valid'] || !in_array($validation['type'], ['Polygon', 'MultiPolygon'], true)) {
             return [];
@@ -579,16 +606,23 @@ final class SpatialQueries {
      * component of a multi-part geometry must fit some part. A component spanning two adjacent
      * parts doesn't fit (the union of the parts isn't computed).
      */
-    private function geometryWithinParts(array $geometry, array $parts): bool {
+    private function geometryWithinParts(array $geometry, array $parts): bool
+    {
         $type = $geometry['type'] ?? '';
         $coords = $geometry['coordinates'] ?? [];
         $components = null;
         if ($type === 'MultiPoint') {
-            $components = array_map(function ($p) { return ['type' => 'Point', 'coordinates' => $p]; }, $coords);
+            $components = array_map(function ($p) {
+                return ['type' => 'Point', 'coordinates' => $p];
+            }, $coords);
         } elseif ($type === 'MultiLineString') {
-            $components = array_map(function ($l) { return ['type' => 'LineString', 'coordinates' => $l]; }, $coords);
+            $components = array_map(function ($l) {
+                return ['type' => 'LineString', 'coordinates' => $l];
+            }, $coords);
         } elseif ($type === 'MultiPolygon') {
-            $components = array_map(function ($p) { return ['type' => 'Polygon', 'coordinates' => $p]; }, $coords);
+            $components = array_map(function ($p) {
+                return ['type' => 'Polygon', 'coordinates' => $p];
+            }, $coords);
         } elseif ($type === 'GeometryCollection') {
             // Members without a position don't count; a collection without any position is never within
             $components = array_values(array_filter($geometry['geometries'] ?? [], function ($g) {
@@ -618,8 +652,11 @@ final class SpatialQueries {
      * A point strictly inside a ring: the middle of the first span a horizontal line between the two
      * lowest distinct y values has inside the ring. Null for a degenerate ring.
      */
-    private function pointInsideRing(array $ring): ?array {
-        $ys = array_values(array_unique(array_map(function ($p) { return (float)$p[1]; }, $ring)));
+    private function pointInsideRing(array $ring): ?array
+    {
+        $ys = array_values(array_unique(array_map(function ($p) {
+            return (float)$p[1];
+        }, $ring)));
         sort($ys);
         if (count($ys) < 2) {
             return null;
@@ -639,65 +676,22 @@ final class SpatialQueries {
     }
 
     /**
-     * Check if a geometry lies entirely within a polygon. The polygon is closed (its boundary, also a
-     * hole's boundary, belongs to it, as in withinBBox). Every vertex is inside, no edge crosses a ring of
-     * the polygon, and every piece of an edge between polygon vertices on it is inside; a record polygon
-     * must also not contain a point inside one of the polygon's holes ($holePoints).
+     * Check if a single geometry (a Point, a LineString or a Polygon: geometryWithinParts() takes the others
+     * apart) lies entirely within a polygon. The polygon is closed (its boundary, also a hole's boundary,
+     * belongs to it, as in withinBBox). Every vertex is inside, no edge crosses a ring of the polygon, and every
+     * piece of an edge between polygon vertices on it is inside; a record polygon must also not contain a point
+     * inside one of the polygon's holes ($holePoints).
      */
-    private function geometryWithinPolygon(array $geometry, array $polygonCoords, ?array $holePoints = null): bool {
-        $type = $geometry['type'] ?? '';
+    private function geometryWithinPolygon(array $geometry, array $polygonCoords, array $holePoints): bool
+    {
         $coords = $geometry['coordinates'] ?? [];
-        if ($holePoints === null) {
-            $holePoints = [];
-            for ($h = 1; $h < count($polygonCoords); $h++) {
-                $point = $this->pointInsideRing($polygonCoords[$h]);
-                if ($point !== null) {
-                    $holePoints[] = $point;
-                }
-            }
-        }
-
-        switch ($type) {
+        switch ($geometry['type'] ?? '') {
             case 'Point':
                 return $this->pointInPolygonClosed((float)$coords[0], (float)$coords[1], $polygonCoords);
-            case 'MultiPoint':
-                foreach ($coords as $point) {
-                    if (!$this->pointInPolygonClosed((float)$point[0], (float)$point[1], $polygonCoords)) {
-                        return false;
-                    }
-                }
-                return true;
             case 'LineString':
                 return $this->pathWithinPolygon($coords, $polygonCoords);
-            case 'MultiLineString':
-                foreach ($coords as $line) {
-                    if (!$this->pathWithinPolygon($line, $polygonCoords)) {
-                        return false;
-                    }
-                }
-                return true;
             case 'Polygon':
                 return $this->polygonWithinPolygon($coords, $polygonCoords, $holePoints);
-            case 'MultiPolygon':
-                foreach ($coords as $poly) {
-                    if (!$this->polygonWithinPolygon($poly, $polygonCoords, $holePoints)) {
-                        return false;
-                    }
-                }
-                return true;
-            case 'GeometryCollection':
-                // Members without a position don't count; a collection without any position is never within
-                $located = false;
-                foreach ($geometry['geometries'] ?? [] as $g) {
-                    if (is_array($g) && $this->geometry->calculateMBR($g) === null) {
-                        continue;
-                    }
-                    if (!$this->geometryWithinPolygon($g, $polygonCoords)) {
-                        return false;
-                    }
-                    $located = true;
-                }
-                return $located;
         }
         return false;
     }
@@ -706,7 +700,8 @@ final class SpatialQueries {
      * A polygon (record) within a polygon (query): all its rings within, and no point inside one of the
      * query's holes inside it (a record around a hole has its whole boundary inside the query)
      */
-    private function polygonWithinPolygon(array $rings, array $polygonCoords, array $holePoints): bool {
+    private function polygonWithinPolygon(array $rings, array $polygonCoords, array $holePoints): bool
+    {
         foreach ($rings as $ring) {
             if (!$this->pathWithinPolygon($ring, $polygonCoords)) {
                 return false;
@@ -723,7 +718,8 @@ final class SpatialQueries {
     /**
      * Point inside a polygon or on its boundary (holes excluded, their boundary included)
      */
-    private function pointInPolygonClosed(float $lon, float $lat, array $polygonCoords): bool {
+    private function pointInPolygonClosed(float $lon, float $lat, array $polygonCoords): bool
+    {
         if (!$this->geoJson->pointOnRing($lon, $lat, $polygonCoords[0]) && !$this->geometry->pointInRing($lon, $lat, $polygonCoords[0])) {
             return false;
         }
@@ -740,7 +736,8 @@ final class SpatialQueries {
      * every piece of a segment between polygon vertices lying on it inside (a segment can run along a
      * boundary or through a hole between two of its vertices)
      */
-    private function pathWithinPolygon(array $points, array $polygonCoords): bool {
+    private function pathWithinPolygon(array $points, array $polygonCoords): bool
+    {
         foreach ($points as $point) {
             if (!$this->pointInPolygonClosed((float)$point[0], (float)$point[1], $polygonCoords)) {
                 return false;
@@ -785,7 +782,8 @@ final class SpatialQueries {
     /**
      * True when two segments cross at a single interior point (touching endpoints don't count)
      */
-    private function segmentsCrossProperly(array $p1, array $p2, array $p3, array $p4): bool {
+    private function segmentsCrossProperly(array $p1, array $p2, array $p3, array $p4): bool
+    {
         $d1 = $this->geometry->crossProductDirection($p3, $p4, $p1);
         $d2 = $this->geometry->crossProductDirection($p3, $p4, $p2);
         $d3 = $this->geometry->crossProductDirection($p1, $p2, $p3);

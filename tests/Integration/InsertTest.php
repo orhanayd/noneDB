@@ -22,7 +22,7 @@ class InsertTest extends noneDBTestCase
     {
         $result = $this->noneDB->insert($this->testDbName, ['username' => 'john']);
 
-        $this->assertSame(['n' => 1], $result, 'docs/API.md: ["n" => 1], no error');
+        $this->assertSame(['n' => 1, 'keys' => [0]], $result, 'docs/API.md: ["n" => 1, "keys" => [0]], no error');
     }
 
     /**
@@ -51,7 +51,7 @@ class InsertTest extends noneDBTestCase
 
         $result = $this->noneDB->insert($this->testDbName, $data);
 
-        $this->assertSame(['n' => 3], $result);
+        $this->assertSame(['n' => 3, 'keys' => [0, 1, 2]], $result);
     }
 
     /**
@@ -124,7 +124,7 @@ class InsertTest extends noneDBTestCase
         $result = $this->noneDB->insert($this->testDbName, $data);
 
         // Not a list of records (the elements aren't arrays): one record with the fields "0" and "1"
-        $this->assertSame(['n' => 1], $result);
+        $this->assertSame(['n' => 1, 'keys' => [0]], $result);
         $this->assertSame([[0 => 'value1', 1 => 'value2', 'key' => 0]], $this->noneDB->find($this->testDbName, 0));
     }
 
@@ -150,7 +150,7 @@ class InsertTest extends noneDBTestCase
         $this->assertDatabaseNotExists('newdb');
         $result = $this->noneDB->insert('newdb', ['data' => 'test']);
 
-        $this->assertSame(['n' => 1], $result);
+        $this->assertSame(['n' => 1, 'keys' => [0]], $result);
         $this->assertDatabaseExists('newdb');
         $this->assertSame([['data' => 'test', 'key' => 0]], $this->noneDB->find('newdb', 0));
     }
@@ -164,7 +164,7 @@ class InsertTest extends noneDBTestCase
 
         $result = $this->noneDB->insert('existingdb', ['data' => 'test']);
 
-        $this->assertSame(['n' => 1], $result);
+        $this->assertSame(['n' => 1, 'keys' => [0]], $result);
         $this->assertSame([['data' => 'test', 'key' => 0]], $this->noneDB->find('existingdb', 0), 'the first key of a created database is 0');
     }
 
@@ -211,7 +211,9 @@ class InsertTest extends noneDBTestCase
         $contents = $this->getDatabaseContents($this->testDbName);
 
         $this->assertSame($data, $contents['data']);
-        $this->assertSame([[1, 0], [2, 1], [3, 2]], array_map(function ($r) { return [$r['order'], $r['key']]; }, $this->noneDB->find($this->testDbName, 0)));
+        $this->assertSame([[1, 0], [2, 1], [3, 2]], array_map(function ($r) {
+            return [$r['order'], $r['key']];
+        }, $this->noneDB->find($this->testDbName, 0)));
     }
 
     /**
@@ -226,7 +228,7 @@ class InsertTest extends noneDBTestCase
 
         $result = $this->noneDB->insert($this->testDbName, $data);
 
-        $this->assertSame(['n' => 100], $result);
+        $this->assertSame(['n' => 100, 'keys' => range(0, 99)], $result);
 
         $contents = $this->getDatabaseContents($this->testDbName);
         $this->assertSame($data, $contents['data']);
@@ -350,7 +352,7 @@ class InsertTest extends noneDBTestCase
 
         $result = $this->noneDB->insert($this->testDbName, $data);
 
-        $this->assertSame(['n' => 1], $result);
+        $this->assertSame(['n' => 1, 'keys' => [0]], $result);
 
         $contents = $this->getDatabaseContents($this->testDbName);
         $this->assertSame($longString, $contents['data'][0]['content']);

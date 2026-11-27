@@ -23,6 +23,10 @@ class SourceWriteGuardTest extends TestCase
         // The permissions of a file or directory one of the helpers above (or the store's) has just created
         'setPermissions',
         'saveLockState', 'lockFile',                     // the lock file (its state record is the generation)
+        'writeLockArea',                                 // ... and its transaction area (journal lines, §4.2.1), under the exclusive lock
+        // The marker of a transaction over several databases (§7.4) belongs to no database: it is created, never
+        // replaced, in .nonedb-maintenance/txn/ while STORE.LOCK is held shared and every database of it is locked
+        'createMarker',
         // mkdir {locator}.ndb4: creating the directory is the creation race lock and comes before the database's
         // LOCK, which lives inside it, can be taken (STORAGE_FORMAT.md §8.1 step 1); STORE.LOCK is held shared
         'withMissingDatabase',
@@ -49,11 +53,23 @@ class SourceWriteGuardTest extends TestCase
      */
     public static function rawWriteCalls(string $file): array
     {
-        $tokens = token_get_all((string)file_get_contents($file));
+        // One bracketed namespace block at a time (a function never spans two): the tokens of the whole 1 MB build at
+        // once take about 100 MiB on PHP 8.1
+        $calls = [];
+        $before = 0; // lines before the block
+        foreach (preg_split('/^(?=namespace\b)/m', (string)file_get_contents($file)) as $block => $code) {
+            self::rawWriteCallsIn(token_get_all($block === 0 ? $code : "<?php\n" . $code), $before - ($block === 0 ? 0 : 1), $calls);
+            $before += substr_count($code, "\n");
+        }
+        return $calls;
+    }
+
+    /** rawWriteCalls() of one block's tokens, their lines moved by $lines */
+    private static function rawWriteCallsIn(array $tokens, int $lines, array &$calls): void
+    {
         $function = null;
         $functionDepth = null;
         $depth = 0;
-        $calls = [];
         $skip = function (int $i, int $step) use ($tokens) {
             while (isset($tokens[$i]) && is_array($tokens[$i]) && in_array($tokens[$i][0], [T_WHITESPACE, T_COMMENT, T_DOC_COMMENT], true)) {
                 $i += $step;
@@ -122,9 +138,8 @@ class SourceWriteGuardTest extends TestCase
                 }
                 $label .= '(' . ($mode ?? '?') . ')';
             }
-            $calls[$function ?? '(file)'][] = $label . '@' . $token[2];
+            $calls[$function ?? '(file)'][] = $label . '@' . ($token[2] + $lines);
         }
-        return $calls;
     }
 
     /** @test */

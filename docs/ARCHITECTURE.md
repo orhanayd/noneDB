@@ -27,6 +27,9 @@ require 'noneDB.php';
   - A class file `src/Internal/<Area>/<Name>.php` holds `namespace noneDB\Internal\<Area>;` and one class `<Name>`.
   - A module `src/<class>/<Module>.php` holds part of a public class's body in a trait. The trait is never loaded; it only helps editors.
   - LF line ends only.
+  - Code style: PSR-12 (`.php-cs-fixer.dist.php`; `vendor/bin/php-cs-fixer fix`, checked by CI). A test seam that spans
+    lines carries its marker on every line. The three sources whose `// @prod` line opens a block (`FileIO`, `Sync`,
+    `GeoJson`) are not PHP by themselves; the fixer leaves them out and they keep the style by hand.
 
 Each internal file imports the PHP functions and constants it uses (`use function`, `use const`). The
 compiler then resolves them at compile time: `strlen()`, `count()`, `is_array()`, … compile to their
@@ -76,8 +79,9 @@ A service is a class with one responsibility. It has the kernel in its construct
 | `Sharding\ShardInfo` | `getShardInfo()` |
 | **Index engine** | |
 | `Index\SecondaryFiles` | Secondary index files: names, headers, checkpoints, data tails (§6.5) |
-| `Index\FieldIndex` | Field indexes and global field indexes: building, point lookups through pages, loading whole, the shards a value may be in |
+| `Index\FieldIndex` | Field indexes: the index list of a database (`indexes.json`) and a segment's index (`.fx`, §6.5.1): building, point lookups through pages, loading whole, range views |
 | `Index\PagedFile` | The paged `.fx` encoding: JSON data pages, tabled directory pages, directory levels, lookups inside a page (static helpers, §6.5.1) |
+| `Index\GlobalFieldIndex` | The global field index of a sharded database (`.gfx`, §6.5.2): the shards a value may be in (the filters, the exact map of a process), a shard's filter replaced when its field index is checkpointed, the file made again from the shards. And what the global spatial index shares with it: whether an entry still describes its shard, the write that waits for the end of the lock session |
 | `Index\ShardFilters` | The `.gfx` shard filters: probes of a bucket id, a shard's filter, a shard's column of a page replaced, sealed rows, the shards a set of rows holds (static helpers, §6.5.2) |
 | `Index\FieldIndexApi` | The public field index operations |
 | `Index\Spatial\GeoJson` | GeoJSON validation (exact orientation tests) |
@@ -85,22 +89,32 @@ A service is a class with one responsibility. It has the kernel in its construct
 | `Index\Spatial\RTree` | R-trees, the global spatial index and their files |
 | `Index\Spatial\SpatialIndexApi` | The public spatial index operations |
 | **Query engine** | |
-| `Query\FindFilter` | Filters of `find()`, `update()`, `delete()`: normalization and matching |
-| `Query\Values` | Value semantics: typed identity (`valueKey`), the total sort order (`sortKey`), comparison for ordering operators, numbers of values, `like()` patterns, Unicode case folding |
-| `Query\Planner` | Query plans: index candidates, shard skipping, batched scans, `explain()` |
+| `Query\Matcher` | Filters, compiled once per call and matched against records: plain values, operators, `$or`/`$and`/`$nor`, paths (static helpers, shared by the facade and the builder) |
+| `Query\FindFilter` | The records of a filter in each segment, for the writes by filter and the key lookups of `find()` |
+| `Query\Values` | Value semantics: field paths (`fieldValue`), typed identity (`valueKey`), the total sort order (`sortKey`), comparison for ordering operators, numbers of values, type names, `like()` patterns, Unicode case folding |
+| `Query\Accumulator` | Exact sums: integers while they fit, then a compensated float sum (`sum`, `avg`, `having()`, `aggregate()`) |
+| `Query\UpdateOps` | The update operators: their checks and their effect on a record, the record an upsert inserts (static helpers, no files) |
+| `Query\Planner` | Query plans: index candidates, shard skipping, key windows of cursors, batched scans, `explain()` |
 | `Query\QueryMethods`, `Query\Aggregation`, `Query\Utility` | `distinct/sort/count/like`, `sum/avg/min/max`, `first/last/exists/between` |
 | `Query\SpatialQueries` | `withinDistance()`, `withinBBox()`, `nearest()`, `withinPolygon()` |
 | **Concurrency** | |
 | `Concurrency\LockManager` | Database locks, lock sessions, the state record, epochs (§4.2) |
 | `Concurrency\Snapshot` | Shared locks of several databases at once: one consistent view for joins |
 | **Recovery and durability** | |
-| `Recovery\RollbackScope` | The rollback scope of a write session: marks, rollback, independent jobs |
+| `Recovery\RollbackScope` | The rollback scope of a write session: marks, rollback, independent jobs; the journaled scope of a `bulkWrite()` and of each database of a transaction |
+| `Recovery\TxnJournal` | The journal of a transaction in a database's `LOCK` (§4.2.1): Begin, the lines of its files, End; the recovery of a pending database (§7.4); the commit marker of a transaction over several databases |
 | `Recovery\RecoveryLog` | The recovery log of a database (§7.1) |
 | `Recovery\Recovery` | Crash recovery: journal recovery, quarantine of removed bytes, stale temp files, fault points |
 | `Durability\FileIO` | Writes to database files: atomic replacement, appends with undo, new directories, the write helpers |
 | `Durability\Sync` | `fsync` of files and directories, the syncs durable mode requires and their failures (`DURABILITY_FAILED` / `OUTCOME_UNKNOWN`), the outcome of write operations and the durability report |
 | **Operations** | |
-| `Core\Crud` | `find()`, `insert()`, `update()`, `delete()` |
+| `Core\Crud` | `find()`, `insert()`, `update()` (operators, upsert), `increment()`, `bulkWrite()`, `delete()`; a write the data or the rules refuse (`Core\WriteRejected`) becomes its `error` |
+| `Core\Transaction` | `transaction()`: the locks of the named databases in one order, the callback, the commit (the End write of the one database written, the marker of several); the writes of records inside one (a refusal throws, a failure leaves it rollback-only); the calls it refuses: at the facade, before their arguments are looked at (`LogicException`, "`X() can't be called inside a transaction`"), whatever database they are given |
+| **Rules** | |
+| `Rules\Rules` | The rules file of a database (STORAGE_FORMAT §5.1), `setRules()`/`getRules()`, the check of every written record before its append |
+| `Rules\Schema` | Schemas: their check and a record's first violation (static helpers) |
+| `Rules\Unique` | Unique values: the records holding a value (through the field indexes), the check of existing data in parts |
+| `Rules\Ttl` | Expiry: `purgeExpired()`, the purge after a committed write, `ttl.next` |
 | `Core\DatabaseOps` | Databases: create, drop, list, info, key index rebuild |
 | `Diagnostics\Integrity` | `checkIntegrity()`: a read-only check of a database against its data |
 | `Diagnostics\Metrics` | `getMetrics()`: the counters of the process and the metadata of a database (OPERATIONS.md §1) |
@@ -123,6 +137,51 @@ process's memory, goes least recently used first, and is loaded again when neede
 | Field index pages, or the whole `.fx` | STORAGE_FORMAT.md §6.5.1 | Reading pages per lookup |
 | Global index body, exact map | STORAGE_FORMAT.md §6.5.2 | Probing the file per lookup |
 | Data bytes of a segment | See below | An open, a seek and a read per record |
+| Rows and values of the newest lines | See "Tails" below | Decoding and testing the lines since a checkpoint per lookup |
+
+**What a process knows of a database.** Beside those entries a process keeps things of every database it has used
+that are no entries of the cache: the state of its LOCK file, its FORMAT and CURRENT records, the records of its
+generation (the shard list, the rules), which files were looked for and what was checked against the data (a few KiB
+a database, more with many shards). Every step of an operation needs them, so they are not dropped one by one: a
+process over its limit would read the shard list again for every segment. They go with the database. A process over
+the limit that knows 128 databases (or twice as many as it kept the last time) forgets, when its last lock is
+released, every database it holds no index of and whose LOCK file it no longer keeps open (`LockManager` keeps the
+64 used last), as if it had never seen it (`CacheManager::forgetIdleDatabases()`): whatever it keeps by a path of
+that database goes. What a reader found and the next writer logs (a recovery event) is no part of that and stays. A
+worker that goes through databases without end stays within the limit.
+
+- A database a process looks at **for the first time** costs nothing of what the process holds of the others: there
+  is nothing of it to drop, so nothing is searched (`LockManager::loadLockState()`; a process that goes through
+  thousands of databases opens each in the same time). A name the process asked while there was no database of it is
+  no first time: such a call takes no lock, so nothing it looks at is checked against a state record. It keeps
+  nothing by a path of the database (what `Segments::lookFor()` finds is remembered under the database's lock only,
+  and `Planner::scanRecords()` asks no index of a database without segments), so a process that asks names without
+  end does not grow with them; and the name is noted, so that the first session of its database drops whatever the
+  process holds of it all the same (`tests/Integration/AbsentDatabaseTest.php`). An instance with caches of its own
+  does search: what the process keeps by path beside its caches may be another instance's, and is not believed.
+- A **write that ends before it wrote anything** keeps what the process holds of the database, whatever ended it: the
+  data or the rules refused it, the rules of the database can't be read, a transaction named the database and did
+  not write it. The files are what they were, so nothing the process holds is wrong. A write that fails or is
+  refused after it wrote forgets it all: it may hold what was cut back (`RollbackScope::rollbackScope()`).
+- Of a **dropped database** a process keeps nothing but what belongs to its LOCK file, which stays; of a **shard that
+  a compaction removed**, only that its data file is gone (`CacheManager::forgetShards()`).
+- Of a database **another process wrote to** (its files only grew) a process keeps its key indexes, and with each
+  what it had noted of it: when it was used last (the order in which the limit drops entries), that a writer of
+  this process compared it with its data file, and that its segment waits for the checkpoint this process's next
+  write session writes (`CacheManager::refreshDbCaches()`).
+- What is worked out from a **database's name** alone (its directory, its paths) is kept for at most 4096 names
+  (`StoreRecord::NAMES_KEPT`), then starts again.
+- The **keys an R-tree gives a spatial query** (their geometries are not validated again) are those of one segment
+  at a time and go when the query ends.
+- `tests/Integration/ProcessStateTest.php` looks at everything a process keeps, whatever it is called: a new cache
+  or memo is covered the day it is added.
+
+**Instances with caches of their own** (`disableStaticCache()`). The lock of a database belongs to the process, so an
+instance that is used while another one holds it joins that lock session (an error handler that logs into the
+database, a callback). It then compares what it holds with the session's state, as the instance that opened the
+session did: a new epoch drops it, another generation of the same epoch keeps what only grew
+(`LockManager::joinSession()`). Instances that share their caches share that state too.
+
 
 **Data bytes (`RecordIO::heldData()`).** A record read from a file costs about what reading 128 KiB at once does,
 whatever the size of the record. So a data file in repeated use is read whole and held, and its records become
@@ -140,6 +199,28 @@ whatever the size of the record. So a data file in repeated use is read whole an
 Held bytes stay valid while the key index keeps its epoch: the bytes it covers can't change within one. Lines newer than
 those bytes come from the file. `checkIntegrity()` always reads the disk. Held bytes never change an answer; they
 only decide where the bytes come from.
+
+**Tails (`SecondaryFiles::segmentTail()`).** An index file, and a shard's entry in a global index, cover a segment's
+data up to some byte. The lines written since (the tail: up to `max(64 KiB, a quarter of the index file)` before the
+index is checkpointed again) are read from the data, and each of them is taken in once:
+
+- **Decoded once.** The rows decoded last are kept per data file as one range, with the offset of each line
+  (`tailCache`). A call for lines in the range decodes nothing; a call that reaches further, at either end, decodes the
+  lines it adds. Everyone who follows the data asks from where they stopped, so the range only has to hold the newest
+  lines: after every 32 calls the rows before the lowest start asked for in them are dropped. A caller that comes back
+  for dropped lines decodes them again, once.
+- **Looked at once by each structure that follows them.** An index held whole replays them into its buckets. A lookup
+  by pages keeps the newest bucket of each key in the lines after its file, and the keys of each bucket
+  (`FieldIndex::pointKeys()`). A lookup in a global field index keeps, per field, the set of bucket ids in a shard's
+  lines after its entry (`SecondaryFiles::tailHolds()`): "may these lines hold the value" is one lookup in it. A set
+  starts again when its entry is made again (another first byte); it keeps what it took in when the rows are dropped.
+
+All of it is changed in place: one more line costs what it adds, whatever is kept already. So a lookup after a write,
+and a write under a unique rule (it looks its value up), cost what the last write added, not what was written since the
+last checkpoint (`tests/Integration/TailParseTest.php`). A rollback that cuts lines and a new epoch drop it with the
+database's other caches (`invalidateDbCaches()`); a write of another process within the epoch only adds lines, so it
+stays and grows. The lines of at most 65 data files are kept (one more starts over). A spatial lookup is the exception:
+it tests each row of a shard's tail against its box, though it decodes none twice.
 
 **One lookup per segment.** `FindFilter::segmentMatches()` looks up the key index once per segment and hands it to the
 field index and to the read. **Whole segments:** a read of every record of a segment without garbage or tombstones splits the

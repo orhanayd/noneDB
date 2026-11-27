@@ -24,7 +24,7 @@ class CRUDWorkflowTest extends noneDBTestCase
             'email' => 'test@example.com',
             'status' => 'active'
         ]);
-        $this->assertSame(['n' => 1], $insertResult);
+        $this->assertSame(['n' => 1, 'keys' => [0]], $insertResult);
 
         // READ
         $findResult = $this->noneDB->find($dbName, ['username' => 'testuser']);
@@ -199,7 +199,7 @@ class CRUDWorkflowTest extends noneDBTestCase
         $result = $this->noneDB->insert($dbName, $data);
         $insertTime = microtime(true) - $start;
 
-        $this->assertSame(['n' => 500], $result);
+        $this->assertSame(['n' => 500, 'keys' => range(0, 499)], $result);
         $this->assertLessThan(5, $insertTime, 'Bulk insert should complete in under 5 seconds');
 
         // Find all

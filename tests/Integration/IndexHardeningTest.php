@@ -300,7 +300,9 @@ class IndexHardeningTest extends RegressionTestCase
         $db = $this->db(['shardSize' => 100]);
         $db->createFieldIndex('hc', 'u');
         $db->createFieldIndex('hc', 'g');
-        $db->insert('hc', array_map(function ($n) { return ['u' => 'u' . $n, 'g' => 'g' . ($n % 5)]; }, range(0, 149)));
+        $db->insert('hc', array_map(function ($n) {
+            return ['u' => 'u' . $n, 'g' => 'g' . ($n % 5)];
+        }, range(0, 149)));
         $file = $this->dbPath('hc', 'gfx', 'u');
         $this->assertFileExists($file);
         $this->assertFileExists($this->dbPath('hc', 'gfx', 'g'));
@@ -321,7 +323,11 @@ class IndexHardeningTest extends RegressionTestCase
         $this->assertNotSame($before, file_get_contents($file));
         [$header, $filters] = $this->readGlobalFieldFile($file);
         $this->assertSame(4096, $header['bits']);
-        $u = function (int $from, int $to) { return array_map(function ($n) { return 'u' . $n; }, range($from, $to)); };
+        $u = function (int $from, int $to) {
+            return array_map(function ($n) {
+                return 'u' . $n;
+            }, range($from, $to));
+        };
         $this->assertSame([0 => $this->shardFilter($u(0, 99), 4096), 1 => $this->shardFilter(array_merge($u(100, 149), ['new0', 'new1', 'new2']), 4096)], $filters);
         $this->assertSame($scan->find('hc', ['u' => 'new2']), $off->find('hc', ['u' => 'new2']));
     }

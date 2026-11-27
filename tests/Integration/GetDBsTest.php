@@ -96,7 +96,9 @@ class GetDBsTest extends noneDBTestCase
         $result = $this->noneDB->getDBs(true);
 
         $this->assertCount(3, $result);
-        usort($result, function ($a, $b) { return strcmp($a['name'], $b['name']); });
+        usort($result, function ($a, $b) {
+            return strcmp($a['name'], $b['name']);
+        });
         foreach (['testdb1', 'testdb2', 'testdb3'] as $i => $name) {
             $this->assertEmptyDbInfo($name, $result[$i]);
         }
@@ -109,7 +111,9 @@ class GetDBsTest extends noneDBTestCase
     {
         $this->noneDB->insert('testdb2', ['data' => str_repeat('x', 3000)]);
         $result = $this->noneDB->getDBs(true);
-        usort($result, function ($a, $b) { return strcmp($a['name'], $b['name']); });
+        usort($result, function ($a, $b) {
+            return strcmp($a['name'], $b['name']);
+        });
 
         $this->assertSame(['testdb1', 'testdb2', 'testdb3'], array_column($result, 'name'));
         $this->assertEmptyDbInfo('testdb1', $result[0]);

@@ -65,7 +65,9 @@ class BackupRestoreTest extends RegressionTestCase
     /** Files of a directory tree, relative, sorted by byte order */
     private function filesOf(string $dir): array
     {
-        $files = array_keys(array_filter($this->snapshot($dir), function ($v) { return $v !== 'dir'; }));
+        $files = array_keys(array_filter($this->snapshot($dir), function ($v) {
+            return $v !== 'dir';
+        }));
         sort($files, SORT_STRING);
         return $files;
     }
@@ -83,7 +85,9 @@ class BackupRestoreTest extends RegressionTestCase
     private function records(\noneDB $db, string $name): array
     {
         $records = $db->find($name, 0);
-        usort($records, function ($a, $b) { return $a['key'] <=> $b['key']; });
+        usort($records, function ($a, $b) {
+            return $a['key'] <=> $b['key'];
+        });
         return $records;
     }
 
@@ -109,7 +113,9 @@ class BackupRestoreTest extends RegressionTestCase
     private function recoveryActions(string $db): array
     {
         $raw = @file_get_contents($this->dbPath($db, 'recovery'));
-        return $raw === false ? [] : array_map(function ($line) { return json_decode($line, true); }, array_values(array_filter(explode("\n", $raw), 'strlen')));
+        return $raw === false ? [] : array_map(function ($line) {
+            return json_decode($line, true);
+        }, array_values(array_filter(explode("\n", $raw), 'strlen')));
     }
 
     private function copyTree(string $from, string $to): void
@@ -160,7 +166,9 @@ class BackupRestoreTest extends RegressionTestCase
     /** 10 records (keys 0..9), a field index on c and a spatial index on loc, key 3 deleted, n=5 updated */
     private function seed(\noneDB $db, string $name): void
     {
-        $db->insert($name, array_map(function ($n) { return ['n' => $n, 'c' => 'c' . ($n % 3), 'loc' => $this->point($n)]; }, range(0, 9)));
+        $db->insert($name, array_map(function ($n) {
+            return ['n' => $n, 'c' => 'c' . ($n % 3), 'loc' => $this->point($n)];
+        }, range(0, 9)));
         $db->createFieldIndex($name, 'c');
         $db->createSpatialIndex($name, 'loc');
         $db->delete($name, ['key' => 3]);
@@ -225,8 +233,10 @@ class BackupRestoreTest extends RegressionTestCase
         $this->assertNotNull($this->openSealedRecord(file_get_contents("$dir/store.json"), 'store'));
 
         $this->assertSame(['database', 'dir', 'databaseId', 'generation', 'nextKey', 'records', 'bufferedRecords', 'files', 'bytes'], array_keys($result));
-        $this->assertSame(['u', realpath($dir), $manifest['databaseId'], $generation, 10, 9, 0, count($files), array_sum(array_column($manifest['files'], 'size'))],
-            array_values($result));
+        $this->assertSame(
+            ['u', realpath($dir), $manifest['databaseId'], $generation, 10, 9, 0, count($files), array_sum(array_column($manifest['files'], 'size'))],
+            array_values($result)
+        );
 
         if (DIRECTORY_SEPARATOR === '/') {
             $this->assertSame(0700, fileperms($dir) & 0777, 'the backup directory is 0700');
@@ -271,7 +281,9 @@ class BackupRestoreTest extends RegressionTestCase
     public function aCopyThatDoesNotReadBackFailsTheBackup(): void
     {
         $db = $this->db(['shardSize' => 4]);
-        $db->insert('u', array_map(function ($n) { return ['n' => $n]; }, range(0, 5)));
+        $db->insert('u', array_map(function ($n) {
+            return ['n' => $n];
+        }, range(0, 5)));
         $dir = $this->backupDir();
         $this->setFaultHook(function ($point, $context) use ($dir) {
             if ($point === 'backup:copied' && substr($context['path'], -8) === 's1.jsonl') {
@@ -351,11 +363,13 @@ class BackupRestoreTest extends RegressionTestCase
         // A location without a store: nothing is created there either
         $location = $this->backupDir();
         $other = new \noneDB(['secretKey' => self::SECRET, 'dbDir' => $location, 'autoCreateDB' => true]);
+        $thrown = null;
         try {
             $other->backup('x', $dir);
-            $this->fail('no database to copy');
         } catch (\RuntimeException $e) {
+            $thrown = $e;
         }
+        $this->assertNotNull($thrown, 'no database to copy');
         $this->assertFileDoesNotExist($location);
         $this->assertFileDoesNotExist($dir);
     }
@@ -368,14 +382,18 @@ class BackupRestoreTest extends RegressionTestCase
         $state = $this->lockState('u');
         $this->writeLockState('u', $state['gen'] . ':' . $state['epoch'] . ' m');
         $dir = $this->backupDir();
-        $this->assertSame(\noneDB::MAINTENANCE_IN_PROGRESS, $this->code(function () use ($dir) { $this->db()->backup('u', $dir); }), 'm');
+        $this->assertSame(\noneDB::MAINTENANCE_IN_PROGRESS, $this->code(function () use ($dir) {
+            $this->db()->backup('u', $dir);
+        }), 'm');
         $this->assertFileDoesNotExist($dir);
 
         $this->writeLockState('u', $state['gen'] . ':' . $state['epoch']);
         mkdir($this->testDbDir . '.nonedb-maintenance');
         file_put_contents($this->testDbDir . '.nonedb-maintenance/journal.json', '{}');
         \noneDB::clearStaticCache();
-        $this->assertSame(\noneDB::MAINTENANCE_IN_PROGRESS, $this->code(function () use ($dir) { $this->db()->backup('u', $dir); }), 'journal');
+        $this->assertSame(\noneDB::MAINTENANCE_IN_PROGRESS, $this->code(function () use ($dir) {
+            $this->db()->backup('u', $dir);
+        }), 'journal');
         $this->assertFileDoesNotExist($dir);
     }
 
@@ -401,7 +419,9 @@ class BackupRestoreTest extends RegressionTestCase
         $formatBytes = file_get_contents($this->dbPath('u', 'format'));
 
         // Changed after the backup: keys up to 14 handed out
-        $db->insert('u', array_map(function ($n) { return ['n' => $n, 'c' => 'c1', 'loc' => $this->point($n)]; }, range(10, 14)));
+        $db->insert('u', array_map(function ($n) {
+            return ['n' => $n, 'c' => 'c1', 'loc' => $this->point($n)];
+        }, range(10, 14)));
         $db->delete('u', ['n' => 0]);
         $db->update('u', [['n' => 1], ['set' => ['c' => 'changed']]]);
         $generation = $this->generation('u');
@@ -415,9 +435,13 @@ class BackupRestoreTest extends RegressionTestCase
         \noneDB::clearStaticCache();
         $db = $this->db($config);
         $this->assertSame($expected, $this->records($db, 'u'), 'the records of the backup, with their keys');
-        $c1 = array_values(array_filter($expected, function ($r) { return $r['c'] === 'c1'; }));
+        $c1 = array_values(array_filter($expected, function ($r) {
+            return $r['c'] === 'c1';
+        }));
         $this->assertSame(array_column($c1, 'key'), array_column($db->find('u', ['c' => 'c1']), 'key'), 'field index');
-        $inBox = array_values(array_filter($expected, function ($r) { return $r['n'] >= 2 && $r['n'] <= 6; }));
+        $inBox = array_values(array_filter($expected, function ($r) {
+            return $r['n'] >= 2 && $r['n'] <= 6;
+        }));
         $box = array_column($db->withinBBox('u', 'loc', 1.5, 1.5, 6.5, 6.5), 'key');
         sort($box);
         $this->assertSame(array_column($inBox, 'key'), $box, 'spatial index');
@@ -431,7 +455,9 @@ class BackupRestoreTest extends RegressionTestCase
         $this->assertSame($generation + 1, $metadata['generation']);
         $this->assertSame(isset($config['shardSize']) ? 'sharded' : 'single', $metadata['layout']);
         $flags = $this->lockState('u')['flags'];
-        $this->assertSame([], array_values(array_filter($flags, function ($f) { return $f === 'b' || $f[0] === 'g'; })), 'no g, no b');
+        $this->assertSame([], array_values(array_filter($flags, function ($f) {
+            return $f === 'b' || $f[0] === 'g';
+        })), 'no g, no b');
         $this->assertTrue($db->checkIntegrity('u')['ok']);
 
         // The top tombstone keeps key 14 (§10.3 step 4.3): single layout main, sharded s3 (keys 12..15, new)
@@ -449,8 +475,10 @@ class BackupRestoreTest extends RegressionTestCase
 
         $event = array_slice($this->recoveryActions('u'), -1)[0];
         $this->assertSame('restore', $event['action']);
-        $this->assertSame([$generation + 1, $manifest['databaseId'], $manifest['takenAt'], 9],
-            [$event['generation'], $event['databaseId'], $event['takenAt'], $event['records']]);
+        $this->assertSame(
+            [$generation + 1, $manifest['databaseId'], $manifest['takenAt'], 9],
+            [$event['generation'], $event['databaseId'], $event['takenAt'], $event['records']]
+        );
     }
 
     /** @test §10.3 step 4.3: the tombstone survives a lost counter file */
@@ -505,8 +533,12 @@ class BackupRestoreTest extends RegressionTestCase
         \noneDB::clearStaticCache();
         $db = $this->db($config);
         // The buffered records are flushed by the read with the next key, max(7, 3) = 7
-        $this->assertSame([['a', 0], ['b', 1], ['c', 2], ['d', 7], ['e', 8]],
-            array_map(function ($r) { return [$r['v'], $r['key']]; }, $this->records($db, 'b')));
+        $this->assertSame(
+            [['a', 0], ['b', 1], ['c', 2], ['d', 7], ['e', 8]],
+            array_map(function ($r) {
+                return [$r['v'], $r['key']];
+            }, $this->records($db, 'b'))
+        );
         $this->assertNotContains('b', $this->lockState('b')['flags']);
 
         // A backup without a buffer clears b of a database whose buffer held records
@@ -543,7 +575,9 @@ class BackupRestoreTest extends RegressionTestCase
         $db->restore($dir, 'f');
         \noneDB::clearStaticCache();
         $db = $this->db($config);
-        $this->assertSame([['a', 0], ['p', 1], ['q', 2]], array_map(function ($r) { return [$r['v'], $r['key']]; }, $this->records($db, 'f')));
+        $this->assertSame([['a', 0], ['p', 1], ['q', 2]], array_map(function ($r) {
+            return [$r['v'], $r['key']];
+        }, $this->records($db, 'f')));
         $db->insert('f', ['v' => 'next']);
         $db->flush('f');
         $this->assertSame([6], array_column($db->find('f', ['v' => 'next']), 'key'));
@@ -577,7 +611,9 @@ class BackupRestoreTest extends RegressionTestCase
         $eight = $this->db(['shardSize' => 8]);
         $eight->insert('s8', array_fill(0, 3, ['v' => 1]));
         $before = $this->snapshot($this->testDbDir);
-        $this->assertSame(\noneDB::RESTORE_REFUSED, $this->code(function () use ($eight, $sharded) { $eight->restore($sharded, 's8', ['force' => true]); }));
+        $this->assertSame(\noneDB::RESTORE_REFUSED, $this->code(function () use ($eight, $sharded) {
+            $eight->restore($sharded, 's8', ['force' => true]);
+        }));
         $this->assertSame($before, $this->snapshot($this->testDbDir));
     }
 
@@ -592,7 +628,9 @@ class BackupRestoreTest extends RegressionTestCase
     public function anIncompleteOrDamagedBackupIsRefused(): void
     {
         $db = $this->db(['shardSize' => 4]);
-        $db->insert('a', array_map(function ($n) { return ['n' => $n]; }, range(0, 5)));
+        $db->insert('a', array_map(function ($n) {
+            return ['n' => $n];
+        }, range(0, 5)));
         $dir = $this->backupDir();
         $db->backup('a', $dir);
         $db->insert('a', ['n' => 6]);
@@ -601,32 +639,73 @@ class BackupRestoreTest extends RegressionTestCase
         $outsideFile = $this->backupDir();
         file_put_contents($outsideFile, 'x');
         $cases = [
-            'no manifest' => function ($m, $d) { unlink("$d/manifest.json"); return null; },
-            'manifest checksum' => function ($m, $d) { file_put_contents("$d/manifest.json", str_replace('"records":6', '"records":7', file_get_contents("$d/manifest.json"))); return null; },
-            'a byte of a data file' => function ($m, $d) use ($data) { $raw = file_get_contents("$d/$data"); $raw[2] = $raw[2] === 'n' ? 'm' : 'n'; file_put_contents("$d/$data", $raw); return null; },
-            'a cut data file' => function ($m, $d) use ($data) { $raw = file_get_contents("$d/$data"); file_put_contents("$d/$data", substr($raw, 0, -5)); return null; },
-            'a missing file' => function ($m, $d) use ($data) { unlink("$d/$data"); return null; },
-            'a directory for a file' => function ($m, $d) use ($data) { unlink("$d/$data"); mkdir("$d/$data"); return null; },
-            'a link for a file' => function ($m, $d) use ($data) { rename("$d/$data", "$d/elsewhere"); symlink("$d/elsewhere", "$d/$data"); return null; },
+            'no manifest' => function ($m, $d) {
+                unlink("$d/manifest.json");
+                return null;
+            },
+            'manifest checksum' => function ($m, $d) {
+                file_put_contents("$d/manifest.json", str_replace('"records":6', '"records":7', file_get_contents("$d/manifest.json")));
+                return null;
+            },
+            'a byte of a data file' => function ($m, $d) use ($data) {
+                $raw = file_get_contents("$d/$data");
+                $raw[2] = $raw[2] === 'n' ? 'm' : 'n';
+                file_put_contents("$d/$data", $raw);
+                return null;
+            },
+            'a cut data file' => function ($m, $d) use ($data) {
+                $raw = file_get_contents("$d/$data");
+                file_put_contents("$d/$data", substr($raw, 0, -5));
+                return null;
+            },
+            'a missing file' => function ($m, $d) use ($data) {
+                unlink("$d/$data");
+                return null;
+            },
+            'a directory for a file' => function ($m, $d) use ($data) {
+                unlink("$d/$data");
+                mkdir("$d/$data");
+                return null;
+            },
+            'a link for a file' => function ($m, $d) use ($data) {
+                rename("$d/$data", "$d/elsewhere");
+                symlink("$d/elsewhere", "$d/$data");
+                return null;
+            },
             'a path outside the backup' => function ($m, $d) use ($outsideFile) {
                 $m['files'][] = ['path' => '../' . basename($outsideFile), 'size' => 1, 'sha256' => hash('sha256', 'x')];
-                usort($m['files'], function ($a, $b) { return strcmp($a['path'], $b['path']); });
+                usort($m['files'], function ($a, $b) {
+                    return strcmp($a['path'], $b['path']);
+                });
                 return $m;
             },
             'a file the format does not name' => function ($m, $d) use ($g) {
                 file_put_contents("$d/generations/$g/extra.txt", 'x');
                 $m['files'][] = ['path' => "generations/$g/extra.txt", 'size' => 1, 'sha256' => hash('sha256', 'x')];
-                usort($m['files'], function ($a, $b) { return strcmp($a['path'], $b['path']); });
+                usort($m['files'], function ($a, $b) {
+                    return strcmp($a['path'], $b['path']);
+                });
                 return $m;
             },
             'without store.json' => function ($m, $d) {
                 unlink("$d/store.json");
-                $m['files'] = array_values(array_filter($m['files'], function ($e) { return $e['path'] !== 'store.json'; }));
+                $m['files'] = array_values(array_filter($m['files'], function ($e) {
+                    return $e['path'] !== 'store.json';
+                }));
                 return $m;
             },
-            'another kind' => function ($m, $d) { $m['kind'] = 'migration-backup'; return $m; },
-            'storage format 3' => function ($m, $d) { $m['storageFormat'] = 3; return $m; },
-            'FORMAT of another database' => function ($m, $d) { $m['databaseId'] = '00000000-0000-4000-8000-000000000000'; return $m; },
+            'another kind' => function ($m, $d) {
+                $m['kind'] = 'migration-backup';
+                return $m;
+            },
+            'storage format 3' => function ($m, $d) {
+                $m['storageFormat'] = 3;
+                return $m;
+            },
+            'FORMAT of another database' => function ($m, $d) {
+                $m['databaseId'] = '00000000-0000-4000-8000-000000000000';
+                return $m;
+            },
             'CURRENT names another generation' => function ($m, $d) use ($g) {
                 $current = json_decode(file_get_contents("$d/CURRENT"), true);
                 $current['generation'] = $g + 1;
@@ -643,7 +722,9 @@ class BackupRestoreTest extends RegressionTestCase
         $before = $this->snapshot($this->testDbDir);
         foreach ($cases as $case => $change) {
             $damaged = $this->alteredBackup($dir, $change);
-            $this->assertSame(\noneDB::RESTORE_REFUSED, $this->code(function () use ($db, $damaged) { $db->restore($damaged, 'a'); }), $case);
+            $this->assertSame(\noneDB::RESTORE_REFUSED, $this->code(function () use ($db, $damaged) {
+                $db->restore($damaged, 'a');
+            }), $case);
             $this->assertSame($before, $this->snapshot($this->testDbDir), "$case: nothing written");
         }
         // The original is fine
@@ -654,7 +735,9 @@ class BackupRestoreTest extends RegressionTestCase
     public function aRestoredCopyThatDoesNotReadBackFailsTheRestore(): void
     {
         $db = $this->db(['shardSize' => 4]);
-        $db->insert('a', array_map(function ($n) { return ['n' => $n]; }, range(0, 5)));
+        $db->insert('a', array_map(function ($n) {
+            return ['n' => $n];
+        }, range(0, 5)));
         $dir = $this->backupDir();
         $db->backup('a', $dir);
         $db->insert('a', ['n' => 6]);
@@ -685,7 +768,9 @@ class BackupRestoreTest extends RegressionTestCase
         foreach (['single' => ['shardingEnabled' => false], 'sharded' => ['shardSize' => 4]] as $layout => $config) {
             $this->cleanTestDirectory();
             $db = $this->db($config);
-            $db->insert('a', array_map(function ($n) { return ['n' => $n]; }, range(0, 5)));
+            $db->insert('a', array_map(function ($n) {
+                return ['n' => $n];
+            }, range(0, 5)));
             $dir = $this->backupDir();
             $db->backup('a', $dir);
             $db->insert('a', ['n' => 6]);
@@ -693,16 +778,29 @@ class BackupRestoreTest extends RegressionTestCase
             $generations = $this->generations('a');
             // [manifest change, target]: a next key below the data's only shows where nothing raises it (absent)
             $cases = [
-                'one record more' => [function ($m) { $m['records']++; return $m; }, 'a'],
-                'a buffered record' => [function ($m) { $m['bufferedRecords'] = 1; return $m; }, 'a'],
-                'a next key below the data\'s' => [function ($m) { $m['nextKey'] = 3; return $m; }, 'b'],
+                'one record more' => [function ($m) {
+                    $m['records']++;
+                    return $m;
+                }, 'a'],
+                'a buffered record' => [function ($m) {
+                    $m['bufferedRecords'] = 1;
+                    return $m;
+                }, 'a'],
+                'a next key below the data\'s' => [function ($m) {
+                    $m['nextKey'] = 3;
+                    return $m;
+                }, 'b'],
             ];
             foreach ($cases as $case => [$change, $target]) {
                 $label = "$layout: $case";
-                $altered = $this->alteredBackup($dir, function ($m) use ($change) { return $change($m); });
+                $altered = $this->alteredBackup($dir, function ($m) use ($change) {
+                    return $change($m);
+                });
                 $lock = [$this->locatorOf($target) . '.ndb4/LOCK' => true, $this->locatorOf($target) . '.ndb4' => true];
                 $before = array_diff_key($this->snapshot($this->testDbDir), $lock);
-                $this->assertSame(\noneDB::RESTORE_REFUSED, $this->code(function () use ($db, $altered, $target) { $db->restore($altered, $target, ['force' => true]); }), $label);
+                $this->assertSame(\noneDB::RESTORE_REFUSED, $this->code(function () use ($db, $altered, $target) {
+                    $db->restore($altered, $target, ['force' => true]);
+                }), $label);
                 $this->assertSame($before, array_diff_key($this->snapshot($this->testDbDir), $lock), "$label: X removed, the database as it was");
                 $this->assertSame($generations, $this->generations('a'), $label);
                 $this->assertSame($expected, $this->records($this->db($config), 'a'), $label);
@@ -747,7 +845,9 @@ class BackupRestoreTest extends RegressionTestCase
     public function aRestoreIntoAnAbsentDatabaseCreatesIt(): void
     {
         $db = $this->db(['shardSize' => 4]);
-        $db->insert('u', array_map(function ($n) { return ['n' => $n]; }, range(0, 5)));
+        $db->insert('u', array_map(function ($n) {
+            return ['n' => $n];
+        }, range(0, 5)));
         $expected = $this->records($db, 'u');
         $dir = $this->backupDir();
         $db->backup('u', $dir);
@@ -793,7 +893,9 @@ class BackupRestoreTest extends RegressionTestCase
         file_put_contents($this->dbPath('u', 'current'), 'x');
         \noneDB::clearStaticCache();
         $db = $this->db($config);
-        $this->assertSame(\noneDB::FORMAT_DAMAGED, $this->code(function () use ($db) { $db->find('u', 0); }));
+        $this->assertSame(\noneDB::FORMAT_DAMAGED, $this->code(function () use ($db) {
+            $db->find('u', 0);
+        }));
 
         $result = $db->restore($dir, 'u');
         $this->assertSame(['damaged', false, 2], [$result['target'], $result['foreign'], $result['generation']]);
@@ -825,11 +927,15 @@ class BackupRestoreTest extends RegressionTestCase
         file_put_contents($this->dbPath('m', 'current'), 'x');
         \noneDB::clearStaticCache();
         $db = $this->db(['shardSize' => 4]);
-        $this->assertSame(\noneDB::FORMAT_DAMAGED, $this->code(function () use ($db) { $db->find('m', 0); }));
+        $this->assertSame(\noneDB::FORMAT_DAMAGED, $this->code(function () use ($db) {
+            $db->find('m', 0);
+        }));
         $result = $db->restore($mdir, 'm');
         $this->assertSame(['damaged', 3, 5], [$result['target'], $result['generation'], $result['nextKey']]);
         $this->assertSame([1, 2, 3], $this->generations('m'), 'neither candidate is removed');
-        $this->assertSame([], array_values(array_filter($this->lockState('m')['flags'], function ($f) { return $f[0] === 'g'; })));
+        $this->assertSame([], array_values(array_filter($this->lockState('m')['flags'], function ($f) {
+            return $f[0] === 'g';
+        })));
         $this->assertSame([0, 1, 2], array_column($this->records($this->db(['shardSize' => 4]), 'm'), 'v'));
 
         // g=1>2 with a valid CURRENT that names a third generation: which one was committed is not proven either
@@ -855,7 +961,9 @@ class BackupRestoreTest extends RegressionTestCase
         $this->assertContains('g=1>2', $this->lockState('m')['flags']);
         \noneDB::clearStaticCache();
         $db = $this->db(['shardSize' => 4]);
-        $this->assertSame(\noneDB::FORMAT_DAMAGED, $this->code(function () use ($db) { $db->find('m', 0); }));
+        $this->assertSame(\noneDB::FORMAT_DAMAGED, $this->code(function () use ($db) {
+            $db->find('m', 0);
+        }));
         $result = $db->restore($mdir, 'm');
         $this->assertSame(['damaged', 4], [$result['target'], $result['generation']]);
         $this->assertSame([1, 2, 3, 4], $this->generations('m'), 'no candidate is removed');
@@ -869,9 +977,13 @@ class BackupRestoreTest extends RegressionTestCase
         file_put_contents($this->dbPath('w', 'current'), 'garbage');
         \noneDB::clearStaticCache();
         $db = $this->db($config);
-        $this->assertSame(\noneDB::FORMAT_DAMAGED, $this->code(function () use ($db) { $db->count('w'); }));
+        $this->assertSame(\noneDB::FORMAT_DAMAGED, $this->code(function () use ($db) {
+            $db->count('w');
+        }));
         $before = $this->snapshot($this->testDbDir);
-        $this->assertSame(\noneDB::RESTORE_REFUSED, $this->code(function () use ($db, $dir) { $db->restore($dir, 'w'); }), 'another name without force');
+        $this->assertSame(\noneDB::RESTORE_REFUSED, $this->code(function () use ($db, $dir) {
+            $db->restore($dir, 'w');
+        }), 'another name without force');
         $this->assertSame($before, $this->snapshot($this->testDbDir));
         $result = $db->restore($wdir, 'w');
         $this->assertSame(['damaged', false], [$result['target'], $result['foreign']]);
@@ -911,9 +1023,15 @@ class BackupRestoreTest extends RegressionTestCase
         $db->backup('a', $dir);
         $db->restore($dir, 'b', ['force' => true]);
         $messages = [];
-        foreach ([function () use ($db, $dir) { $db->restore($dir, 'b'); },
-                  function () use ($db, $dir) { $db->restore($dir, 'zz'); },
-                  function () use ($db, $dir) { $db->backup('a', $dir); }] as $fn) {
+        foreach ([function () use ($db, $dir) {
+            $db->restore($dir, 'b');
+        },
+                  function () use ($db, $dir) {
+                      $db->restore($dir, 'zz');
+                  },
+                  function () use ($db, $dir) {
+                      $db->backup('a', $dir);
+                  }] as $fn) {
             try {
                 $fn();
             } catch (\Exception $e) {

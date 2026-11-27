@@ -92,7 +92,9 @@ class DurabilityContractTest extends RegressionTestCase
     /** Record the syncs without failing any */
     private function recordSyncs(): void
     {
-        $this->syncs(function () { return false; });
+        $this->syncs(function () {
+            return false;
+        });
     }
 
     private function failing(int $code, callable $fn): \RuntimeException
@@ -160,7 +162,9 @@ class DurabilityContractTest extends RegressionTestCase
             $before = array_map([$this, 'bytes'], $data);
 
             $this->failNth('file', $file);
-            $this->failing(\noneDB::DURABILITY_FAILED, function () use ($db) { $db->insert('ap', ['v' => 'd']); });
+            $this->failing(\noneDB::DURABILITY_FAILED, function () use ($db) {
+                $db->insert('ap', ['v' => 'd']);
+            });
             $last = $this->last($db);
             $this->assertSame(['insert', 'ap', 'rolled_back'], [$last['op'], $last['db'], $last['outcome']], $case);
             $this->assertContains('file', $last['required'], $case);
@@ -185,11 +189,20 @@ class DurabilityContractTest extends RegressionTestCase
         $db = $this->durable(['shardingEnabled' => false]);
         $db->insert('un', [['v' => 1], ['v' => 2]]);
         // 1st sync of the data file: the append (fails); 2nd: its cut (fails too)
-        $this->syncs(function ($kind, $rel) { return $kind === 'file' && fnmatch('*/segments/main.jsonl', $rel); });
-        $this->failing(\noneDB::OUTCOME_UNKNOWN, function () use ($db) { $db->insert('un', ['v' => 3]); });
+        $this->syncs(function ($kind, $rel) {
+            return $kind === 'file' && fnmatch('*/segments/main.jsonl', $rel);
+        });
+        $this->failing(\noneDB::OUTCOME_UNKNOWN, function () use ($db) {
+            $db->insert('un', ['v' => 3]);
+        });
         $this->assertSame('unknown', $this->last($db)['outcome']);
-        $this->assertSame(2, count(array_filter($this->calls, function ($c) { return $c[0] === 'file' && fnmatch('*/segments/main.jsonl', $c[1]); })),
-            'the append and its cut were each synced once');
+        $this->assertSame(
+            2,
+            count(array_filter($this->calls, function ($c) {
+                return $c[0] === 'file' && fnmatch('*/segments/main.jsonl', $c[1]);
+            })),
+            'the append and its cut were each synced once'
+        );
         $this->assertContains('J', $this->lockState('un')['flags'], 'the next session recovers the database');
         // The cut itself happened in this process: the record is not there; the next access recovers
         $this->assertSame([['v' => 1], ['v' => 2]], $this->afterRestart('un'));
@@ -203,13 +216,17 @@ class DurabilityContractTest extends RegressionTestCase
             $this->cleanTestDirectory();
             $db = $this->db(['durability' => $mode, 'shardingEnabled' => false]);
             $db->insert('cut', ['v' => 1]);
-            Testing::set('flushFn', function () { return false; });
+            Testing::set('flushFn', function () {
+                return false;
+            });
             $this->setFaultHook(function ($point) {
                 if ($point === 'append:undo' || $point === 'rollback:truncate') {
                     throw new \RuntimeException('disk gone');
                 }
             });
-            $this->failing(\noneDB::OUTCOME_UNKNOWN, function () use ($db) { $db->insert('cut', ['v' => 2]); });
+            $this->failing(\noneDB::OUTCOME_UNKNOWN, function () use ($db) {
+                $db->insert('cut', ['v' => 2]);
+            });
             $this->setFaultHook(null);
             $this->assertSame('unknown', $this->last($db)['outcome'], $mode);
             // Nothing was cut: the complete line is a record (roll forward), for every reader
@@ -226,7 +243,9 @@ class DurabilityContractTest extends RegressionTestCase
         $db = $this->durable(['shardingEnabled' => false, 'bufferEnabled' => true]);
         $db->createDB('cb');
         $this->failNth('dir', '*/buffer');
-        $this->failing(\noneDB::DURABILITY_FAILED, function () use ($db) { $db->insert('cb', ['v' => 1]); });
+        $this->failing(\noneDB::DURABILITY_FAILED, function () use ($db) {
+            $db->insert('cb', ['v' => 1]);
+        });
         $last = $this->last($db);
         $this->assertSame('rolled_back', $last['outcome']);
         $this->assertSame(['file', 'dir'], $last['required']);
@@ -239,7 +258,9 @@ class DurabilityContractTest extends RegressionTestCase
         $db = $this->durable(['shardSize' => 2]);
         $db->insert('cs', [['v' => 0], ['v' => 1]]);
         $this->failNth('dir', '*/segments');
-        $this->failing(\noneDB::DURABILITY_FAILED, function () use ($db) { $db->insert('cs', ['v' => 2]); });
+        $this->failing(\noneDB::DURABILITY_FAILED, function () use ($db) {
+            $db->insert('cs', ['v' => 2]);
+        });
         $this->assertSame('rolled_back', $this->last($db)['outcome']);
         $this->assertSame('', (string)$this->bytes($this->dbPath('cs', 'data', 1)));
         $this->assertSame([['v' => 0], ['v' => 1]], $this->afterRestart('cs'));
@@ -259,8 +280,12 @@ class DurabilityContractTest extends RegressionTestCase
         $db->flush('fb');
         $this->assertNotContains('b', $this->lockState('fb')['flags']);
         $buffer = $this->bytes($this->dbPath('fb', 'buffer'));
-        $this->syncs(function ($kind, $rel, $path) { return $kind === 'file' && fnmatch('*/LOCK', $rel) && $this->lockRecordHas($path, 'b'); });
-        $this->failing(\noneDB::DURABILITY_FAILED, function () use ($db) { $db->insert('fb', ['v' => 2]); });
+        $this->syncs(function ($kind, $rel, $path) {
+            return $kind === 'file' && fnmatch('*/LOCK', $rel) && $this->lockRecordHas($path, 'b');
+        });
+        $this->failing(\noneDB::DURABILITY_FAILED, function () use ($db) {
+            $db->insert('fb', ['v' => 2]);
+        });
         $this->assertSame('rolled_back', $this->last($db)['outcome']);
         $this->assertSame($buffer, $this->bytes($this->dbPath('fb', 'buffer')), 'nothing appended to the buffer');
         $this->assertSame([['v' => 1]], $this->afterRestart('fb', ['bufferEnabled' => true]));
@@ -270,8 +295,12 @@ class DurabilityContractTest extends RegressionTestCase
         $db = $this->durable(['shardSize' => 2]);
         $db->insert('fj', [['v' => 0], ['v' => 1], ['v' => 2]]);
         $data = [$this->bytes($this->dbPath('fj', 'data', 0)), $this->bytes($this->dbPath('fj', 'data', 1))];
-        $this->syncs(function ($kind, $rel, $path) { return $kind === 'file' && fnmatch('*/LOCK', $rel) && strpos((string)file_get_contents($path), ' j=') !== false; });
-        $this->failing(\noneDB::DURABILITY_FAILED, function () use ($db) { $db->insert('fj', ['v' => 3]); });
+        $this->syncs(function ($kind, $rel, $path) {
+            return $kind === 'file' && fnmatch('*/LOCK', $rel) && strpos((string)file_get_contents($path), ' j=') !== false;
+        });
+        $this->failing(\noneDB::DURABILITY_FAILED, function () use ($db) {
+            $db->insert('fj', ['v' => 3]);
+        });
         $this->assertSame('rolled_back', $this->last($db)['outcome']);
         $this->assertSame($data, [$this->bytes($this->dbPath('fj', 'data', 0)), $this->bytes($this->dbPath('fj', 'data', 1))]);
         $this->assertSame([['v' => 0], ['v' => 1], ['v' => 2]], $this->afterRestart('fj'));
@@ -280,8 +309,12 @@ class DurabilityContractTest extends RegressionTestCase
         $this->cleanTestDirectory();
         $db = $this->durable();
         $db->createDB('other'); // the store exists
-        $this->syncs(function ($kind, $rel, $path) { return $kind === 'file' && fnmatch('*/LOCK', $rel) && $this->lockRecordHas($path, 'c'); });
-        $this->failing(\noneDB::DURABILITY_FAILED, function () use ($db) { $db->createDB('fc'); });
+        $this->syncs(function ($kind, $rel, $path) {
+            return $kind === 'file' && fnmatch('*/LOCK', $rel) && $this->lockRecordHas($path, 'c');
+        });
+        $this->failing(\noneDB::DURABILITY_FAILED, function () use ($db) {
+            $db->createDB('fc');
+        });
         $this->assertSame(['createDB', 'rolled_back'], [$this->last($db)['op'], $this->last($db)['outcome']]);
         $this->assertFileDoesNotExist($this->dbPath('fc', 'format'));
         Testing::set('syncFn', null);
@@ -296,8 +329,12 @@ class DurabilityContractTest extends RegressionTestCase
         $db->update('fe', [['v' => 1], ['set' => ['w' => 1]]]);
         $data = $this->bytes($this->dbPath('fe', 'data'));
         $epoch = $this->lockState('fe')['epoch'];
-        $this->syncs(function ($kind, $rel, $path) use ($epoch) { return $kind === 'file' && fnmatch('*/LOCK', $rel) && strpos((string)file_get_contents($path), ':' . $epoch) === false; });
-        $this->failing(\noneDB::DURABILITY_FAILED, function () use ($db) { $db->compact('fe'); });
+        $this->syncs(function ($kind, $rel, $path) use ($epoch) {
+            return $kind === 'file' && fnmatch('*/LOCK', $rel) && strpos((string)file_get_contents($path), ':' . $epoch) === false;
+        });
+        $this->failing(\noneDB::DURABILITY_FAILED, function () use ($db) {
+            $db->compact('fe');
+        });
         $this->assertSame(['compact', 'rolled_back'], [$this->last($db)['op'], $this->last($db)['outcome']]);
         $this->assertSame($data, $this->bytes($this->dbPath('fe', 'data')), 'the data file was not replaced');
         $this->assertSame([['v' => 1, 'w' => 1], ['v' => 2]], $this->afterRestart('fe'));
@@ -309,8 +346,12 @@ class DurabilityContractTest extends RegressionTestCase
         $db = $this->durable(['shardingEnabled' => false]);
         $db->insert('fd', [['v' => 1], ['v' => 2]]);
         // Only the record with "d" fails: the withdrawal (without "d") is synced
-        $this->syncs(function ($kind, $rel, $path) { return $kind === 'file' && fnmatch('*/LOCK', $rel) && $this->lockRecordHas($path, 'd'); });
-        $this->failing(\noneDB::DURABILITY_FAILED, function () use ($db) { $db->dropDB('fd'); });
+        $this->syncs(function ($kind, $rel, $path) {
+            return $kind === 'file' && fnmatch('*/LOCK', $rel) && $this->lockRecordHas($path, 'd');
+        });
+        $this->failing(\noneDB::DURABILITY_FAILED, function () use ($db) {
+            $db->dropDB('fd');
+        });
         $this->assertSame(['dropDB', 'rolled_back'], [$this->last($db)['op'], $this->last($db)['outcome']]);
         $this->assertNotContains('d', $this->lockState('fd')['flags']);
         $this->assertFileExists($this->dbPath('fd', 'format'));
@@ -318,8 +359,12 @@ class DurabilityContractTest extends RegressionTestCase
 
         // Every record sync fails: the drop flag can't be withdrawn durably
         $db = $this->durable(['shardingEnabled' => false]);
-        $this->syncs(function ($kind, $rel) { return $kind === 'file' && fnmatch('*/LOCK', $rel); });
-        $this->failing(\noneDB::OUTCOME_UNKNOWN, function () use ($db) { $db->dropDB('fd'); });
+        $this->syncs(function ($kind, $rel) {
+            return $kind === 'file' && fnmatch('*/LOCK', $rel);
+        });
+        $this->failing(\noneDB::OUTCOME_UNKNOWN, function () use ($db) {
+            $db->dropDB('fd');
+        });
         $this->assertSame('unknown', $this->last($db)['outcome']);
         $this->assertNotContains('d', $this->lockState('fd')['flags'], 'withdrawn in this process');
         $this->assertSame([['v' => 1], ['v' => 2]], $this->afterRestart('fd'));
@@ -331,8 +376,12 @@ class DurabilityContractTest extends RegressionTestCase
         $db = $this->durable(['shardingEnabled' => false]);
         $model = [['v' => 1], ['v' => 2], ['v' => 3]];
         $db->insert('fg', $model);
-        $this->syncs(function ($kind, $rel, $path) { return $kind === 'file' && fnmatch('*/LOCK', $rel) && strpos((string)file_get_contents($path), ' g=') !== false; });
-        $this->failing(\noneDB::DURABILITY_FAILED, function () use ($db) { $db->convertToSharded('fg'); });
+        $this->syncs(function ($kind, $rel, $path) {
+            return $kind === 'file' && fnmatch('*/LOCK', $rel) && strpos((string)file_get_contents($path), ' g=') !== false;
+        });
+        $this->failing(\noneDB::DURABILITY_FAILED, function () use ($db) {
+            $db->convertToSharded('fg');
+        });
         $this->assertSame(['convertToSharded', 'rolled_back'], [$this->last($db)['op'], $this->last($db)['outcome']]);
         $this->assertSame($model, $this->afterRestart('fg'));
         $info = $this->db()->getShardInfo('fg');
@@ -354,7 +403,9 @@ class DurabilityContractTest extends RegressionTestCase
         $db->insert('ar', $model);
         $shards = $this->bytes($this->dbPath('ar', 'shards'));
         $this->failNth('file', '*/shards.json');
-        $this->failing(\noneDB::DURABILITY_FAILED, function () use ($db) { $db->insert('ar', ['v' => 3]); });
+        $this->failing(\noneDB::DURABILITY_FAILED, function () use ($db) {
+            $db->insert('ar', ['v' => 3]);
+        });
         $this->assertSame('rolled_back', $this->last($db)['outcome']);
         $this->assertSame($shards, $this->bytes($this->dbPath('ar', 'shards')), 'not replaced');
         $this->assertSame([], glob($this->dbPath('ar', 'gen') . '*.tmp*'), 'no temp file left');
@@ -362,8 +413,12 @@ class DurabilityContractTest extends RegressionTestCase
 
         $db = $this->durable(['shardSize' => 2]);
         $genDir = $this->rel(rtrim($this->dbPath('ar', 'gen'), '/'));
-        $this->syncs(function ($kind, $rel) use ($genDir) { return $kind === 'dir' && $rel === $genDir; });
-        $this->failing(\noneDB::OUTCOME_UNKNOWN, function () use ($db) { $db->insert('ar', ['v' => 3]); });
+        $this->syncs(function ($kind, $rel) use ($genDir) {
+            return $kind === 'dir' && $rel === $genDir;
+        });
+        $this->failing(\noneDB::OUTCOME_UNKNOWN, function () use ($db) {
+            $db->insert('ar', ['v' => 3]);
+        });
         $this->assertSame('unknown', $this->last($db)['outcome']);
         $this->assertContains('J', $this->lockState('ar')['flags']);
         // The reservation was replaced, the data append never ran
@@ -374,14 +429,20 @@ class DurabilityContractTest extends RegressionTestCase
         $db = $this->durable();
         $db->createDB('other');
         $this->failNth('file', '*/FORMAT');
-        $this->failing(\noneDB::DURABILITY_FAILED, function () use ($db) { $db->createDB('af'); });
+        $this->failing(\noneDB::DURABILITY_FAILED, function () use ($db) {
+            $db->createDB('af');
+        });
         Testing::set('syncFn', null);
         \noneDB::clearStaticCache();
         $this->assertSame(['other'], $this->db()->getDBs(false));
 
         $db = $this->durable();
-        $this->syncs(function ($kind, $rel, $path) { return $kind === 'dir' && fnmatch('*.ndb4', $rel) && is_file($path . '/FORMAT') && strpos($rel, $this->locatorOf('af')) === 0; });
-        $this->failing(\noneDB::OUTCOME_UNKNOWN, function () use ($db) { $db->createDB('af'); });
+        $this->syncs(function ($kind, $rel, $path) {
+            return $kind === 'dir' && fnmatch('*.ndb4', $rel) && is_file($path . '/FORMAT') && strpos($rel, $this->locatorOf('af')) === 0;
+        });
+        $this->failing(\noneDB::OUTCOME_UNKNOWN, function () use ($db) {
+            $db->createDB('af');
+        });
         $this->assertSame(['createDB', 'unknown'], [$this->last($db)['op'], $this->last($db)['outcome']]);
         Testing::set('syncFn', null);
         \noneDB::clearStaticCache();
@@ -400,7 +461,9 @@ class DurabilityContractTest extends RegressionTestCase
             return $kind === 'dir' && fnmatch('*.ndb4', $rel) && is_file($path . '/CURRENT')
                 && (json_decode((string)file_get_contents($path . '/CURRENT'), true)['generation'] ?? 0) === 2;
         });
-        $this->failing(\noneDB::OUTCOME_UNKNOWN, function () use ($db) { $db->convertToSharded('ac'); });
+        $this->failing(\noneDB::OUTCOME_UNKNOWN, function () use ($db) {
+            $db->convertToSharded('ac');
+        });
         $this->assertSame('unknown', $this->last($db)['outcome']);
         $this->assertSame($model, $this->afterRestart('ac'));
         $this->assertTrue($this->db()->getShardInfo('ac')['sharded'], 'CURRENT names generation 2 in this process');
@@ -411,7 +474,9 @@ class DurabilityContractTest extends RegressionTestCase
         $db = $this->durable(['shardingEnabled' => false]);
         $db->insert('ai', [['v' => 1], ['v' => 2]]);
         $this->failNth('file', '*/indexes.json');
-        $this->failing(\noneDB::DURABILITY_FAILED, function () use ($db) { $db->createFieldIndex('ai', 'v'); });
+        $this->failing(\noneDB::DURABILITY_FAILED, function () use ($db) {
+            $db->createFieldIndex('ai', 'v');
+        });
         $this->assertSame(['createFieldIndex', 'rolled_back'], [$this->last($db)['op'], $this->last($db)['outcome']]);
         $this->assertSame([['v' => 1], ['v' => 2]], $this->afterRestart('ai'));
         $this->assertFalse($this->db()->hasFieldIndex('ai', 'v'));
@@ -424,7 +489,9 @@ class DurabilityContractTest extends RegressionTestCase
         $model = [['v' => 0], ['v' => 1], ['v' => 2]];
         $db->insert('rn', $model);
         $shards = $this->bytes($this->dbPath('rn', 'shards'));
-        Testing::set('renameFn', function ($from, $to) { return substr($to, -12) === '/shards.json' ? false : rename($from, $to); });
+        Testing::set('renameFn', function ($from, $to) {
+            return substr($to, -12) === '/shards.json' ? false : rename($from, $to);
+        });
         try {
             $db->insert('rn', ['v' => 3]);
             $this->fail('must throw');
@@ -453,7 +520,9 @@ class DurabilityContractTest extends RegressionTestCase
             $data = $this->bytes($this->dbPath('cp', 'data'));
 
             $this->failNth('file', '*/segments/main.jsonl');
-            $this->failing(\noneDB::DURABILITY_FAILED, function () use ($db) { $db->compact('cp'); });
+            $this->failing(\noneDB::DURABILITY_FAILED, function () use ($db) {
+                $db->compact('cp');
+            });
             $this->assertSame(['compact', 'rolled_back'], [$this->last($db)['op'], $this->last($db)['outcome']], $mode);
             $this->assertSame($data, $this->bytes($this->dbPath('cp', 'data')), $mode);
             $this->assertSame([], glob($this->dbPath('cp', 'gen') . 'segments/*.tmp*'), $mode);
@@ -463,7 +532,9 @@ class DurabilityContractTest extends RegressionTestCase
             $db = $this->db(['durability' => $mode] + $config);
             $this->failNth('dir', '*/segments');
             if ($mode === 'durable') {
-                $this->failing(\noneDB::OUTCOME_UNKNOWN, function () use ($db) { $db->compact('cp'); });
+                $this->failing(\noneDB::OUTCOME_UNKNOWN, function () use ($db) {
+                    $db->compact('cp');
+                });
                 $this->assertSame('unknown', $this->last($db)['outcome']);
             } else {
                 $db->compact('cp'); // performance mode makes no power-loss claim: the directory sync is best effort
@@ -481,11 +552,15 @@ class DurabilityContractTest extends RegressionTestCase
         $model = [['v' => 1], ['v' => 2], ['v' => 3]];
         $db->insert('gp', $model);
         $this->failNth('file', '*/generations/2/segments/s1.jsonl');
-        $this->failing(\noneDB::DURABILITY_FAILED, function () use ($db) { $db->convertToSharded('gp'); });
+        $this->failing(\noneDB::DURABILITY_FAILED, function () use ($db) {
+            $db->convertToSharded('gp');
+        });
         $this->assertSame(['convertToSharded', 'rolled_back'], [$this->last($db)['op'], $this->last($db)['outcome']]);
         $this->assertSame($model, $this->afterRestart('gp'));
         $this->assertFalse($this->db()->getShardInfo('gp')['sharded']);
-        $this->assertNotContains('g', array_map(function ($f) { return $f[0]; }, $this->lockState('gp')['flags']));
+        $this->assertNotContains('g', array_map(function ($f) {
+            return $f[0];
+        }, $this->lockState('gp')['flags']));
         $this->assertTrue($this->durable()->convertToSharded('gp')['success']);
         $this->assertSame($model, $this->afterRestart('gp'));
         $this->assertTrue($this->db()->getShardInfo('gp')['sharded']);
@@ -498,7 +573,9 @@ class DurabilityContractTest extends RegressionTestCase
         $db->createDB('keep');
         foreach (['*/generations/1/metadata', '*/CURRENT'] as $pattern) {
             $this->failNth('file', $pattern);
-            $this->failing(\noneDB::DURABILITY_FAILED, function () use ($db) { $db->insert('cr', ['v' => 1]); });
+            $this->failing(\noneDB::DURABILITY_FAILED, function () use ($db) {
+                $db->insert('cr', ['v' => 1]);
+            });
             $this->assertSame(['insert', 'rolled_back'], [$this->last($db)['op'], $this->last($db)['outcome']], $pattern);
             Testing::set('syncFn', null);
             \noneDB::clearStaticCache();
@@ -510,8 +587,12 @@ class DurabilityContractTest extends RegressionTestCase
         }
 
         $db->insert('dr', [['v' => 1]]);
-        $this->syncs(function ($kind, $rel, $path) { return $kind === 'dir' && fnmatch('*.ndb4', $rel) && !is_file($path . '/FORMAT') && is_file($path . '/LOCK') && strpos($rel, $this->locatorOf('dr')) === 0; });
-        $this->failing(\noneDB::OUTCOME_UNKNOWN, function () use ($db) { $db->dropDB('dr'); });
+        $this->syncs(function ($kind, $rel, $path) {
+            return $kind === 'dir' && fnmatch('*.ndb4', $rel) && !is_file($path . '/FORMAT') && is_file($path . '/LOCK') && strpos($rel, $this->locatorOf('dr')) === 0;
+        });
+        $this->failing(\noneDB::OUTCOME_UNKNOWN, function () use ($db) {
+            $db->dropDB('dr');
+        });
         $this->assertSame(['dropDB', 'unknown'], [$this->last($db)['op'], $this->last($db)['outcome']]);
         $this->assertContains('d', $this->lockState('dr')['flags'], 'the next session finishes the drop');
         Testing::set('syncFn', null);
@@ -536,7 +617,9 @@ class DurabilityContractTest extends RegressionTestCase
             \noneDB::clearStaticCache();
             $db = $this->durable(['shardingEnabled' => false]);
             $this->failNth($kind, $pattern);
-            $this->failing(\noneDB::DURABILITY_FAILED, function () use ($db) { $db->insert('qt', ['v' => 4]); });
+            $this->failing(\noneDB::DURABILITY_FAILED, function () use ($db) {
+                $db->insert('qt', ['v' => 4]);
+            });
             $this->assertSame('rolled_back', $this->last($db)['outcome'], $kind);
             $this->assertSame($torn, $this->bytes($file), "$kind: the torn tail is still there");
             $this->assertSame([['v' => 1], ['v' => 2]], $this->afterRestart('qt', [], false), $kind);
@@ -582,7 +665,9 @@ class DurabilityContractTest extends RegressionTestCase
     {
         $this->db()->insert('rt', [['v' => 1], ['v' => 2]]);
         $new = 'rotated_secret_key_456789';
-        $this->syncs(function ($kind, $rel, $path) { return $kind === 'file' && fnmatch('*.ndb4/LOCK', $rel) && $this->lockRecordHas($path, 'm'); });
+        $this->syncs(function ($kind, $rel, $path) {
+            return $kind === 'file' && fnmatch('*.ndb4/LOCK', $rel) && $this->lockRecordHas($path, 'm');
+        });
         $result = \noneDB::migrateKey($this->testDbDir, self::SECRET, $new, ['durability' => 'durable']);
         $this->assertFalse($result['success']);
         $this->assertSame(\noneDB::DURABILITY_FAILED, $result['code'], (string)$result['error']);
@@ -612,8 +697,11 @@ class DurabilityContractTest extends RegressionTestCase
             $this->assertTrue($again['success'], (string)$again['error']);
             \noneDB::clearStaticCache();
             $key = $abort ? self::SECRET : $new;
-            $this->assertSame([['v' => 1], ['v' => 2]], $this->plain((new \noneDB(['secretKey' => $key, 'dbDir' => $this->testDbDir]))->find('rr', 0)),
-                $abort ? 'aborted: the old key' : 'run again: finished');
+            $this->assertSame(
+                [['v' => 1], ['v' => 2]],
+                $this->plain((new \noneDB(['secretKey' => $key, 'dbDir' => $this->testDbDir]))->find('rr', 0)),
+                $abort ? 'aborted: the old key' : 'run again: finished'
+            );
         }
     }
 
@@ -638,7 +726,9 @@ class DurabilityContractTest extends RegressionTestCase
             }
             return fnmatch('*/segments/s1.jsonl', $rel) && ++$s1 === 1;
         });
-        $this->failing(\noneDB::OUTCOME_UNKNOWN, function () use ($db) { $db->update('rs', [['g' => 1], ['set' => ['h' => 1]]]); });
+        $this->failing(\noneDB::OUTCOME_UNKNOWN, function () use ($db) {
+            $db->update('rs', [['g' => 1], ['set' => ['h' => 1]]]);
+        });
         $this->assertSame([2, 2], [$s0, $s1], 's0: append + rollback cut; s1: append + its cut');
         $this->assertSame('unknown', $this->last($db)['outcome']);
         $this->assertContains('J', $this->lockState('rs')['flags']);
@@ -647,7 +737,9 @@ class DurabilityContractTest extends RegressionTestCase
         // The same with every cut synced: rolled back
         $db = $this->durable(['shardSize' => 2]);
         $this->failNth('file', '*/segments/s1.jsonl');
-        $this->failing(\noneDB::DURABILITY_FAILED, function () use ($db) { $db->update('rs', [['g' => 1], ['set' => ['h' => 1]]]); });
+        $this->failing(\noneDB::DURABILITY_FAILED, function () use ($db) {
+            $db->update('rs', [['g' => 1], ['set' => ['h' => 1]]]);
+        });
         $this->assertSame('rolled_back', $this->last($db)['outcome']);
         $this->assertSame($model, $this->afterRestart('rs'));
     }
@@ -657,7 +749,9 @@ class DurabilityContractTest extends RegressionTestCase
     {
         $db = $this->durable(['shardingEnabled' => false]);
         $db->insert('ot', ['v' => 1]);
-        Testing::set('flushFn', function () { return false; });
+        Testing::set('flushFn', function () {
+            return false;
+        });
         try {
             $db->insert('ot', ['v' => 2]);
             $this->fail('a failed fflush must fail the write');
@@ -700,7 +794,9 @@ class DurabilityContractTest extends RegressionTestCase
     public function aBackupIsDurableBeforeItsManifest(): void
     {
         $db = $this->durable(['shardSize' => 4]);
-        $db->insert('bk', array_map(function ($n) { return ['v' => $n]; }, range(0, 5)));
+        $db->insert('bk', array_map(function ($n) {
+            return ['v' => $n];
+        }, range(0, 5)));
         $dir = $this->outsideDir();
         $this->recordSyncs();
         $db->backup('bk', $dir);
@@ -711,18 +807,33 @@ class DurabilityContractTest extends RegressionTestCase
                 $order[] = [$kind, substr($path, strlen($dir))];
             }
         }
-        $files = array_values(array_map(function ($c) { return $c[1]; }, array_filter($order, function ($c) { return $c[0] === 'file'; })));
-        $this->assertEqualsCanonicalizing(array_map(function ($e) { return '/' . $e['path']; }, $manifest['files']), array_slice($files, 0, -1),
-            'every copy is synced');
+        $files = array_values(array_map(function ($c) {
+            return $c[1];
+        }, array_filter($order, function ($c) {
+            return $c[0] === 'file';
+        })));
+        $this->assertEqualsCanonicalizing(
+            array_map(function ($e) {
+                return '/' . $e['path'];
+            }, $manifest['files']),
+            array_slice($files, 0, -1),
+            'every copy is synced'
+        );
         $this->assertMatchesRegularExpression('#^/manifest\.json\.tmp[0-9a-f]{8}$#', end($files), 'the manifest last');
         $manifestAt = array_search(['file', end($files)], $order, true);
-        $dirsBefore = array_map(function ($c) { return $c[1]; }, array_filter(array_slice($order, 0, $manifestAt), function ($c) { return $c[0] === 'dir'; }));
+        $dirsBefore = array_map(function ($c) {
+            return $c[1];
+        }, array_filter(array_slice($order, 0, $manifestAt), function ($c) {
+            return $c[0] === 'dir';
+        }));
         foreach ($manifest['files'] as $entry) {
             $parent = dirname('/' . $entry['path']);
             $this->assertContains($parent === '/' ? '' : $parent, $dirsBefore, "{$entry['path']}: its directory synced before the manifest");
         }
         $this->assertSame(['dir', ''], end($order), 'the backup directory after the manifest\'s rename');
-        $lastDirSync = count(array_filter($order, function ($c) { return $c === ['dir', '']; }));
+        $lastDirSync = count(array_filter($order, function ($c) {
+            return $c === ['dir', ''];
+        }));
 
         foreach ([['file', '/generations/*/segments/s1.jsonl', 1], ['dir', '/generations/*/segments', 1], ['file', '/manifest.json.tmp*', 1],
                   ['dir', '', $lastDirSync]] as [$kind, $pattern, $nth]) {
@@ -731,7 +842,9 @@ class DurabilityContractTest extends RegressionTestCase
             $this->syncs(function ($k, $rel) use ($kind, $pattern, $nth, $failed, &$seen) {
                 return $k === $kind && fnmatch($failed . $pattern, $rel) && ++$seen === $nth;
             });
-            $this->failing(\noneDB::DURABILITY_FAILED, function () use ($db, $failed) { $db->backup('bk', $failed); });
+            $this->failing(\noneDB::DURABILITY_FAILED, function () use ($db, $failed) {
+                $db->backup('bk', $failed);
+            });
             $this->assertFileDoesNotExist($failed, "$kind $pattern #$nth: the backup is removed");
         }
     }
@@ -741,7 +854,9 @@ class DurabilityContractTest extends RegressionTestCase
     {
         $config = ['shardSize' => 4];
         $db = $this->durable($config);
-        $db->insert('rs', array_map(function ($n) { return ['v' => $n]; }, range(0, 5)));
+        $db->insert('rs', array_map(function ($n) {
+            return ['v' => $n];
+        }, range(0, 5)));
         $dir = $this->outsideDir();
         $db->backup('rs', $dir);
         $backup = $this->plain($db->find('rs', 0));
@@ -750,14 +865,20 @@ class DurabilityContractTest extends RegressionTestCase
         $x = json_decode((string)file_get_contents($this->dbPath('rs', 'current')), true)['generation'] + 1;
 
         $this->failNth('file', "*/generations/$x/segments/s0.jsonl");
-        $this->failing(\noneDB::DURABILITY_FAILED, function () use ($db, $dir) { $db->restore($dir, 'rs'); });
+        $this->failing(\noneDB::DURABILITY_FAILED, function () use ($db, $dir) {
+            $db->restore($dir, 'rs');
+        });
         $this->assertSame(['restore', 'rolled_back'], [$this->last($db)['op'], $this->last($db)['outcome']]);
         $this->assertDirectoryDoesNotExist($this->dbPath('rs', 'home') . "generations/$x", 'a failed PREPARE removes X');
         $this->assertSame($model, $this->afterRestart('rs', $config));
 
         $db = $this->durable($config);
-        $this->syncs(function ($kind, $rel, $path) { return $kind === 'file' && fnmatch('*/LOCK', $rel) && strpos((string)file_get_contents($path), ' g=') !== false; });
-        $this->failing(\noneDB::DURABILITY_FAILED, function () use ($db, $dir) { $db->restore($dir, 'rs'); });
+        $this->syncs(function ($kind, $rel, $path) {
+            return $kind === 'file' && fnmatch('*/LOCK', $rel) && strpos((string)file_get_contents($path), ' g=') !== false;
+        });
+        $this->failing(\noneDB::DURABILITY_FAILED, function () use ($db, $dir) {
+            $db->restore($dir, 'rs');
+        });
         $this->assertSame(['restore', 'rolled_back'], [$this->last($db)['op'], $this->last($db)['outcome']]);
         $this->assertSame($model, $this->afterRestart('rs', $config));
 
@@ -766,7 +887,9 @@ class DurabilityContractTest extends RegressionTestCase
             return $kind === 'dir' && fnmatch('*.ndb4', $rel) && is_file($path . '/CURRENT')
                 && (json_decode((string)file_get_contents($path . '/CURRENT'), true)['generation'] ?? 0) === $x;
         });
-        $this->failing(\noneDB::OUTCOME_UNKNOWN, function () use ($db, $dir) { $db->restore($dir, 'rs'); });
+        $this->failing(\noneDB::OUTCOME_UNKNOWN, function () use ($db, $dir) {
+            $db->restore($dir, 'rs');
+        });
         $this->assertSame(['restore', 'unknown'], [$this->last($db)['op'], $this->last($db)['outcome']]);
         $this->assertSame($backup, $this->afterRestart('rs', $config), 'CURRENT names X: restored');
 
@@ -774,14 +897,18 @@ class DurabilityContractTest extends RegressionTestCase
         $db = $this->durable($config);
         $this->assertTrue($db->dropDB('rs')['success']);
         $this->failNth('file', '*/generations/1/segments/s1.jsonl'); // s0 is copied already
-        $this->failing(\noneDB::DURABILITY_FAILED, function () use ($db, $dir) { $db->restore($dir, 'rs'); });
+        $this->failing(\noneDB::DURABILITY_FAILED, function () use ($db, $dir) {
+            $db->restore($dir, 'rs');
+        });
         $this->assertSame(['LOCK'], $this->dbFiles('rs'), 'nothing of the creation is left');
         $this->assertDirectoryDoesNotExist($this->dbPath('rs', 'home') . 'generations');
         $this->assertNotContains('c', $this->lockState('rs')['flags'], 'undone at once, not by the next access');
         $this->assertSame([], $this->afterRestart('rs', $config));
         $db = $this->durable($config);
         $this->failNth('file', '*/FORMAT');
-        $this->failing(\noneDB::DURABILITY_FAILED, function () use ($db, $dir) { $db->restore($dir, 'rs'); });
+        $this->failing(\noneDB::DURABILITY_FAILED, function () use ($db, $dir) {
+            $db->restore($dir, 'rs');
+        });
         $this->assertSame([], $this->afterRestart('rs', $config));
         $this->assertSame(['LOCK'], $this->dbFiles('rs'), 'the next access removed the half creation');
 
@@ -792,13 +919,21 @@ class DurabilityContractTest extends RegressionTestCase
         \noneDB::clearStaticCache();
         $db = $this->durable($config);
         $this->failNth('file', '*/CURRENT');
-        $this->failing(\noneDB::DURABILITY_FAILED, function () use ($db, $dir) { $db->restore($dir, 'rs'); });
+        $this->failing(\noneDB::DURABILITY_FAILED, function () use ($db, $dir) {
+            $db->restore($dir, 'rs');
+        });
         Testing::set('syncFn', null);
         \noneDB::clearStaticCache();
-        $this->failing(\noneDB::FORMAT_DAMAGED, function () use ($config) { $this->db($config)->find('rs', 0); });
+        $this->failing(\noneDB::FORMAT_DAMAGED, function () use ($config) {
+            $this->db($config)->find('rs', 0);
+        });
         $db = $this->durable($config);
-        $this->syncs(function ($kind, $rel, $path) { return $kind === 'dir' && fnmatch('*.ndb4', $rel) && is_file($path . '/CURRENT') && strpos($rel, $this->locatorOf('rs')) === 0; });
-        $this->failing(\noneDB::OUTCOME_UNKNOWN, function () use ($db, $dir) { $db->restore($dir, 'rs'); });
+        $this->syncs(function ($kind, $rel, $path) {
+            return $kind === 'dir' && fnmatch('*.ndb4', $rel) && is_file($path . '/CURRENT') && strpos($rel, $this->locatorOf('rs')) === 0;
+        });
+        $this->failing(\noneDB::OUTCOME_UNKNOWN, function () use ($db, $dir) {
+            $db->restore($dir, 'rs');
+        });
         $this->assertSame($backup, $this->afterRestart('rs', $config, false), 'CURRENT names X: restored');
     }
 
@@ -825,9 +960,12 @@ class DurabilityContractTest extends RegressionTestCase
         $single->update('pc', [['v' => 1], ['set' => ['w' => 1]]]);
         $this->assertSame([], $this->calls);
         $single->compact('pc');
-        $this->assertSame([['file', $this->locatorOf('pc') . '.ndb4/generations/1/segments/main.jsonl', true],
-            ['dir', $this->locatorOf('pc') . '.ndb4/generations/1/segments', true]], $this->calls,
-            'the replaced data file and its directory');
+        $this->assertSame(
+            [['file', $this->locatorOf('pc') . '.ndb4/generations/1/segments/main.jsonl', true],
+            ['dir', $this->locatorOf('pc') . '.ndb4/generations/1/segments', true]],
+            $this->calls,
+            'the replaced data file and its directory'
+        );
         $this->assertSame([], $this->last($single)['required'], 'none required in performance mode');
     }
 }

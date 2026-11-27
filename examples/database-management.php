@@ -1,4 +1,5 @@
 <?php
+
 /**
  * noneDB - Database Management Example
  *
@@ -108,7 +109,8 @@ echo "   | Database        | Created             | Size    |\n";
 echo "   +-----------------+---------------------+---------+\n";
 
 foreach ($dbs as $database) {
-    printf("   | %-15s | %s | %-7s |\n",
+    printf(
+        "   | %-15s | %s | %-7s |\n",
         $database['name'],
         date("Y-m-d H:i:s", $database['createdTime']),
         $database['size']
@@ -158,8 +160,14 @@ foreach ($names as $name) {
     $sharded = ($shardInfo && $shardInfo['sharded']) ? "Yes" : "No";
     $shards = ($shardInfo && $shardInfo['sharded']) ? $shardInfo['shards'] : 0;
 
-    printf("| %-15s | %6d | %-7s | %-8s | %6d |\n",
-        $name, $count, $size, $sharded, $shards);
+    printf(
+        "| %-15s | %6d | %-7s | %-8s | %6d |\n",
+        $name,
+        $count,
+        $size,
+        $sharded,
+        $shards
+    );
 }
 echo "+-----------------+--------+---------+----------+--------+\n";
 

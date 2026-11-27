@@ -1,4 +1,5 @@
 <?php
+
 /**
  * Spatial Index Performance Benchmark
  * Insert, index build and spatial queries on random points (Istanbul area), 100 to 1,000 records
@@ -16,7 +17,9 @@ if (!is_dir($testDir)) {
 
 // Clean test directory
 foreach (glob($testDir . '*') as $file) {
-    if (is_file($file)) unlink($file);
+    if (is_file($file)) {
+        unlink($file);
+    }
 }
 
 $db = new noneDB([
@@ -33,7 +36,9 @@ foreach ($recordCounts as $count) {
 
     // Clean for each test
     foreach (glob($testDir . '*') as $file) {
-        if (is_file($file)) unlink($file);
+        if (is_file($file)) {
+            unlink($file);
+        }
     }
     noneDB::clearStaticCache();
 
@@ -96,7 +101,9 @@ foreach ($recordCounts as $count) {
 
 // Cleanup (including dot files such as .htaccess and the hash cache)
 foreach (array_diff(scandir($testDir) ?: [], ['.', '..']) as $file) {
-    if (is_file($testDir . $file)) unlink($testDir . $file);
+    if (is_file($testDir . $file)) {
+        unlink($testDir . $file);
+    }
 }
 rmdir($testDir);
 

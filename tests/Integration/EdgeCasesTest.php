@@ -180,7 +180,7 @@ class EdgeCasesTest extends noneDBTestCase
 
         $this->assertTrue($result);
         $this->assertFalse($this->noneDB->createDB($longName), 'docs/API.md: false when it already exists');
-        $this->assertSame(['n' => 1], $this->noneDB->insert($longName, ['v' => 1]));
+        $this->assertSame(['n' => 1, 'keys' => [0]], $this->noneDB->insert($longName, ['v' => 1]));
         $this->assertSame([['v' => 1, 'key' => 0]], $this->noneDB->find($longName, 0));
     }
 
@@ -532,7 +532,7 @@ class EdgeCasesTest extends noneDBTestCase
 
         // The next write keeps the bytes in a quarantine file recovery/q.{seg}.{off}.{len}.{sha256}.bin (§7.2),
         // cuts them and starts the data at offset 0
-        $this->assertSame(['n' => 1], $this->noneDB->insert($dbName, ['v' => 'after']));
+        $this->assertSame(['n' => 1, 'keys' => [0]], $this->noneDB->insert($dbName, ['v' => 'after']));
         $this->assertSame([['v' => 'after', 'key' => 0]], $this->noneDB->find($dbName, 0));
         $quarantine = glob($this->dbPath($dbName, 'quarantine') . 'q.*');
         $this->assertSame([$this->dbPath($dbName, 'quarantine') . 'q.main.0.14.' . hash('sha256', '{invalid json}') . '.bin'], $quarantine);
@@ -554,7 +554,7 @@ class EdgeCasesTest extends noneDBTestCase
         $findResult = $this->noneDB->find($dbName, 0);
 
         $this->assertSame([], $findResult);
-        $this->assertSame(['n' => 1], $this->noneDB->insert($dbName, ['v' => 1]));
+        $this->assertSame(['n' => 1, 'keys' => [0]], $this->noneDB->insert($dbName, ['v' => 1]));
         $this->assertSame([['v' => 1, 'key' => 0]], $this->noneDB->find($dbName, 0));
     }
 
@@ -601,7 +601,7 @@ class EdgeCasesTest extends noneDBTestCase
         $result = $this->noneDB->insert($dbName, $data);
 
         // Should succeed - 'key' is only reserved at top level
-        $this->assertSame(['n' => 1], $result);
+        $this->assertSame(['n' => 1, 'keys' => [0]], $result);
 
         $found = $this->noneDB->find($dbName, 0);
         $this->assertSame([$data + ['key' => 0]], $found);

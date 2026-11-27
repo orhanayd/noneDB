@@ -1,4 +1,5 @@
 <?php
+
 // Build manifest of noneDB-migrate.php (tools/build.php): the header, the class files (namespace noneDB\Migrate...)
 // in this order, then the footer (the command line entry)
 return [

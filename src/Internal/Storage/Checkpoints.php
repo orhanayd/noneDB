@@ -1,16 +1,20 @@
 <?php
+
 // Key-index checkpoints of the segments: load, replay, write, repair (docs/STORAGE_FORMAT.md §6.4)
+
 namespace noneDB\Internal\Storage;
 
 use function array_keys, basename, bin2hex, clearstatcache, count, crc32, end, fclose, file_exists, filesize, fopen,
-    fread, fseek, hash, in_array, intdiv, is_array, is_file, is_int, is_string, json_decode, max, min, random_bytes,
-    range, sprintf, strlen, strpos, strrpos, substr, time;
+fread, fseek, hash, in_array, intdiv, is_array, is_file, is_int, is_string, json_decode, max, min, random_bytes,
+range, sprintf, strlen, strpos, strrpos, substr, time;
+
 use const LOCK_EX, LOCK_SH;
 
 /**
  * @internal
  */
-final class Checkpoints {
+final class Checkpoints
+{
     /** @var \noneDB\Internal\Core\Kernel */
     private $k;
     /** @var \noneDB\Internal\Cache\Runtime */
@@ -19,9 +23,12 @@ final class Checkpoints {
     /** @var array<string, string> data file => its checkpoint file (a pure memo of ckptPath()) */
     private static $ckptPaths = [];
 
+    private $currentGenerations;
     private $dataEpochs;
     private $fieldIndexCache;
+    private $genPaths;
     private $indexCache;
+    private $lockPaths;
     private $spatialIndexCache;
     private $verifiedIndexes;
     private $writableIndexes;
@@ -38,6 +45,7 @@ final class Checkpoints {
     private $decodeDue;
     private $cache;
     private $fieldIndex;
+    private $globalFieldIndex;
     private $io;
     private $locks;
     private $recovery;
@@ -47,20 +55,25 @@ final class Checkpoints {
     private $segments;
     private $shardMeta;
 
-    public function __construct(\noneDB\Internal\Core\Kernel $k){
+    public function __construct(\noneDB\Internal\Core\Kernel $k)
+    {
         $this->k = $k;
         $this->rt = $k->rt;
-        unset($this->cache, $this->fieldIndex, $this->io, $this->locks, $this->recovery, $this->recoveryLog, $this->rtree, $this->secondary, $this->segments, $this->shardMeta);
+        unset($this->cache, $this->fieldIndex, $this->globalFieldIndex, $this->io, $this->locks, $this->recovery, $this->recoveryLog, $this->rtree, $this->secondary, $this->segments, $this->shardMeta);
     }
 
     /**
      * Bind what this service uses: the instance's values and the process-wide ones by reference, the
      * other services by handle (Kernel calls it once every service exists)
      */
-    public function bind(): void {
+    public function bind(): void
+    {
+        $this->currentGenerations = &$this->k->currentGenerations;
         $this->dataEpochs = &$this->k->dataEpochs;
         $this->fieldIndexCache = &$this->k->fieldIndexCache;
+        $this->genPaths = &$this->k->genPaths;
         $this->indexCache = &$this->k->indexCache;
+        $this->lockPaths = &$this->k->lockPaths;
         $this->spatialIndexCache = &$this->k->spatialIndexCache;
         $this->verifiedIndexes = &$this->k->verifiedIndexes;
         $this->writableIndexes = &$this->k->writableIndexes;
@@ -80,16 +93,19 @@ final class Checkpoints {
     /**
      * A handle to another service, bound on first use
      */
-    public function __get(string $name) {
+    public function __get(string $name)
+    {
         return $this->$name = $this->k->$name;
     }
 
     /**
      * Drop the handles to the kernel and the other services (the instance is gone)
      */
-    public function unbind(): void {
+    public function unbind(): void
+    {
         $this->cache = null;
         $this->fieldIndex = null;
+        $this->globalFieldIndex = null;
         $this->io = null;
         $this->locks = null;
         $this->recovery = null;
@@ -112,24 +128,34 @@ final class Checkpoints {
      * @param int|null $shardId Null for non-sharded
      * @return string
      */
-    public function getJsonlIndexPath($dbname, $shardId = null){
-        return self::ckptPath($this->segments->segDataPath($dbname, $shardId));
+    public function getJsonlIndexPath($dbname, $shardId = null)
+    {
+        // Hot path: the cached path while its generation is still the active one (no call)
+        $k = $shardId ?? -1;
+        $paths = $this->genPaths[$dbname] ?? null;
+        if (isset($paths['kix'][$k]) && $paths['gen'] === ($this->currentGenerations[$this->lockPaths[$dbname]] ?? null)) {
+            return $paths['kix'][$k];
+        }
+        $path = self::ckptPath($this->segments->segDataPath($dbname, $shardId)); // (it leaves the paths of the active generation)
+        return $this->genPaths[$dbname]['kix'][$k] = $path;
     }
 
     /**
      * Checkpoint of a data file: segments/{seg}.jsonl -> segments/{seg}.kix
      */
-    public static function ckptPath($dataPath){
-        if(isset(self::$ckptPaths[$dataPath])){
+    public static function ckptPath($dataPath)
+    {
+        if (isset(self::$ckptPaths[$dataPath])) {
             return self::$ckptPaths[$dataPath];
         }
-        if(count(self::$ckptPaths) >= 65536){
+        if (count(self::$ckptPaths) >= 65536) {
             self::$ckptPaths = [];
         }
         return self::$ckptPaths[$dataPath] = substr($dataPath, 0, -6) . '.kix';
     }
 
-    public function newJsonlIndex(){
+    public function newJsonlIndex()
+    {
         return KeyIndex::emptyIndex();
     }
 
@@ -140,24 +166,21 @@ final class Checkpoints {
      * @param int|null $shardId
      * @return array|null Null when the segment doesn't exist
      */
-    public function readJsonlIndex($dbname, $shardId = null){
-        $dataPath = $this->segments->segDataPath($dbname, $shardId);
-        $path = self::ckptPath($dataPath);
-        // A cached index was checked against its data file (no file check on this hot path); else the file
-        // must exist
-        if(!isset($this->indexCache[$path]) && !$this->cache->cachedFileExists($dataPath)){
-            return null;
-        }
-        if(isset($this->indexCache[$path])){
+    public function readJsonlIndex($dbname, $shardId = null, $path = null)
+    {
+        $path = $path ?? $this->getJsonlIndexPath($dbname, $shardId);
+        // A cached index was checked against its data file (no file check on this hot path, and no path of the data
+        // file)
+        if (isset($this->indexCache[$path])) {
             $this->cacheTouch[$path] = ++$this->cacheTick;
-            if(isset($this->verifiedIndexes[$path])){
-                if(($this->indexCache[$path]['kb'] !== '' || empty($this->indexCache[$path]['few'])) && $this->indexCache[$path]['ses'] !== $this->sessionCounter){
+            if (isset($this->verifiedIndexes[$path])) {
+                if (($this->indexCache[$path]['kb'] !== '' || empty($this->indexCache[$path]['few'])) && $this->indexCache[$path]['ses'] !== $this->sessionCounter) {
                     // One more operation: a body is decoded once they have paid for it (a database of few segments
                     // decodes earlier: loadSegmentIndex(), decodeDueIndexes()); they count on after that for the
                     // data bytes of a segment (RecordIO::heldData()), which a database of few segments doesn't hold
                     $this->indexCache[$path]['ses'] = $this->sessionCounter;
-                    if((++$this->indexCache[$path]['uses'] + $this->indexCache[$path]['looked']) * self::KEYS_PER_LOOKUP >= $this->indexCache[$path]['live']
-                        && $this->indexCache[$path]['kb'] !== ''){
+                    if ((++$this->indexCache[$path]['uses'] + $this->indexCache[$path]['looked']) * self::KEYS_PER_LOOKUP >= $this->indexCache[$path]['live']
+                        && $this->indexCache[$path]['kb'] !== '') {
                         $this->decodeKeyIndex($path);
                     }
                 }
@@ -166,12 +189,13 @@ final class Checkpoints {
             }
             // Another process wrote the database since this one cached the index, without replacing a data
             // file (same epoch): the data only grew, the new lines are replayed
+            $dataPath = $this->segments->segDataPath($dbname, $shardId);
             $index = $this->indexCache[$path];
             unset($this->indexCache[$path]);
             clearstatcache(true, $dataPath);
             $size = @filesize($dataPath);
-            if($size !== false && $size >= (int)$index['s']){
-                if($size > (int)$index['s']){
+            if ($size !== false && $size >= (int)$index['s']) {
+                if ($size > (int)$index['s']) {
                     $this->replaySegment($dbname, $shardId, $index, $size);
                 }
                 $this->indexCache[$path] = $index;
@@ -181,7 +205,7 @@ final class Checkpoints {
                 return $this->indexCache[$path];
             }
         }
-        return $this->loadSegmentIndex($dbname, $shardId);
+        return $this->loadSegmentIndex($dbname, $shardId); // (null for a segment without a data file)
     }
 
     /**
@@ -191,13 +215,14 @@ final class Checkpoints {
      * replays the whole file.
      * @return array|null
      */
-    private function loadSegmentIndex($dbname, $shardId){
+    private function loadSegmentIndex($dbname, $shardId)
+    {
         $this->indexStats['loads']++; // @test
         $dataPath = $this->segments->segDataPath($dbname, $shardId);
         $path = self::ckptPath($dataPath);
         clearstatcache(true, $dataPath);
-        if(!is_file($dataPath)){
-            if(file_exists($dataPath)){
+        if (!is_file($dataPath)) {
+            if (file_exists($dataPath)) {
                 throw new \RuntimeException("noneDB: data file of database '{$dbname}' is not a regular file: " . basename($dataPath));
             }
             $this->cache->markFileNotExists($dataPath);
@@ -207,11 +232,16 @@ final class Checkpoints {
         $this->metrics['misses']++;
         // A checkpoint whose header, body length or a block crc is not valid is no checkpoint (full replay)
         $checkpoint = KeyIndex::readFile($path);
-        if($checkpoint !== null){
+        if ($checkpoint !== null) {
             $this->cache->noteIndexRead(KeyIndex::HEADER + strlen($checkpoint[1]));
-            if(!$this->checkpointFits($dataPath, $checkpoint[0]['s'], $size, $checkpoint[0]['h'] ?? null)){
-                return $this->repairSegmentIndex($dbname, $shardId);
+            if (!$this->checkpointFits($dataPath, $checkpoint[0]['s'], $size, $checkpoint[0]['h'] ?? null)) {
+                if ($this->noWrites === 0) {
+                    return $this->repairSegmentIndex($dbname, $shardId);
+                }
+                $checkpoint = null; // a call that writes nothing replays the lines in memory and leaves the files
             }
+        }
+        if ($checkpoint !== null) {
             $index = KeyIndex::fromFile($checkpoint[0], $checkpoint[1]);
             $index['ckh'] = $checkpoint[0]['h']; // checked: the crc of the bytes before ck
         } else {
@@ -226,7 +256,7 @@ final class Checkpoints {
         $this->indexCache[$path]['dp'] = $dataPath;
         $this->cacheTouch[$path] = ++$this->cacheTick;
         $this->cacheGrew = true;
-        if($index['ck'] < 0){
+        if ($index['ck'] < 0) {
             // No checkpoint to continue (missing, empty): the next write session of this process writes one
             $this->uncheckpointed[$this->locks->getLockPath($dbname)][$shardId === null ? 'main' : $shardId] = $shardId;
         }
@@ -234,11 +264,11 @@ final class Checkpoints {
         // A database of few segments (§6.4): a small body decoded at its first use, except in the process's
         // first operation (a single cold operation keeps the body); any other at the start of the database's
         // next operation (LockManager::lockSession() calls decodeDueIndexes())
-        if(!empty($this->indexCache[$path]['few']) && $this->indexCache[$path]['kb'] !== ''){
-            if(strlen($this->indexCache[$path]['kb']) <= self::DECODE_AT_FIRST_USE && $this->sessionCounter >= 2){
+        if (!empty($this->indexCache[$path]['few']) && $this->indexCache[$path]['kb'] !== '') {
+            if (strlen($this->indexCache[$path]['kb']) <= self::DECODE_AT_FIRST_USE && $this->sessionCounter >= 2) {
                 $this->decodeKeyIndex($path);
             }
-            if(isset($this->indexCache[$path]) && $this->indexCache[$path]['kb'] !== ''){
+            if (isset($this->indexCache[$path]) && $this->indexCache[$path]['kb'] !== '') {
                 $this->decodeDue[$this->locks->getLockPath($dbname)][$path] = true;
             }
         }
@@ -249,8 +279,9 @@ final class Checkpoints {
      * True when a checkpoint covering $covered bytes belongs to this data file: within it, at a line end,
      * and the bytes before $covered have the checksum it recorded
      */
-    public function checkpointFits($dataPath, $covered, $size, $crc){
-        if($covered < 0 || $covered > $size || !is_string($crc)){
+    public function checkpointFits($dataPath, $covered, $size, $crc)
+    {
+        if ($covered < 0 || $covered > $size || !is_string($crc)) {
             return false;
         }
         return $this->segmentCrc($dataPath, $covered) === $crc;
@@ -259,12 +290,13 @@ final class Checkpoints {
     /**
      * crc32b of the up to 256 bytes before $offset of a data file; null when $offset is not a line end
      */
-    public function segmentCrc($dataPath, $offset){
-        if($offset === 0){
+    public function segmentCrc($dataPath, $offset)
+    {
+        if ($offset === 0) {
             return sprintf('%08x', crc32(''));
         }
         $fp = @fopen($dataPath, 'rb');
-        if($fp === false){
+        if ($fp === false) {
             return null;
         }
         $start = max(0, $offset - 256);
@@ -283,17 +315,18 @@ final class Checkpoints {
      * @param array|null $hint an earlier index of the segment (p/l), used to find records in damaged lines
      * @param bool $report Report salvaged and skipped lines (not for checkIntegrity())
      */
-    public function replaySegment($dbname, $shardId, array &$index, $size, $hint = null, $report = true){
+    public function replaySegment($dbname, $shardId, array &$index, $size, $hint = null, $report = true)
+    {
         $from = (int)$index['s'];
-        if($shardId !== null){
+        if ($shardId !== null) {
             $index['z'] = $this->segments->shardSizeOf($dbname);
             $index['sid'] = $shardId;
         }
-        if($size <= $from){
+        if ($size <= $from) {
             return;
         }
         $fp = @fopen($this->segments->segDataPath($dbname, $shardId), 'rb');
-        if($fp === false){
+        if ($fp === false) {
             return;
         }
         $base = $shardId === null ? 0 : $shardId * $this->segments->shardSizeOf($dbname);
@@ -314,23 +347,23 @@ final class Checkpoints {
         $read = $from;
         $offset = $from;  // file offset of $buffer[0]
         $buffer = '';
-        while($read < $size){
+        while ($read < $size) {
             $chunk = fread($fp, min(1048576, $size - $read));
-            if($chunk === false || $chunk === ''){
+            if ($chunk === false || $chunk === '') {
                 break;
             }
             $read += strlen($chunk);
             $buffer .= $chunk;
             $pos = 0;
-            while(($newline = strpos($buffer, "\n", $pos)) !== false){
+            while (($newline = strpos($buffer, "\n", $pos)) !== false) {
                 $json = substr($buffer, $pos, $newline - $pos);
                 $lineOffset = $offset + $pos;
                 $entry = $this->classifyLine($json, $base, $limit); // a key of another shard is no line of this one
-                if($entry === null){
-                    if($oldEnds === null){
+                if ($entry === null) {
+                    if ($oldEnds === null) {
                         $oldEnds = [];
                         [$hintOffsets, $hintLengths] = $hint === null ? [[], []] : KeyIndex::locate($hint, null);
-                        foreach($hintOffsets as $k => $at){
+                        foreach ($hintOffsets as $k => $at) {
                             $oldEnds[(int)$at + (int)$hintLengths[$k]] = [(int)$k, (int)$at];
                         }
                         $hintOffsets = $hintLengths = null;
@@ -343,17 +376,17 @@ final class Checkpoints {
                         'sha256' => hash('sha256', $json . "\n"),
                     ] + ($entry === null ? [] : ['key' => $entry[1]]);
                 }
-                if($entry === null){
+                if ($entry === null) {
                     $d++;
                 } else {
                     $key = $entry[1];
                     // The key's record so far: written since the checkpoint (p), deleted since (x), or in the body
                     $inBody = $hasBody && !isset($x[$key]) && KeyIndex::baseGet($index, $key) !== null;
                     $existed = isset($p[$key]) || $inBody;
-                    if($entry[0] === 't'){
-                        if($existed){
+                    if ($entry[0] === 't') {
+                        if ($existed) {
                             unset($p[$key], $l[$key]);
-                            if($inBody){
+                            if ($inBody) {
                                 $x[$key] = true;
                             }
                             $live--;
@@ -361,7 +394,7 @@ final class Checkpoints {
                         }
                         $t++;
                     } else {
-                        if($existed){
+                        if ($existed) {
                             $d++;
                         } else {
                             $live++;
@@ -370,7 +403,7 @@ final class Checkpoints {
                         $l[$key] = $entry[3];
                         unset($x[$key]);
                     }
-                    if($key >= $base && $key - $base + 1 > $n){
+                    if ($key >= $base && $key - $base + 1 > $n) {
                         $n = $key - $base + 1;
                     }
                 }
@@ -391,7 +424,7 @@ final class Checkpoints {
         $index['s'] = $offset;
         $index['tl'] = (int)$index['tl'] + $lines;
         $this->indexStats['replayedLines'] += $lines; // @test
-        foreach($report ? $events : [] as $event){
+        foreach ($report ? $events : [] as $event) {
             $event['id'] = $event['seg'] . '.' . $event['off'] . '.' . $event['len'] . '.' . $event['sha256'];
             unset($event['sha256']);
             $this->recoveryLog->reportRecoveryEvent($dbname, $event);
@@ -401,18 +434,22 @@ final class Checkpoints {
     /**
      * A segment index changed by a write (exclusive lock): cached, and checkpointed when the session ends
      */
-    public function storeSegmentIndex($dbname, $shardId, array $index){
+    public function storeSegmentIndex($dbname, $shardId, array $index)
+    {
         $path = $this->getJsonlIndexPath($dbname, $shardId);
         $this->indexCache[$path] = $index;
         $this->verifiedIndexes[$path] = true;
         $this->lockRegistry[$this->locks->getLockPath($dbname)]['touched'][$shardId === null ? 'main' : $shardId] = $shardId;
-        if($this->faultHook !== null){ $this->recovery->fault('index:written', ['db' => $dbname, 'shard' => $shardId]); } // @test
+        if ($this->faultHook !== null) { // @test
+            $this->recovery->fault('index:written', ['db' => $dbname, 'shard' => $shardId]); // @test
+        } // @test
     }
 
     /**
      * True when the lines after a segment's checkpoint are many enough to write a new one
      */
-    private function needsCheckpoint(array $index){
+    private function needsCheckpoint(array $index)
+    {
         return (int)$index['ck'] < 0
             || (int)$index['tl'] >= self::CHECKPOINT_LINES + intdiv($index['live'], 16)
             || (int)$index['s'] - (int)$index['ck'] >= self::CHECKPOINT_BYTES;
@@ -424,9 +461,10 @@ final class Checkpoints {
      * at a line or the file can't be written
      * @return array|null
      */
-    public function writeCheckpointFile($dataPath, $shardId, $shardSize, array $index){
+    public function writeCheckpointFile($dataPath, $shardId, $shardSize, array $index)
+    {
         $crc = $this->segmentCrc($dataPath, (int)$index['s']);
-        if($crc === null){
+        if ($crc === null) {
             return null;
         }
         $base = $shardId === null ? 0 : $shardId * $shardSize;
@@ -434,11 +472,11 @@ final class Checkpoints {
         $header = ['kind' => 'kix', 'v' => 1, 'layout' => $layout, 'base' => $base, 'slots' => $slots, 'live' => $live,
             'n' => (int)$index['n'], 'd' => (int)$index['d'], 't' => (int)$index['t'], 's' => (int)$index['s'], 'h' => $crc,
             'e' => $index['e'], 'created' => (int)$index['created'], 'updated' => time()];
-        if($shardId !== null){
+        if ($shardId !== null) {
             $header['z'] = $shardSize;
             $header['sid'] = $shardId;
         }
-        if(!$this->io->writeDerivedFile(self::ckptPath($dataPath), KeyIndex::encodeFile($header, $body))){
+        if (!$this->io->writeDerivedFile(self::ckptPath($dataPath), KeyIndex::encodeFile($header, $body))) {
             return null;
         }
         return [$layout, $slots, $body, $max, $live, $header, $base];
@@ -449,25 +487,30 @@ final class Checkpoints {
      * index without epoch gets one, which only the exclusive lock holder may assign.
      * @return bool
      */
-    public function writeCheckpoint($dbname, $shardId, array &$index){
-        if($this->noWrites > 0){
+    public function writeCheckpoint($dbname, $shardId, array &$index)
+    {
+        if ($this->noWrites > 0) {
             return false;
         }
         $lock = $this->locks->getLockPath($dbname);
         $exclusive = isset($this->lockRegistry[$lock]) && $this->lockRegistry[$lock]['mode'] === LOCK_EX;
-        if($index['e'] === null){
-            if(!$exclusive){
+        if ($index['e'] === null) {
+            if (!$exclusive) {
                 return false;
             }
+            // An index without epoch was replayed from a data file that had no checkpoint (a new segment has its
+            // epoch from the session that makes it). The checkpoint that is gone named one, which a process may
+            // still hold: the segment's new epoch comes under a new lock epoch (STORAGE_FORMAT.md §6.4)
+            $this->locks->bumpEpoch($dbname);
             $index['e'] = bin2hex(random_bytes(4));
         }
         $dataPath = $this->segments->segDataPath($dbname, $shardId);
         $written = $this->writeCheckpointFile($dataPath, $shardId, $shardId === null ? null : $this->segments->shardSizeOf($dbname), $index);
-        if($written === null){
+        if ($written === null) {
             return false;
         }
         [$layout, $slots, $body, $max, $live, $header, $base] = $written;
-        if($index['kb'] !== ''){
+        if ($index['kb'] !== '') {
             $index = KeyIndex::rebased($index, $layout, $slots, $body, $max, $base); // compact again
         }
         // (an index held as arrays stays so: it is in use, or was just replayed whole; eviction compacts it)
@@ -479,38 +522,49 @@ final class Checkpoints {
         $this->indexStats['checkpoints']++; // @test
         $this->indexCache[self::ckptPath($dataPath)] = $index;
         $this->dataEpochs[$dataPath] = $index['e'];
-        if($this->faultHook !== null){ $this->recovery->fault('checkpoint:written', ['db' => $dbname, 'shard' => $shardId]); } // @test
+        if ($this->faultHook !== null) { // @test
+            $this->recovery->fault('checkpoint:written', ['db' => $dbname, 'shard' => $shardId]); // @test
+        } // @test
         return true;
     }
 
     /**
      * End of a successful write session: checkpoint the segments it changed that need one
      */
-    public function checkpointTouchedSegments($dbname, $lock){
+    public function checkpointTouchedSegments($dbname, $lock)
+    {
         $touched = $this->lockRegistry[$lock]['touched'] ?? [];
         $segments = $touched + ($this->uncheckpointed[$lock] ?? []);
         unset($this->uncheckpointed[$lock]);
-        foreach($segments as $shardId){
-            $path = $this->getJsonlIndexPath($dbname, $shardId);
-            if(!isset($this->indexCache[$path], $this->verifiedIndexes[$path]) || !$this->needsCheckpoint($this->indexCache[$path])){
+        $paths = [];
+        foreach ($segments as $name => $shardId) {
+            $path = $paths[$name] = $this->getJsonlIndexPath($dbname, $shardId);
+            if (!isset($this->indexCache[$path], $this->verifiedIndexes[$path]) || !$this->needsCheckpoint($this->indexCache[$path])) {
                 continue;
             }
             $index = $this->indexCache[$path];
             try {
                 $this->writeCheckpoint($dbname, $shardId, $index);
-            } catch(\Throwable $ignored){
+            } catch (\Throwable $ignored) {
                 // a checkpoint is never needed for correctness
             }
         }
         $this->lockRegistry[$lock]['touched'] = [];
-        foreach($touched as $shardId){
-            if(!isset($this->indexCache[$this->getJsonlIndexPath($dbname, $shardId)])){
+        if ($touched === [] || ($this->fieldIndexCache === [] && $this->spatialIndexCache === []) || !$this->segments->has($dbname, Segments::INDEXES)) {
+            // nothing written to a segment (a session that dropped the database is one: nothing is asked about a
+            // database that is gone), or the process holds nothing of any index, not even a list of indexes (a
+            // process that only writes: the reader that uses an index checkpoints it), or no index: the usual
+            // write never makes the index services
+            return;
+        }
+        foreach ($touched as $name => $shardId) {
+            if (!isset($this->indexCache[$paths[$name]])) {
                 continue; // dropped by the cache limit during the session: the next reader that loads it checkpoints it
             }
             try {
                 $this->secondary->checkpointSegmentSecondaries($dbname, $shardId);
-            } catch(\Throwable $e){
-                if($e->getCode() === \noneDB::LOCK_FAILED){
+            } catch (\Throwable $e) {
+                if ($e->getCode() === \noneDB::LOCK_FAILED) {
                     throw $e;
                 }
             }
@@ -522,38 +576,40 @@ final class Checkpoints {
      * the content is the same as a writer's; no generation bump). Only on top of an existing checkpoint with
      * an epoch, and not inside a write session of this process (that one checkpoints at its end).
      */
-    private function maybeReaderCheckpoint($dbname, $shardId){
+    private function maybeReaderCheckpoint($dbname, $shardId)
+    {
         $lock = $this->locks->getLockPath($dbname);
-        if($this->noWrites > 0 || !isset($this->lockRegistry[$lock]) || $this->lockRegistry[$lock]['mode'] !== LOCK_SH){
+        if ($this->noWrites > 0 || !isset($this->lockRegistry[$lock]) || $this->lockRegistry[$lock]['mode'] !== LOCK_SH) {
             return;
         }
         $path = $this->getJsonlIndexPath($dbname, $shardId);
         $index = $this->indexCache[$path];
-        if($index['e'] === null || (int)$index['ck'] < 0 || !$this->needsCheckpoint($index)){
+        if ($index['e'] === null || (int)$index['ck'] < 0 || !$this->needsCheckpoint($index)) {
             return;
         }
         try {
             $this->writeCheckpoint($dbname, $shardId, $index);
-        } catch(\Throwable $ignored){
+        } catch (\Throwable $ignored) {
         }
     }
 
     /**
      * Position of the last "\n" in bytes [$from, $to) of a file, -1 if there is none
      */
-    public function lastNewlineIn($path, $from, $to){
+    public function lastNewlineIn($path, $from, $to)
+    {
         $fp = @fopen($path, 'rb');
-        if($fp === false){
+        if ($fp === false) {
             return -1;
         }
         try {
             $end = $to;
-            while($end > $from){
+            while ($end > $from) {
                 $start = max($from, $end - 65536);
                 fseek($fp, $start);
                 $chunk = (string)fread($fp, $end - $start);
                 $pos = strrpos($chunk, "\n");
-                if($pos !== false){
+                if ($pos !== false) {
                     return $start + $pos;
                 }
                 $end = $start;
@@ -571,27 +627,28 @@ final class Checkpoints {
      * @param bool $secondaries Also rebuild field/spatial indexes when needed (recovery does it itself)
      * @return array|null
      */
-    public function repairSegmentIndex($dbname, $shardId, $secondaries = true){
-        return $this->locks->withLock($dbname, true, function() use ($dbname, $shardId, $secondaries){
+    public function repairSegmentIndex($dbname, $shardId, $secondaries = true)
+    {
+        return $this->locks->withLock($dbname, true, function () use ($dbname, $shardId, $secondaries) {
             $dataPath = $this->segments->segDataPath($dbname, $shardId);
             $path = self::ckptPath($dataPath);
             unset($this->indexCache[$path], $this->verifiedIndexes[$path], $this->writableIndexes[$path]);
             clearstatcache(true, $dataPath);
-            if(!file_exists($dataPath)){
+            if (!file_exists($dataPath)) {
                 return null;
             }
-            if(!is_file($dataPath)){
+            if (!is_file($dataPath)) {
                 throw new \RuntimeException("noneDB: data file of database '{$dbname}' is not a regular file: " . basename($dataPath));
             }
             $old = $this->checkpointOnDisk($path);
             $index = $this->rebuildSegmentIndexFromData($dbname, $shardId, $old);
-            if($shardId !== null){
+            if ($shardId !== null) {
                 $this->shardMeta->recountMeta($dbname);
             }
             // The rebuilt index has a new epoch: every field and spatial index of the segment is invalid now (§6.5),
             // also when the entries are the old ones (the data changed in place). Built again while this exclusive
             // lock is held, not by the next reader
-            if($secondaries){
+            if ($secondaries) {
                 $this->rebuildSecondaryIndexes($dbname, [$shardId]);
             }
             return $index;
@@ -602,9 +659,10 @@ final class Checkpoints {
     /**
      * The key index a checkpoint file on disk holds (valid by the format, not checked against the data), or null
      */
-    private function checkpointOnDisk($path){
+    private function checkpointOnDisk($path)
+    {
         $checkpoint = KeyIndex::readFile($path);
-        if($checkpoint === null){
+        if ($checkpoint === null) {
             return null;
         }
         $this->cache->noteIndexRead(KeyIndex::HEADER + strlen($checkpoint[1]));
@@ -615,55 +673,60 @@ final class Checkpoints {
      * Rebuild field and spatial indexes of some segments (and the global ones of a sharded database)
      * from the data. Caller holds the exclusive lock.
      */
-    public function rebuildSecondaryIndexes($dbname, array $segments){
+    public function rebuildSecondaryIndexes($dbname, array $segments)
+    {
         $manifest = $this->fieldIndex->getIndexManifest($dbname);
-        if(empty($manifest['fields']) && empty($manifest['spatial'])){
+        if (empty($manifest['fields']) && empty($manifest['spatial'])) {
             return;
         }
         $known = $this->segments->listSegments($dbname);
         // One index that can't be built must never lock the whole database: it is dropped (queries scan,
         // the next write or query builds it again) and logged
-        $guard = function(callable $build, $what, array $files) use ($dbname){
+        $guard = function (callable $build, $what, array $files) use ($dbname) {
             try {
                 $build();
-            } catch(\Throwable $e){
-                if($e->getCode() === \noneDB::LOCK_FAILED){
+            } catch (\Throwable $e) {
+                if ($e->getCode() === \noneDB::LOCK_FAILED) {
                     throw $e;
                 }
-                foreach($files as $file){
+                foreach ($files as $file) {
                     $this->io->fsUnlink($file);
                     unset($this->fieldIndexCache[$file], $this->spatialIndexCache[$file]);
                 }
                 $this->recoveryLog->logRecoveryEvent($dbname, ['action' => 'index-dropped', 'index' => $what, 'error' => $e->getMessage()]);
             }
         };
-        foreach($segments as $shardId){
-            if(!in_array($shardId, $known, true)){
+        foreach ($segments as $shardId) {
+            if (!in_array($shardId, $known, true)) {
                 continue;
             }
-            foreach($manifest['fields'] as $field){
-                $guard(function() use ($dbname, $field, $shardId){
+            foreach ($manifest['fields'] as $field) {
+                $guard(function () use ($dbname, $field, $shardId) {
                     $index = $this->fieldIndex->buildSegmentFieldIndex($dbname, $shardId, $field);
                     $this->fieldIndex->writeFieldIndex($dbname, $field, $index, $shardId);
                 }, 'field ' . $field, [$this->fieldIndex->getFieldIndexPath($dbname, $field, $shardId)]);
             }
-            foreach($manifest['spatial'] as $field){
-                $guard(function() use ($dbname, $field, $shardId, $manifest){
-                    $tree = $this->rtree->buildSegmentSpatialIndex($dbname, $field, $shardId,
-                        isset($manifest['spatialOptions'][$field]['nodeSize']) ? ['nodeSize' => $manifest['spatialOptions'][$field]['nodeSize']] : []);
+            foreach ($manifest['spatial'] as $field) {
+                $guard(function () use ($dbname, $field, $shardId, $manifest) {
+                    $tree = $this->rtree->buildSegmentSpatialIndex(
+                        $dbname,
+                        $field,
+                        $shardId,
+                        isset($manifest['spatialOptions'][$field]['nodeSize']) ? ['nodeSize' => $manifest['spatialOptions'][$field]['nodeSize']] : []
+                    );
                     $this->rtree->writeSpatialIndex($dbname, $field, $tree, $shardId);
-                    if($shardId !== null){
+                    if ($shardId !== null) {
                         $this->rtree->updateGlobalSpatialShard($dbname, $field, $shardId, $tree);
                     }
                 }, 'spatial ' . $field, [$this->rtree->getSpatialIndexPath($dbname, $field, $shardId)]);
             }
             $this->cache->evictBetweenSegments();
         }
-        if($this->segments->isSharded($dbname)){
-            foreach($manifest['fields'] as $field){
-                $guard(function() use ($dbname, $field){
-                    $this->fieldIndex->rebuildGlobalFieldIndex($dbname, $field);
-                }, 'global field ' . $field, [$this->fieldIndex->getGlobalFieldIndexPath($dbname, $field)]);
+        if ($this->segments->isSharded($dbname)) {
+            foreach ($manifest['fields'] as $field) {
+                $guard(function () use ($dbname, $field) {
+                    $this->globalFieldIndex->rebuildGlobalFieldIndex($dbname, $field);
+                }, 'global field ' . $field, [$this->globalFieldIndex->getGlobalFieldIndexPath($dbname, $field)]);
             }
         }
     }
@@ -672,27 +735,28 @@ final class Checkpoints {
      * Index of a segment a writer is about to change (exclusive lock), taken out of the cache: the
      * writer changes it in place and stores it back (storeSegmentIndex). Checked against the data file
      * when it was not yet known to match it: an unterminated tail (crashed append) is quarantined and cut
-     * off, so the next line can't be glued to it. A checked index stays checked until its cache is
-     * dropped; appendToFile() compares the size it finds with the index anyway (no extra system call),
-     * which catches anything else.
+     * off, so the next line can't be glued to it. That look at the file is taken once per process and
+     * segment: appendToFile() compares the size it finds with the index at every append (no extra system
+     * call) and cuts a torn tail the same way, also one another process left since.
      * @return array|null
      */
-    public function writableSegmentIndex($dbname, $shardId){
-        $index = $this->readJsonlIndex($dbname, $shardId);
-        if($index === null){
+    public function writableSegmentIndex($dbname, $shardId)
+    {
+        $path = $this->getJsonlIndexPath($dbname, $shardId);
+        $index = $this->readJsonlIndex($dbname, $shardId, $path);
+        if ($index === null) {
             return null;
         }
-        $dataPath = $this->segments->segDataPath($dbname, $shardId);
-        $path = self::ckptPath($dataPath);
-        if(!isset($this->writableIndexes[$path])){
+        if (!isset($this->writableIndexes[$path])) {
+            $dataPath = $this->segments->segDataPath($dbname, $shardId);
             clearstatcache(true, $dataPath);
             $size = (int)@filesize($dataPath);
-            if($size < (int)$index['s']){
+            if ($size < (int)$index['s']) {
                 $index = $this->repairSegmentIndex($dbname, $shardId);
                 clearstatcache(true, $dataPath);
                 $size = (int)@filesize($dataPath);
             }
-            if($size > (int)$index['s']){
+            if ($size > (int)$index['s']) {
                 $this->recovery->quarantineAndCut($dbname, $shardId, $dataPath, (int)$index['s'], $size);
             }
             $this->writableIndexes[$path] = true;
@@ -704,7 +768,8 @@ final class Checkpoints {
     /**
      * A writer's index goes back to the cache unchanged (nothing to write after all)
      */
-    public function releaseSegmentIndex($dbname, $shardId, array $index){
+    public function releaseSegmentIndex($dbname, $shardId, array $index)
+    {
         $path = $this->getJsonlIndexPath($dbname, $shardId);
         $this->indexCache[$path] = $index;
         $this->verifiedIndexes[$path] = true;
@@ -716,20 +781,22 @@ final class Checkpoints {
      * @param array|null $old The checkpoint found (created time, key counter, records in damaged lines)
      * @return array
      */
-    public function rebuildSegmentIndexFromData($dbname, $shardId, $old = null){
+    public function rebuildSegmentIndexFromData($dbname, $shardId, $old = null)
+    {
         $dataPath = $this->segments->segDataPath($dbname, $shardId);
-        if($old === null){
+        if ($old === null) {
             $old = $this->checkpointOnDisk(self::ckptPath($dataPath));
         }
         $index = $this->newJsonlIndex();
-        if($old !== null){
+        if ($old !== null) {
             $index['created'] = $old['created'] ?? $index['created'];
-            if($shardId === null && isset($old['n'])){
+            if ($shardId === null && isset($old['n'])) {
                 $index['n'] = (int)$old['n'];
             }
         }
         clearstatcache(true, $dataPath);
         $this->replaySegment($dbname, $shardId, $index, (int)@filesize($dataPath), $old); // its entries only if a line is damaged
+        $this->locks->bumpEpoch($dbname); // no process goes on with the epoch the segment had (STORAGE_FORMAT.md §6.4)
         $index['e'] = bin2hex(random_bytes(4));
         $path = self::ckptPath($dataPath);
         $this->indexCache[$path] = $index;
@@ -742,16 +809,17 @@ final class Checkpoints {
      * Classify one complete data line: ['r', key, 0, length] (record), ['t', key] (tombstone), or null
      * when it isn't a valid line of this segment
      */
-    public function classifyLine($json, $base, $limit){
+    public function classifyLine($json, $base, $limit)
+    {
         $record = json_decode($json, true);
-        if(!is_array($record)){
+        if (!is_array($record)) {
             return null;
         }
-        if(count($record) === 1 && isset($record['__nonedb_deleted']) && is_int($record['__nonedb_deleted'])){
+        if (count($record) === 1 && isset($record['__nonedb_deleted']) && is_int($record['__nonedb_deleted'])) {
             $key = $record['__nonedb_deleted'];
             return $key >= $base && ($limit === null || $key < $limit) ? ['t', $key] : null;
         }
-        if(isset($record['key']) && is_int($record['key'])){
+        if (isset($record['key']) && is_int($record['key'])) {
             $key = $record['key'];
             return $key >= $base && ($limit === null || $key < $limit) ? ['r', $key, 0, strlen($json)] : null;
         }
@@ -765,23 +833,24 @@ final class Checkpoints {
      * first one that decodes is where the record starts.
      * @return array|null Like classifyLine(), with the record's offset inside the line
      */
-    public function salvageLine($json, $lineOffset, array $oldEnds, $base, $limit){
+    public function salvageLine($json, $lineOffset, array $oldEnds, $base, $limit)
+    {
         $end = $lineOffset + strlen($json);
-        if(isset($oldEnds[$end]) && $oldEnds[$end][1] > $lineOffset){
+        if (isset($oldEnds[$end]) && $oldEnds[$end][1] > $lineOffset) {
             $start = $oldEnds[$end][1] - $lineOffset;
             $entry = $this->classifySalvaged(substr($json, $start), $base, $limit);
-            if($entry !== null && $entry[0] === 'r' && $entry[1] === $oldEnds[$end][0]){
+            if ($entry !== null && $entry[0] === 'r' && $entry[1] === $oldEnds[$end][0]) {
                 return ['r', $entry[1], $start, strlen($json) - $start];
             }
         }
         $pos = strlen($json);
-        for($tries = 0; $tries < 4096; $tries++){
+        for ($tries = 0; $tries < 4096; $tries++) {
             $pos = $pos > 0 ? strrpos($json, '{', $pos - strlen($json) - 1) : false;
-            if($pos === false || $pos === 0){
+            if ($pos === false || $pos === 0) {
                 return null;
             }
             $entry = $this->classifySalvaged(substr($json, $pos), $base, $limit);
-            if($entry !== null){
+            if ($entry !== null) {
                 return $entry[0] === 't' ? $entry : ['r', $entry[1], $pos, strlen($json) - $pos];
             }
         }
@@ -791,9 +860,10 @@ final class Checkpoints {
     /**
      * classifyLine() for a salvage candidate: also requires an object whose last member is "key"
      */
-    private function classifySalvaged($candidate, $base, $limit){
+    private function classifySalvaged($candidate, $base, $limit)
+    {
         $entry = $this->classifyLine($candidate, $base, $limit);
-        if($entry === null || $entry[0] === 't'){
+        if ($entry === null || $entry[0] === 't') {
             return $entry;
         }
         $record = json_decode($candidate, true);
@@ -836,9 +906,10 @@ final class Checkpoints {
      * and keys looked up in bulk (noteLookups()), KEYS_PER_LOOKUP live keys each. Light use keeps the body:
      * a cold query over many segments, a few reads of each segment.
      */
-    private function decodeKeyIndex($path){
+    private function decodeKeyIndex($path)
+    {
         $live = $this->indexCache[$path]['live'];
-        if($live <= self::DECODE_MAX_KEYS && \noneDB\Internal\Cache\CacheManager::decodeFits(self::DECODED_KEY_BYTES * $live)){
+        if ($live <= self::DECODE_MAX_KEYS && \noneDB\Internal\Cache\CacheManager::decodeFits(self::DECODED_KEY_BYTES * $live)) {
             $this->indexStats['keyDecodes']++; // @test
             $this->indexCache[$path] = KeyIndex::materialize($this->indexCache[$path]);
             $this->cacheGrew = true;
@@ -850,9 +921,10 @@ final class Checkpoints {
      * operation loaded are decoded now (§6.4), whether this operation reads them or not. Called once the
      * lock state was checked: an index another process made stale is gone from the cache by then.
      */
-    public function decodeDueIndexes($lockPath){
-        foreach($this->decodeDue[$lockPath] as $path => $unused){
-            if(isset($this->indexCache[$path], $this->verifiedIndexes[$path]) && $this->indexCache[$path]['kb'] !== ''){
+    public function decodeDueIndexes($lockPath)
+    {
+        foreach ($this->decodeDue[$lockPath] as $path => $unused) {
+            if (isset($this->indexCache[$path], $this->verifiedIndexes[$path]) && $this->indexCache[$path]['kb'] !== '') {
                 $this->decodeKeyIndex($path);
             }
         }
@@ -863,9 +935,10 @@ final class Checkpoints {
      * A segment's key index for a read of every record: a whole read decodes the body anyway, so the decoded
      * index is kept (when memory allows) and the writes that often follow such a read work on arrays
      */
-    public function decodedIndex($dbname, $shardId){
+    public function decodedIndex($dbname, $shardId)
+    {
         $index = $this->readJsonlIndex($dbname, $shardId);
-        if($index === null || $index['kb'] === ''){
+        if ($index === null || $index['kb'] === '') {
             return $index;
         }
         $path = self::ckptPath($this->segments->segDataPath($dbname, $shardId));
@@ -874,13 +947,14 @@ final class Checkpoints {
     }
 
     /** Keys looked up in bulk through the key index body of a data file (see decodeKeyIndex()) */
-    public function noteLookups($dataPath, $n){
+    public function noteLookups($dataPath, $n)
+    {
         $path = self::ckptPath($dataPath);
-        if(!isset($this->indexCache[$path]) || $this->indexCache[$path]['kb'] === ''){
+        if (!isset($this->indexCache[$path]) || $this->indexCache[$path]['kb'] === '') {
             return;
         }
         $this->indexCache[$path]['looked'] += $n;
-        if(($this->indexCache[$path]['uses'] + $this->indexCache[$path]['looked']) * self::KEYS_PER_LOOKUP >= $this->indexCache[$path]['live']){
+        if (($this->indexCache[$path]['uses'] + $this->indexCache[$path]['looked']) * self::KEYS_PER_LOOKUP >= $this->indexCache[$path]['live']) {
             $this->decodeKeyIndex($path);
         }
     }

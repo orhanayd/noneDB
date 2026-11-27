@@ -1,4 +1,5 @@
 <?php
+
 /**
  * noneDB Performance Benchmark
  * Tests all operations from 100 to 500K records
@@ -20,25 +21,44 @@ $db = new noneDB(['secretKey' => 'nonedb-benchmark-key-not-for-production', 'dbD
 $sizes = isset($argv[1]) ? array_map('intval', explode(',', $argv[1])) : [100, 1000, 10000, 50000, 100000, 500000];
 
 // Colors
-function green($t) { return "\033[32m{$t}\033[0m"; }
-function yellow($t) { return "\033[33m{$t}\033[0m"; }
-function blue($t) { return "\033[34m{$t}\033[0m"; }
-function cyan($t) { return "\033[36m{$t}\033[0m"; }
+function green($t)
+{
+    return "\033[32m{$t}\033[0m";
+}
+function yellow($t)
+{
+    return "\033[33m{$t}\033[0m";
+}
+function blue($t)
+{
+    return "\033[34m{$t}\033[0m";
+}
+function cyan($t)
+{
+    return "\033[36m{$t}\033[0m";
+}
 
 // Format time
-function formatTime($ms) {
-    if ($ms < 1) return "<1 ms";
-    if ($ms >= 1000) return round($ms / 1000, 1) . " s";
+function formatTime($ms)
+{
+    if ($ms < 1) {
+        return "<1 ms";
+    }
+    if ($ms >= 1000) {
+        return round($ms / 1000, 1) . " s";
+    }
     return round($ms) . " ms";
 }
 
 // Sub-millisecond times with 3 decimals
-function formatFine($ms) {
+function formatFine($ms)
+{
     return $ms < 1 ? number_format($ms, 3) . " ms" : formatTime($ms);
 }
 
 // Generate test record
-function generateRecord($i) {
+function generateRecord($i)
+{
     $cities = ['Istanbul', 'Ankara', 'Izmir', 'Bursa', 'Antalya'];
     $depts = ['IT', 'HR', 'Sales', 'Marketing', 'Finance'];
     return [
@@ -79,7 +99,9 @@ foreach ($sizes as $size) {
     // Clean up the benchmark folder for fair benchmarking
     $files = glob($benchDir . '*');
     foreach ($files as $f) {
-        if (is_file($f)) @unlink($f);
+        if (is_file($f)) {
+            @unlink($f);
+        }
     }
     noneDB::clearStaticCache();  // Clear static cache for accurate benchmarks
     clearstatcache(true);
@@ -122,7 +144,9 @@ foreach ($sizes as $size) {
     // Re-insert for read tests (clean the benchmark folder)
     $files = glob($benchDir . '*');
     foreach ($files as $f) {
-        if (is_file($f)) @unlink($f);
+        if (is_file($f)) {
+            @unlink($f);
+        }
     }
     noneDB::clearStaticCache();
     clearstatcache(true);
@@ -290,7 +314,9 @@ foreach ($sizes as $size) {
 
     // Cleanup
     $files = glob($benchDir . '*' . $dbName . '*');
-    foreach ($files as $f) @unlink($f);
+    foreach ($files as $f) {
+        @unlink($f);
+    }
 
     echo "\n";
 }
@@ -300,7 +326,8 @@ echo blue("\n╔═════════════════════�
 echo blue("║                    MARKDOWN TABLES FOR README                       ║\n");
 echo blue("╚════════════════════════════════════════════════════════════════════╝\n\n");
 
-function printTable($title, $data, $sizes) {
+function printTable($title, $data, $sizes)
+{
     echo "### {$title}\n";
     echo "| Operation |";
     foreach ($sizes as $s) {
@@ -308,7 +335,9 @@ function printTable($title, $data, $sizes) {
         echo " {$label} |";
     }
     echo "\n|-----------|";
-    foreach ($sizes as $s) echo "-----|";
+    foreach ($sizes as $s) {
+        echo "-----|";
+    }
     echo "\n";
 
     foreach ($data as $op => $times) {

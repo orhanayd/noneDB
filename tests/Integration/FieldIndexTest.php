@@ -220,7 +220,9 @@ class FieldIndexTest extends noneDBTestCase
         // Find with both indexed fields (intersection)
         $result = $this->noneDB->find($this->testDbName, ['city' => 'Istanbul', 'dept' => 'IT']);
 
-        $this->assertSame([[0, 'John'], [3, 'Alice']], array_map(function ($r) { return [$r['key'], $r['name']]; }, $result));
+        $this->assertSame([[0, 'John'], [3, 'Alice']], array_map(function ($r) {
+            return [$r['key'], $r['name']];
+        }, $result));
         $explain = $this->noneDB->query($this->testDbName)->where(['city' => 'Istanbul', 'dept' => 'IT'])->explain();
         $this->assertSame(['index', 2], [$explain['access'], $explain['estimatedRead']], 'the intersection of both indexes');
     }

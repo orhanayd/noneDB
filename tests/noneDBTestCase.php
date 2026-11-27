@@ -28,6 +28,15 @@ abstract class noneDBTestCase extends TestCase
      */
     protected $testDbName = 'phpunit-test-db';
 
+    /** NONEDB_CACHE_CHECK: databases of more data bytes are not checked (a check holds a model of every record) */
+    public const CACHE_CHECK_LIMIT = 65536;
+
+    /** @var string|null NONEDB_CACHE_CHECK: the file the test's child processes write their findings to */
+    private $cacheCheckSink = null;
+
+    /** @var string|null why the test is not checked (withoutCacheCheck()) */
+    private $cacheCheckOff = null;
+
     /**
      * Set up test environment before each test
      */
@@ -53,6 +62,32 @@ abstract class noneDBTestCase extends TestCase
         ]);
 
         // getDatabaseContents() flushes the write buffer for consistency
+
+        // NONEDB_CACHE_CHECK=1: every lock session of the test, and of the child processes it starts through
+        // childScript(), is checked by tests/Support/CacheCoherence.php; a finding fails the test in tearDown().
+        // NONEDB_CACHE_CHECK_REPORT=FILE: one JSON line per test (findings, sessions checked, why a test is left out)
+        $this->cacheCheckOff = null;
+        if (getenv('NONEDB_CACHE_CHECK')) {
+            $this->cacheCheckSink = sys_get_temp_dir() . '/nonedb_cache_check_' . getmypid() . '.log';
+            @unlink($this->cacheCheckSink);
+            putenv('NONEDB_CACHE_CHECK_SINK=' . $this->cacheCheckSink);
+            \noneDB\Tests\Support\CacheCoherence::take();
+            \noneDB\Tests\Support\CacheCoherence::counts();
+            \noneDB\Tests\Support\CacheCoherence::enable(self::CACHE_CHECK_LIMIT);
+        }
+    }
+
+    /**
+     * Leave this test out of the NONEDB_CACHE_CHECK run: for a test that puts a wrong derived file or cache entry
+     * in place on purpose, or that runs the check itself. The reason goes to the report.
+     */
+    protected function withoutCacheCheck(string $reason): void
+    {
+        $this->cacheCheckOff = $reason;
+        if ($this->cacheCheckSink !== null) {
+            \noneDB\Tests\Support\CacheCoherence::disable();
+            putenv('NONEDB_CACHE_CHECK_SINK');
+        }
     }
 
     /**
@@ -63,11 +98,34 @@ abstract class noneDBTestCase extends TestCase
         // PHPUnit keeps every test object until the end of the run: drop the instance (and its engine)
         $this->noneDB = null;
         // Process-wide test hooks never outlive the test that set them
-        foreach (['syncFn', 'flushFn', 'writeFn', 'renameFn', 'osFamily'] as $hook) {
+        foreach (['syncFn', 'flushFn', 'writeFn', 'renameFn', 'sleepFn', 'osFamily', 'sessionHook'] as $hook) {
             \noneDB\Tests\Support\Testing::set($hook, null);
         }
         // Clean test directory after each test
         $this->cleanTestDirectory();
+
+        if ($this->cacheCheckSink !== null) {
+            $findings = [];
+            if ($this->cacheCheckOff === null) {
+                \noneDB\Tests\Support\CacheCoherence::disable();
+                $findings = \noneDB\Tests\Support\CacheCoherence::take();
+                foreach (is_file($this->cacheCheckSink) ? file($this->cacheCheckSink, FILE_IGNORE_NEW_LINES) : [] as $line) {
+                    $findings[] = 'a child process: ' . json_decode($line);
+                }
+            }
+            [$checked, $skipped] = \noneDB\Tests\Support\CacheCoherence::counts();
+            @unlink($this->cacheCheckSink);
+            putenv('NONEDB_CACHE_CHECK_SINK');
+            $this->cacheCheckSink = null;
+            $report = getenv('NONEDB_CACHE_CHECK_REPORT');
+            if (is_string($report) && $report !== '') {
+                file_put_contents($report, json_encode(['test' => static::class . '::' . $this->getName(), 'findings' => $findings,
+                    'checked' => $checked, 'skipped' => $skipped, 'off' => $this->cacheCheckOff]) . "\n", FILE_APPEND | LOCK_EX);
+            }
+            if ($findings !== []) {
+                $this->fail("the cache coherence check found:\n  " . implode("\n  ", $findings));
+            }
+        }
 
         parent::tearDown();
     }
@@ -137,7 +195,7 @@ abstract class noneDBTestCase extends TestCase
      */
     protected function locatorOf(string $dbName, string $key = 'test_secret_key_for_unit_tests'): string
     {
-        return substr(hash_hmac('sha256', 'nonedb4/db/' . $dbName, $key), 0, 32);
+        return \noneDB\Tests\Support\Formats::locatorOf(...func_get_args());
     }
 
     /**
@@ -145,7 +203,7 @@ abstract class noneDBTestCase extends TestCase
      */
     protected function keyCheckOf(string $key = 'test_secret_key_for_unit_tests'): string
     {
-        return substr(hash_hmac('sha256', 'nonedb4/key', $key), 0, 32);
+        return \noneDB\Tests\Support\Formats::keyCheckOf(...func_get_args());
     }
 
     /**
@@ -163,30 +221,12 @@ abstract class noneDBTestCase extends TestCase
      */
     protected function openSealedRecord(string $raw, string $kind): ?array
     {
-        if (!preg_match('/\A(.*),"checksum":"([0-9a-f]{64})"\}\n\z/s', $raw, $m) || hash('sha256', $m[1] . "}\n") !== $m[2]) {
-            return null;
-        }
-        $record = json_decode($raw, true);
-        return is_array($record) && ($record['magic'] ?? null) === 'NONEDB4' && ($record['kind'] ?? null) === $kind ? $record : null;
+        return \noneDB\Tests\Support\Formats::openSealedRecord(...func_get_args());
     }
 
     protected function sealRecord($record): string
     {
-        $record = (array)$record;
-        unset($record['checksum']);
-        if (array_key_exists('formatOptions', $record) && $record['formatOptions'] === []) {
-            $record['formatOptions'] = new \stdClass();
-        }
-        $flags = JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION;
-        $precision = ini_get('serialize_precision');
-        ini_set('serialize_precision', '-1');
-        try {
-            $body = json_encode($record, $flags);
-            $record['checksum'] = hash('sha256', $body . "\n");
-            return json_encode($record, $flags) . "\n";
-        } finally {
-            ini_set('serialize_precision', (string)$precision);
-        }
+        return \noneDB\Tests\Support\Formats::sealRecord(...func_get_args());
     }
 
     /**
@@ -266,11 +306,11 @@ abstract class noneDBTestCase extends TestCase
         $current = @file_get_contents($home . 'CURRENT');
         $record = $current === false ? null : json_decode($current, true);
         $gen = $home . 'generations/' . (is_array($record) && is_int($record['generation'] ?? null) ? $record['generation'] : 1) . '/';
-        $seg = function ($shard) { return $shard === null ? 'main' : 's' . (int)$shard; };
+        $seg = function ($shard) {
+            return $shard === null ? 'main' : 's' . (int)$shard;
+        };
         $token = function ($field) {
-            $field = (string)$field;
-            return preg_match('/^[a-z0-9_]{1,40}$/', $field) === 1 ? $field
-                : substr(strtolower(preg_replace('/[^A-Za-z0-9_]/', '_', $field)), 0, 24) . '-' . substr(hash('sha256', $field), 0, 12);
+            return \noneDB\Tests\Support\Formats::indexToken((string)$field);
         };
         switch ($role) {
             case 'home': return $home;
@@ -394,110 +434,30 @@ abstract class noneDBTestCase extends TestCase
     /** A derived file's header with its crc as the last member (STORAGE_FORMAT.md §6.5) */
     protected function sealHeaderLine(string $json): string
     {
-        return substr($json, 0, -1) . ',"crc":' . (int)hexdec(hash('crc32b', $json)) . '}';
+        return \noneDB\Tests\Support\Formats::sealHeaderLine(...func_get_args());
     }
 
     /** [header, nodes] of an .rx file (STORAGE_FORMAT.md §6.5): id => [level, box, items], a leaf's items as entries of five integers */
     protected function readRTreeFile(string $path): array
     {
-        [$line, $body] = explode("\n", (string)file_get_contents($path), 2);
-        $end = strpos($body, "\n");
-        $nodes = $end === false ? null : json_decode(substr($body, 0, $end), true);
-        if (is_array($nodes)) {
-            $at = $end + 1;
-            foreach ($nodes as $id => $node) {
-                if ($node[0] === 0) {
-                    $entries = [];
-                    for ($i = 0; $i < $node[2]; $i++, $at += 40) {
-                        $entries[] = array_values(unpack('P5', $body, $at));
-                    }
-                    $nodes[$id][2] = $entries;
-                }
-            }
-        }
-        return [$this->openHeaderLine($path, $line), $nodes];
+        return \noneDB\Tests\Support\Formats::readRTreeFile(...func_get_args());
     }
 
     /** Write an .rx file (STORAGE_FORMAT.md §6.5) of readRTreeFile()'s header and nodes, with the crcs that fit */
     protected function writeRTreeFile(string $path, array $header, array $nodes): void
     {
-        $entries = '';
-        foreach ($nodes as $id => $node) {
-            if ($node[0] === 0) {
-                foreach ($node[2] as $entry) {
-                    $entries .= pack('P5', ...$entry);
-                }
-                $nodes[$id][2] = count($node[2]);
-            }
-        }
-        $body = json_encode($nodes) . "\n" . $entries;
-        $header['bc'] = crc32($body);
-        file_put_contents($path, $this->sealHeaderLine(json_encode($header)) . "\n" . $body);
+        \noneDB\Tests\Support\Formats::writeRTreeFile(...func_get_args());
     }
 
     /** The members of a derived file's header; throws when its crc doesn't fit (§6.5) */
     protected function openHeaderLine(string $path, string $line): ?array
     {
-        $header = json_decode($line, true);
-        if (!is_array($header)) {
-            return null;
-        }
-        if (array_key_last($header) !== 'crc') {
-            throw new \UnexpectedValueException("$path: the header's last member is not crc");
-        }
-        $crc = $header['crc'];
-        unset($header['crc']);
-        $bare = substr($line, 0, (int)strrpos($line, ',"crc":')) . '}';
-        if ($crc !== (int)hexdec(hash('crc32b', $bare))) {
-            throw new \UnexpectedValueException("$path: the header's crc doesn't fit");
-        }
-        return $header;
+        return \noneDB\Tests\Support\Formats::openHeaderLine(...func_get_args());
     }
 
     protected function readKeyIndexFile(string $path): array
     {
-        $raw = file_get_contents($path);
-        if ($raw === false || strlen($raw) < 512 || $raw[511] !== "\n") {
-            throw new \UnexpectedValueException("$path: no 512-byte header");
-        }
-        $header = $this->openHeaderLine($path, rtrim(substr($raw, 0, 511), ' '));
-        if (!is_array($header) || ($header['kind'] ?? null) !== 'kix' || ($header['v'] ?? null) !== 1) {
-            throw new \UnexpectedValueException("$path: not a kix v1 header");
-        }
-        $body = substr($raw, 512);
-        $dense = $header['layout'] === 'dense';
-        $per = $dense ? 341 : 255;
-        $width = $dense ? 12 : 16;
-        $blocks = $header['slots'] === 0 ? 0 : intdiv($header['slots'] - 1, $per) + 1;
-        $expected = $blocks === 0 ? 0 : ($blocks - 1) * 4096 + ($dense ? ($header['slots'] - ($blocks - 1) * $per) * 12 + 4 : 4096);
-        if (strlen($body) !== $expected) {
-            throw new \UnexpectedValueException("$path: body is " . strlen($body) . " bytes, the header says $expected");
-        }
-        $entries = [];
-        for ($b = 0; $b < $blocks; $b++) {
-            $block = substr($body, $b * 4096, 4096);
-            $data = substr($block, 0, -4);
-            if (unpack('V', substr($block, -4))[1] !== (int)hexdec(hash('crc32b', $data))) {
-                throw new \UnexpectedValueException("$path: block $b crc mismatch");
-            }
-            $m = min($per, $header['slots'] - $b * $per);
-            for ($i = 0; $i < $m; $i++) {
-                if ($dense) {
-                    $offset = unpack('P', $data, 8 * $i)[1];
-                    $length = unpack('V', $data, 8 * $m + 4 * $i)[1];
-                    $key = $header['base'] + $b * $per + $i;
-                } else {
-                    $key = $header['base'] + unpack('V', $data, 4 * $i)[1];
-                    $offset = unpack('P', $data, 4 * $m + 8 * $i)[1];
-                    $length = unpack('V', $data, 12 * $m + 4 * $i)[1];
-                }
-                if ($length > 0) {
-                    $entries[$key] = [$offset, $length];
-                }
-            }
-        }
-        ksort($entries);
-        return ['header' => $header, 'entries' => $entries];
+        return \noneDB\Tests\Support\Formats::readKeyIndexFile(...func_get_args());
     }
 
     /**
@@ -506,168 +466,27 @@ abstract class noneDBTestCase extends TestCase
      */
     protected function writeKeyIndexFile(string $path, array $header, array $entries, int $base = 0, ?string $layout = null): void
     {
-        ksort($entries);
-        $live = count($entries);
-        $maxLocal = $live === 0 ? -1 : max(array_keys($entries)) - $base;
-        $slots = $maxLocal + 1;
-        $layout = $layout ?? ($slots <= max(1024, 4 * $live) ? 'dense' : 'sparse');
-        $body = '';
-        if ($layout === 'dense') {
-            for ($first = 0; $first < $slots; $first += 341) {
-                $m = min(341, $slots - $first);
-                $offsets = '';
-                $lengths = '';
-                for ($i = 0; $i < $m; $i++) {
-                    [$offset, $length] = $entries[$base + $first + $i] ?? [0, 0];
-                    $offsets .= pack('P', $offset);
-                    $lengths .= pack('V', $length);
-                }
-                $chunk = $offsets . $lengths;
-                $body .= $chunk . pack('V', (int)hexdec(hash('crc32b', $chunk)));
-            }
-        } else {
-            $slots = $live;
-            foreach (array_chunk($entries, 255, true) as $group) {
-                $keys = '';
-                $offsets = '';
-                $lengths = '';
-                foreach ($group as $key => [$offset, $length]) {
-                    $keys .= pack('V', $key - $base);
-                    $offsets .= pack('P', $offset);
-                    $lengths .= pack('V', $length);
-                }
-                $chunk = str_pad($keys . $offsets . $lengths, 4092, "\0");
-                $body .= $chunk . pack('V', (int)hexdec(hash('crc32b', $chunk)));
-            }
-        }
-        $header = array_merge(['kind' => 'kix', 'v' => 1], $header, ['layout' => $layout, 'base' => $base, 'slots' => $slots, 'live' => $live]);
-        file_put_contents($path, str_pad($this->sealHeaderLine(json_encode($header)), 511, ' ') . "\n" . $body);
+        \noneDB\Tests\Support\Formats::writeKeyIndexFile(...func_get_args());
     }
 
     // ------------------------------------------------------------------
     // Paged field indexes .fx (docs/STORAGE_FORMAT.md §6.5.1), read and written independently
     // ------------------------------------------------------------------
 
-    /** Canonical JSON of .fx data pages (STORAGE_FORMAT.md §6.5.1) */
-    private const FX_JSON = JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_LINE_TERMINATORS;
-
     /**
      * Decode an .fx file: [header, map]. The map has the shape of the values: bucket id => key when there is
      * one, => [keys] (ascending) when there are several. Throws when the file breaks the documented format:
      * header, page crc, directory order and coverage, entry encoding.
      */
+    /** STORAGE_FORMAT.md §6.5: the `v` of an .fx/.gfx file: 1 for a field name without ".", 2 with "." (a path) */
+    protected static function fieldIndexVersion(string $field): int
+    {
+        return \noneDB\Tests\Support\Formats::fieldIndexVersion(...func_get_args());
+    }
+
     protected function readFieldIndexFile(string $path): array
     {
-        $raw = (string)file_get_contents($path);
-        $newline = strpos($raw, "\n");
-        if ($newline === false) {
-            throw new \UnexpectedValueException("$path: no header line");
-        }
-        $header = $this->openHeaderLine($path, substr($raw, 0, $newline));
-        if (!is_array($header) || ($header['v'] ?? null) !== 1 || ($header['kind'] ?? null) !== 'fx' || !is_array($header['pg'] ?? null)) {
-            throw new \UnexpectedValueException("$path: not a paged field index header");
-        }
-        if (array_slice(array_keys($header), 0, 4) !== ['kind', 'v', 'field', 'w'] || !is_string($header['w']) || !preg_match('/^[0-9a-f]{16}$/', $header['w'])) {
-            throw new \UnexpectedValueException("$path: the header doesn't start with kind, v, field and a 16-hex-digit write token w");
-        }
-        $pg = $header['pg'];
-        $members = array_keys($pg);
-        sort($members);
-        if ($members !== ['data', 'levels', 'pages', 'root']) {
-            throw new \UnexpectedValueException("$path: pg holds root, levels, pages and data, nothing else");
-        }
-        $body = substr($raw, $newline + 1);
-        // A page without its crc (checked)
-        $page = function (int $offset, int $length) use ($body, $path): string {
-            $bytes = substr($body, $offset, $length);
-            if (strlen($bytes) !== $length || $length < 6) {
-                throw new \UnexpectedValueException("$path: page at $offset is outside the body");
-            }
-            $data = substr($bytes, 0, -4);
-            if (unpack('V', substr($bytes, -4))[1] !== (int)hexdec(hash('crc32b', $data))) {
-                throw new \UnexpectedValueException("$path: page at $offset crc mismatch");
-            }
-            return $data;
-        };
-        // A page with a table (directory): [entries, table offsets]; the walk below checks that the table names
-        // exactly the entries it finds
-        $tabled = function (string $data, int $offset) use ($path): array {
-            $count = unpack('v', $data, strlen($data) - 2)[1];
-            $tableAt = strlen($data) - 2 - 4 * $count;
-            if ($tableAt < 0) {
-                throw new \UnexpectedValueException("$path: page at $offset has a table larger than the page");
-            }
-            $table = $count === 0 ? [] : array_values(unpack('V' . $count, $data, $tableAt));
-            return [substr($data, 0, $tableAt), $table];
-        };
-        $checkTable = function (array $starts, array $table, int $offset) use ($path) {
-            if ($starts !== $table) {
-                throw new \UnexpectedValueException("$path: the table of the page at $offset doesn't name its entries");
-            }
-        };
-        // Walk the directory from the root: every data page once, in order, first ids matching
-        $dataPages = [];
-        $walk = function (int $offset, int $length, int $level, ?string $first) use (&$walk, &$dataPages, $page, $tabled, $checkTable, $path) {
-            if ($level === 0) {
-                $dataPages[] = [$offset, $length, $first];
-                return;
-            }
-            [$data, $table] = $tabled($page($offset, $length), $offset);
-            $starts = [];
-            for ($o = 0, $previous = null; $o < strlen($data);) {
-                $starts[] = $o;
-                $n = unpack('V', $data, $o)[1];
-                $id = substr($data, $o + 4, $n);
-                $child = unpack('V2', $data, $o + 4 + $n);
-                if ($previous !== null && strcmp($previous, $id) >= 0) {
-                    throw new \UnexpectedValueException("$path: directory not ascending");
-                }
-                $walk($child[1], $child[2], $level - 1, $id);
-                $previous = $id;
-                $o += 4 + $n + 8;
-            }
-            $checkTable($starts, $table, $offset);
-        };
-        $walk($pg['root'][0], $pg['root'][1], $pg['levels'], null);
-        $map = [];
-        $expected = 0;
-        foreach ($dataPages as [$offset, $length, $first]) {
-            if ($offset !== $expected) {
-                throw new \UnexpectedValueException("$path: data pages not contiguous");
-            }
-            $expected = $offset + $length;
-            $data = $page($offset, $length);
-            // [id, keys] of the page's entries, in page order: one JSON object, "id":key, or "id":[keys] for
-            // several keys (ascending); canonical JSON
-            $entries = [];
-            $object = json_decode($data, true);
-            if (!is_array($object) || ($object === [] ? $data !== '{}' : json_encode($object, self::FX_JSON) !== $data)) {
-                throw new \UnexpectedValueException("$path: the data page at $offset is not a JSON object in canonical form");
-            }
-            foreach ($object as $id => $keys) {
-                $ok = is_int($keys) || (is_array($keys) && count($keys) !== 1 && $keys === array_values($keys));
-                foreach (is_array($keys) ? $keys : [] as $i => $key) {
-                    $ok = $ok && is_int($key) && ($i === 0 || $keys[$i - 1] < $key);
-                }
-                if (!$ok) {
-                    throw new \UnexpectedValueException("$path: entry $id of the data page at $offset is not a key or a list of keys");
-                }
-                $entries[] = [(string)$id, is_int($keys) ? [$keys] : $keys];
-            }
-            foreach ($entries as $i => [$id, $values]) {
-                if ($i === 0 && $first !== null && $first !== $id) {
-                    throw new \UnexpectedValueException("$path: directory entry doesn't name the first id of its page");
-                }
-                if ($map !== [] && strcmp((string)array_key_last($map), $id) >= 0) {
-                    throw new \UnexpectedValueException("$path: entries not ascending");
-                }
-                $map[$id] = count($values) === 1 ? $values[0] : $values;
-            }
-        }
-        if ($expected !== $pg['data']) {
-            throw new \UnexpectedValueException("$path: data pages end at $expected, the header says {$pg['data']}");
-        }
-        return [$header, $map];
+        return \noneDB\Tests\Support\Formats::readFieldIndexFile(...func_get_args());
     }
 
     /**
@@ -676,90 +495,7 @@ abstract class noneDBTestCase extends TestCase
      */
     protected function writeFieldIndexFile(string $path, array $header, array $map): void
     {
-        ksort($map, SORT_STRING);
-        // A page holds about 4096 bytes in all; an entry larger than that is a page of its own. A data page: its
-        // entries as one JSON object, then the crc. A directory page: entries, their table (u32 offset each,
-        // then the u16 count), the crc of all that.
-        $crc = function (string $data): string {
-            return $data . pack('V', (int)hexdec(hash('crc32b', $data)));
-        };
-        $sealPage = function (array $entries) use ($crc): string {
-            $data = implode('', $entries);
-            $offsets = [];
-            $at = 0;
-            foreach ($entries as $entry) {
-                $offsets[] = $at;
-                $at += strlen($entry);
-            }
-            return $crc($data . (empty($offsets) ? '' : pack('V*', ...$offsets)) . pack('v', count($offsets)));
-        };
-        $sealJson = function (array $members) use ($crc): string {
-            return $crc('{' . implode(',', $members) . '}');
-        };
-        $fits = function (array $entries, string $entry): bool {
-            return strlen(implode('', $entries)) + strlen($entry) + 4 * (count($entries) + 1) + 2 + 4 <= 4096;
-        };
-        $fitsJson = function (array $members, string $member): bool {
-            return strlen('{' . implode(',', array_merge($members, [$member])) . '}') + 4 <= 4096;
-        };
-        $body = '';
-        $level = [];
-        $current = [];
-        $first = null;
-        foreach ($map as $id => $values) {
-            $id = (string)$id;
-            $values = (array)$values;
-            sort($values);
-            $entry = json_encode($id, self::FX_JSON) . ':' . (count($values) === 1 ? (string)$values[0] : json_encode($values));
-            if (!empty($current) && !$fitsJson($current, $entry)) {
-                $sealed = $sealJson($current);
-                $level[] = [$first, strlen($body), strlen($sealed)];
-                $body .= $sealed;
-                $current = [];
-            }
-            if (empty($current)) {
-                $first = $id;
-            }
-            $current[] = $entry;
-        }
-        if (!empty($current) || empty($level)) {
-            $sealed = $sealJson($current);
-            $level[] = [$first ?? '', strlen($body), strlen($sealed)];
-            $body .= $sealed;
-        }
-        $dataBytes = strlen($body);
-        $pages = count($level);
-        $levels = 0;
-        while (count($level) > 1) {
-            $levels++;
-            $next = [];
-            $current = [];
-            $first = null;
-            foreach ($level as [$id, $offset, $length]) {
-                $entry = pack('V', strlen($id)) . $id . pack('V2', $offset, $length);
-                // A directory page holds at least two entries, even above 4096 bytes
-                if (count($current) >= 2 && !$fits($current, $entry)) {
-                    $sealed = $sealPage($current);
-                    $next[] = [$first, strlen($body), strlen($sealed)];
-                    $body .= $sealed;
-                    $current = [];
-                }
-                if (empty($current)) {
-                    $first = $id;
-                }
-                $current[] = $entry;
-            }
-            $sealed = $sealPage($current);
-            $next[] = [$first, strlen($body), strlen($sealed)];
-            $body .= $sealed;
-            $pages += count($next);
-            $level = $next;
-        }
-        // The header starts with kind, v, field and the write token w, in this order; every write has a new
-        // token (16 random hex digits), as the engine's
-        $header = ['kind' => $header['kind'], 'v' => 1, 'field' => $header['field'], 'w' => bin2hex(random_bytes(8))] + $header;
-        $header['pg'] = ['root' => [$level[0][1], $level[0][2]], 'levels' => $levels, 'pages' => $pages, 'data' => $dataBytes];
-        file_put_contents($path, $this->sealHeaderLine(json_encode($header)) . "\n" . $body);
+        \noneDB\Tests\Support\Formats::writeFieldIndexFile(...func_get_args());
     }
 
     // ------------------------------------------------------------------
@@ -769,76 +505,43 @@ abstract class noneDBTestCase extends TestCase
     /** The bucket id of an indexable value (§6.5.1): its type letter, then its value */
     protected function bucketIdOf($value): string
     {
-        if ($value === null) {
-            return 'n';
-        }
-        if (is_bool($value)) {
-            return $value ? 't' : 'f';
-        }
-        if (is_int($value)) {
-            return 'i' . $value;
-        }
-        if (is_float($value)) {
-            return 'd' . bin2hex(pack('E', $value + 0.0));
-        }
-        return 's' . $value;
+        return \noneDB\Tests\Support\Formats::bucketIdOf(...func_get_args());
     }
 
     /** The six probe rows of a bucket id in filters of $bits bits */
     protected function filterProbes(string $id, int $bits): array
     {
-        $d = hash('xxh3', $id, true);
-        $x = unpack('N', substr($d, 0, 4))[1];
-        $y = unpack('N', substr($d, 4, 4))[1] | 1;
-        $rows = [];
-        for ($i = 0; $i < 6; $i++) {
-            $rows[] = (($x + $i * $y) % 4294967296) % $bits;
-        }
-        return $rows;
+        return \noneDB\Tests\Support\Formats::filterProbes(...func_get_args());
     }
 
     /** The filter of a shard holding these values: $bits bits (bit r: byte ⌊r / 8⌋, value 1 << (r mod 8)) */
     protected function shardFilter(array $values, int $bits): string
     {
-        return $this->shardFilterOfIds(array_map([$this, 'bucketIdOf'], $values), $bits);
+        return \noneDB\Tests\Support\Formats::shardFilter(...func_get_args());
     }
 
     /** The filter of a shard whose field index holds these bucket ids */
     protected function shardFilterOfIds(array $ids, int $bits): string
     {
-        $filter = str_repeat("\0", intdiv($bits, 8));
-        foreach ($ids as $id) {
-            foreach ($this->filterProbes((string)$id, $bits) as $r) {
-                $filter[intdiv($r, 8)] = chr(ord($filter[intdiv($r, 8)]) | (1 << ($r % 8)));
-            }
-        }
-        return $filter;
+        return \noneDB\Tests\Support\Formats::shardFilterOfIds(...func_get_args());
     }
 
     /** True when a filter may hold the value (its six probe bits are set) */
     protected function filterMayHold(string $filter, $value): bool
     {
-        foreach ($this->filterProbes($this->bucketIdOf($value), 8 * strlen($filter)) as $r) {
-            if ((ord($filter[intdiv($r, 8)]) & (1 << ($r % 8))) === 0) {
-                return false;
-            }
-        }
-        return true;
+        return \noneDB\Tests\Support\Formats::filterMayHold(...func_get_args());
     }
 
     /** Rows per page of a .gfx (§6.5.2): P = min(M, max(1, 4096 / (W / 8))) */
     protected function globalPageRows(int $bits, int $width): int
     {
-        return min($bits, max(1, intdiv(4096, intdiv($width, 8))));
+        return \noneDB\Tests\Support\Formats::globalPageRows(...func_get_args());
     }
 
     /** Where shard $shard's bit of row $row is in a .gfx file: [byte offset in the file, bit value] */
     protected function globalBitAt(string $path, array $header, int $row, int $shard): array
     {
-        $rb = intdiv($header['width'], 8);
-        $per = $this->globalPageRows($header['bits'], $header['width']);
-        $at = strpos((string)file_get_contents($path), "\n") + 1 + intdiv($row, $per) * ($per * $rb + 4) + ($row % $per) * $rb + intdiv($shard, 8);
-        return [$at, 1 << ($shard % 8)];
+        return \noneDB\Tests\Support\Formats::globalBitAt(...func_get_args());
     }
 
     /**
@@ -847,58 +550,7 @@ abstract class noneDBTestCase extends TestCase
      */
     protected function readGlobalFieldFile(string $path): array
     {
-        $raw = (string)file_get_contents($path);
-        $newline = strpos($raw, "\n");
-        if ($newline === false) {
-            throw new \UnexpectedValueException("$path: no header line");
-        }
-        $header = $this->openHeaderLine($path, substr($raw, 0, $newline));
-        if (!is_array($header) || ($header['kind'] ?? null) !== 'gfx' || ($header['v'] ?? null) !== 1) {
-            throw new \UnexpectedValueException("$path: not a global field index header");
-        }
-        if (array_slice(array_keys($header), 0, 4) !== ['kind', 'v', 'field', 'w'] || !is_string($header['w']) || !preg_match('/^[0-9a-f]{16}$/', $header['w'])) {
-            throw new \UnexpectedValueException("$path: the header doesn't start with kind, v, field and a 16-hex-digit write token w");
-        }
-        $bits = $header['bits'] ?? null;
-        $width = $header['width'] ?? null;
-        foreach ([[$bits, 64], [$width, 8]] as [$size, $min]) {
-            if (!is_int($size) || $size < $min || ($size & ($size - 1)) !== 0) {
-                throw new \UnexpectedValueException("$path: bits (at least 64) and width (at least 8) are powers of two");
-            }
-        }
-        if (!is_array($header['sh'] ?? null)) {
-            throw new \UnexpectedValueException("$path: no shard entries");
-        }
-        foreach ($header['sh'] as $shard => $entry) {
-            if (!is_int($shard) || $shard < 0 || $shard >= $width || !is_array($entry) || !isset($entry['s'], $entry['e'], $entry['h'])) {
-                throw new \UnexpectedValueException("$path: shard entry $shard is not a shard below the width with s, e and h");
-            }
-        }
-        $rb = intdiv($width, 8);
-        $per = $this->globalPageRows($bits, $width);
-        $body = substr($raw, $newline + 1);
-        if (strlen($body) !== intdiv($bits, $per) * ($per * $rb + 4)) {
-            throw new \UnexpectedValueException("$path: the body is not bits / P pages of P rows of width / 8 bytes and a crc");
-        }
-        $rows = '';
-        for ($p = 0; $p < intdiv($bits, $per); $p++) {
-            $page = substr($body, $p * ($per * $rb + 4), $per * $rb);
-            if (unpack('V', substr($body, $p * ($per * $rb + 4) + $per * $rb, 4))[1] !== (int)hexdec(hash('crc32b', $page))) {
-                throw new \UnexpectedValueException("$path: page $p crc mismatch");
-            }
-            $rows .= $page;
-        }
-        $filters = [];
-        foreach (array_keys($header['sh']) as $shard) {
-            $filter = str_repeat("\0", intdiv($bits, 8));
-            for ($r = 0; $r < $bits; $r++) {
-                if (ord($rows[$r * $rb + intdiv($shard, 8)]) & (1 << ($shard % 8))) {
-                    $filter[intdiv($r, 8)] = chr(ord($filter[intdiv($r, 8)]) | (1 << ($r % 8)));
-                }
-            }
-            $filters[$shard] = $filter;
-        }
-        return [$header, $filters];
+        return \noneDB\Tests\Support\Formats::readGlobalFieldFile(...func_get_args());
     }
 
     /**
@@ -907,26 +559,7 @@ abstract class noneDBTestCase extends TestCase
      */
     protected function writeGlobalFieldFile(string $path, array $header, array $filters): void
     {
-        $bits = $header['bits'];
-        $rb = intdiv($header['width'], 8);
-        $rows = str_repeat("\0", $bits * $rb);
-        foreach ($filters as $shard => $filter) {
-            for ($r = 0; $r < $bits; $r++) {
-                if (ord($filter[intdiv($r, 8)]) & (1 << ($r % 8))) {
-                    $at = $r * $rb + intdiv($shard, 8);
-                    $rows[$at] = chr(ord($rows[$at]) | (1 << ($shard % 8)));
-                }
-            }
-        }
-        $per = $this->globalPageRows($bits, $header['width']);
-        $body = '';
-        for ($p = 0; $p < intdiv($bits, $per); $p++) {
-            $page = substr($rows, $p * $per * $rb, $per * $rb);
-            $body .= $page . pack('V', (int)hexdec(hash('crc32b', $page)));
-        }
-        $header = ['kind' => 'gfx', 'v' => 1, 'field' => $header['field'], 'w' => bin2hex(random_bytes(8))] + $header;
-        $header['sh'] = (object)$header['sh']; // an object, also for shards 0 … n
-        file_put_contents($path, $this->sealHeaderLine(json_encode($header)) . "\n" . $body);
+        \noneDB\Tests\Support\Formats::writeGlobalFieldFile(...func_get_args());
     }
 
     /**
@@ -934,19 +567,7 @@ abstract class noneDBTestCase extends TestCase
      */
     protected function keyIndexOfData(string $dataFile): array
     {
-        $entries = [];
-        $offset = 0;
-        foreach (explode("\n", (string)file_get_contents($dataFile)) as $i => $line) {
-            $record = json_decode($line, true);
-            if (is_array($record) && count($record) === 1 && isset($record['__nonedb_deleted'])) {
-                unset($entries[$record['__nonedb_deleted']]);
-            } elseif (is_array($record) && isset($record['key'])) {
-                $entries[$record['key']] = [$offset, strlen($line)];
-            }
-            $offset += strlen($line) + 1;
-        }
-        ksort($entries);
-        return $entries;
+        return \noneDB\Tests\Support\Formats::keyIndexOfData(...func_get_args());
     }
 
     /**
@@ -965,4 +586,3 @@ abstract class noneDBTestCase extends TestCase
         ]);
     }
 }
-

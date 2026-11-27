@@ -26,7 +26,9 @@ class QueryConsistencyTest extends RegressionTestCase
             ['ref' => 7], ['ref' => '007'], ['ref' => 'Ada'], ['ref' => 1e17], ['ref' => '9223372036854775808'], ['ref' => 0],
             ['ref' => null], ['ref' => [1]],
         ]);
-        $joined = array_map(function ($r) { return $r['f']['v'] ?? null; }, $db->query('lk')->join('fk', 'ref', 'id', 'f')->get());
+        $joined = array_map(function ($r) {
+            return $r['f']['v'] ?? null;
+        }, $db->query('lk')->join('fk', 'ref', 'id', 'f')->get());
         $this->assertSame([
             'int 1', 'int 1', 'int 1',     // 1, "1" and 1.0 are the same key
             'float 1.5', 'float 1.2',      // not truncated to 1
@@ -36,8 +38,12 @@ class QueryConsistencyTest extends RegressionTestCase
             'Ada', 'int 1e17', 'big string', 'minus zero',
             null, null,                     // null and arrays never join
         ], $joined);
-        $this->assertSame($joined, array_map(function ($r) { return $r['f']['v'] ?? null; },
-            $db->query('lk')->join('fk', 'ref', 'id', 'f')->limit(100)->get()), 'same through every path');
+        $this->assertSame($joined, array_map(
+            function ($r) {
+                return $r['f']['v'] ?? null;
+            },
+            $db->query('lk')->join('fk', 'ref', 'id', 'f')->limit(100)->get()
+        ), 'same through every path');
     }
 
     /** @test */
@@ -47,11 +53,15 @@ class QueryConsistencyTest extends RegressionTestCase
         $db = $this->db();
         foreach ([[5, true], [true, 5], [5, 'abc'], ['abc', 5], [50, '10'], ['10', 50], [null, 3, 'x', [1]]] as $i => $values) {
             $name = 'mm' . $i;
-            $db->insert($name, array_map(function ($v) { return ['v' => $v]; }, $values));
+            $db->insert($name, array_map(function ($v) {
+                return ['v' => $v];
+            }, $values));
             $this->assertSame($db->query($name)->min('v'), $db->min($name, 'v'), json_encode($values));
             $this->assertSame($db->query($name)->max('v'), $db->max($name, 'v'), json_encode($values));
             $sorted = array_column($db->sort($db->find($name, 0), 'v'), 'v');
-            $present = array_values(array_filter($sorted, function ($v) { return $v !== null; }));
+            $present = array_values(array_filter($sorted, function ($v) {
+                return $v !== null;
+            }));
             $this->assertSame($present[0], $db->min($name, 'v'));
             $this->assertSame(end($present), $db->max($name, 'v'));
         }
@@ -85,7 +95,9 @@ class QueryConsistencyTest extends RegressionTestCase
     {
         // C-5: without mbstring like() keeps the PCRE /iu path (better than stripos for Ğ/ğ)
         $hook = new \noneDB\Tests\InternalValue('mbstringFn');
-        $hook->setValue(null, function () { return false; });
+        $hook->setValue(null, function () {
+            return false;
+        });
         try {
             $db = $this->db();
             $db->insert('nomb', [['n' => 'Ğüneş'], ['n' => 'ABC']]);
@@ -141,7 +153,7 @@ class QueryConsistencyTest extends RegressionTestCase
         $this->assertSame(['a\\~b'], array_column($db->query('rx')->where(['s' => ['$regex' => 'a\\\\~b']])->get(), 's'));
         $this->assertSame(['a~b'], array_column($db->query('rx')->where(['s' => ['$regex' => '^a~b$']])->get(), 's'));
         // Aggregates read the fields, not the projection
-        $this->assertSame(9.0, $db->query('sm')->select(['n'])->sum('p'));
+        $this->assertSame(9, $db->query('sm')->select(['n'])->sum('p'));
         $this->assertSame(3.0, $db->query('sm')->select(['n'])->avg('p'));
         $this->assertSame(2, $db->query('sm')->select(['n'])->min('p'));
         $this->assertSame(4, $db->query('sm')->except(['p'])->max('p'));

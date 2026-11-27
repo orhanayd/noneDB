@@ -143,7 +143,9 @@ class DeltaLogTest extends RegressionTestCase
     public function aCheckpointOfAnotherDataFileIsNeverUsed(): void
     {
         $db = $this->db(['shardingEnabled' => false]);
-        $db->insert('st', array_map(function ($n) { return ['n' => $n, 'pad' => str_repeat('x', 50)]; }, range(0, 199)));
+        $db->insert('st', array_map(function ($n) {
+            return ['n' => $n, 'pad' => str_repeat('x', 50)];
+        }, range(0, 199)));
         $db->update('st', [['n' => 5], ['set' => ['pad' => 'short']]]);
         $old = file_get_contents($this->ckpt('st'));
         $db->compact('st');
@@ -198,7 +200,9 @@ class DeltaLogTest extends RegressionTestCase
         foreach (['compact:replace', 'compact:replaced', 'checkpoint:written'] as $point) {
             $this->cleanTestDirectory();
             $db = $this->db(['shardingEnabled' => false]);
-            $db->insert('cc', array_map(function ($n) { return ['n' => $n]; }, range(0, 49)));
+            $db->insert('cc', array_map(function ($n) {
+                return ['n' => $n];
+            }, range(0, 49)));
             $db->query('cc')->where(['n' => ['$lt' => 30]])->delete();
             $this->assertSame(20, $db->count('cc'));
             $out = $this->runChild('$db = ' . $this->childDb(['shardingEnabled' => false]) . ';
@@ -225,12 +229,16 @@ class DeltaLogTest extends RegressionTestCase
                 throw new \RuntimeException('injected');
             }
         });
+        $thrown = null;
         try {
-            $db->insert('rb', array_map(function ($n) { return ['n' => $n]; }, range(1, 300)));
-            $this->fail('injected');
+            $db->insert('rb', array_map(function ($n) {
+                return ['n' => $n];
+            }, range(1, 300)));
         } catch (\RuntimeException $e) {
-            $this->assertSame('injected', $e->getMessage());
+            $thrown = $e;
         }
+        $this->assertNotNull($thrown, 'the injected exception reaches the caller');
+        $this->assertSame('injected', $thrown->getMessage());
         $this->setFaultHook(null);
         $this->assertSame($checkpoint, file_get_contents($this->ckpt('rb')), 'nothing past the rollback is checkpointed');
         $this->assertSame([0], array_column($db->find('rb', 0), 'n'));

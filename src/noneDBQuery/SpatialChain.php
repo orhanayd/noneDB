@@ -1,7 +1,9 @@
 <?php
+
 // noneDBQuery: chainable spatial methods
 // Built into noneDB.php by tools/build.php: edit here, never noneDB.php
-trait noneDBQuery_SpatialChain {
+trait noneDBQuery_SpatialChain
+{
     // ==========================================
     // SPATIAL QUERY METHODS
     // ==========================================
@@ -14,7 +16,8 @@ trait noneDBQuery_SpatialChain {
      * @param float $distanceMeters Distance in meters
      * @return self
      */
-    public function withinDistance(string $field, float $lon, float $lat, float $distanceMeters): self {
+    public function withinDistance(string $field, float $lon, float $lat, float $distanceMeters): self
+    {
         $this->spatialFilters[] = ['type' => 'withinDistance', 'field' => $field, 'lon' => $lon, 'lat' => $lat, 'distance' => $distanceMeters];
         return $this;
     }
@@ -28,7 +31,8 @@ trait noneDBQuery_SpatialChain {
      * @param float $maxLat Maximum latitude
      * @return self
      */
-    public function withinBBox(string $field, float $minLon, float $minLat, float $maxLon, float $maxLat): self {
+    public function withinBBox(string $field, float $minLon, float $minLat, float $maxLon, float $maxLat): self
+    {
         $this->spatialFilters[] = ['type' => 'withinBBox', 'field' => $field, 'minLon' => $minLon, 'minLat' => $minLat, 'maxLon' => $maxLon, 'maxLat' => $maxLat];
         return $this;
     }
@@ -41,7 +45,8 @@ trait noneDBQuery_SpatialChain {
      * @param int $k Number of nearest records
      * @return self
      */
-    public function nearest(string $field, float $lon, float $lat, int $k): self {
+    public function nearest(string $field, float $lon, float $lat, int $k): self
+    {
         $this->spatialFilters[] = ['type' => 'nearest', 'field' => $field, 'lon' => $lon, 'lat' => $lat, 'k' => max(0, $k)];
         return $this;
     }
@@ -52,7 +57,8 @@ trait noneDBQuery_SpatialChain {
      * @param array $polygon GeoJSON Polygon geometry
      * @return self
      */
-    public function withinPolygon(string $field, array $polygon): self {
+    public function withinPolygon(string $field, array $polygon): self
+    {
         $this->spatialFilters[] = ['type' => 'withinPolygon', 'field' => $field, 'polygon' => $polygon];
         return $this;
     }
@@ -66,7 +72,8 @@ trait noneDBQuery_SpatialChain {
      * @param float $lat Center latitude
      * @return self
      */
-    public function withDistance(string $field, float $lon, float $lat): self {
+    public function withDistance(string $field, float $lon, float $lat): self
+    {
         $this->distanceConfig = ['field' => $field, 'lon' => $lon, 'lat' => $lat];
         return $this;
     }

@@ -1,15 +1,18 @@
 <?php
+
 // Crash recovery: journal recovery, quarantine of removed bytes, stale temp files, fault points
+
 namespace noneDB\Internal\Recovery;
 
-use function array_filter, array_keys, array_map, array_values, basename, bin2hex, clearstatcache, fclose,
-    fflush, file_exists, filesize, fopen, fread, fseek, fwrite, hash_file, hash_final, hash_init, hash_update,
-    in_array, is_dir, is_file, min, random_bytes, rename, rtrim, strlen, substr, unlink;
+use function array_filter, array_keys, array_map, array_merge, array_values, basename, bin2hex, clearstatcache, fclose,
+fflush, file_exists, filesize, fopen, fread, fseek, fwrite, hash_file, hash_final, hash_init, hash_update,
+in_array, is_dir, is_file, is_int, min, random_bytes, rename, rtrim, strlen, strpos, substr, unlink;
 
 /**
  * @internal
  */
-final class Recovery {
+final class Recovery
+{
     /** @var \noneDB\Internal\Core\Kernel */
     private $k;
     /** @var \noneDB\Internal\Cache\Runtime */
@@ -25,21 +28,24 @@ final class Recovery {
     private $layout;
     private $locks;
     private $recoveryLog;
+    private $secondary;
     private $segments;
     private $shardMeta;
     private $sync;
 
-    public function __construct(\noneDB\Internal\Core\Kernel $k){
+    public function __construct(\noneDB\Internal\Core\Kernel $k)
+    {
         $this->k = $k;
         $this->rt = $k->rt;
-        unset($this->cache, $this->checkpoints, $this->io, $this->layout, $this->locks, $this->recoveryLog, $this->segments, $this->shardMeta, $this->sync);
+        unset($this->cache, $this->checkpoints, $this->io, $this->layout, $this->locks, $this->recoveryLog, $this->secondary, $this->segments, $this->shardMeta, $this->sync);
     }
 
     /**
      * Bind what this service uses: the instance's values and the process-wide ones by reference, the
      * other services by handle (Kernel calls it once every service exists)
      */
-    public function bind(): void {
+    public function bind(): void
+    {
         $this->durable = &$this->k->durable;
         $this->faultHook = &$this->rt->faultHook; // @test
         $this->lockRegistry = &$this->rt->lockRegistry;
@@ -49,20 +55,23 @@ final class Recovery {
     /**
      * A handle to another service, bound on first use
      */
-    public function __get(string $name) {
+    public function __get(string $name)
+    {
         return $this->$name = $this->k->$name;
     }
 
     /**
      * Drop the handles to the kernel and the other services (the instance is gone)
      */
-    public function unbind(): void {
+    public function unbind(): void
+    {
         $this->cache = null;
         $this->checkpoints = null;
         $this->io = null;
         $this->layout = null;
         $this->locks = null;
         $this->recoveryLog = null;
+        $this->secondary = null;
         $this->segments = null;
         $this->shardMeta = null;
         $this->sync = null;
@@ -75,8 +84,9 @@ final class Recovery {
     /**
      * Fault point of the test build: calls the hook a test installed (it may throw or exit)
      */
-    public function fault($point, array $context = []){
-        if($this->faultHook !== null){
+    public function fault($point, array $context = [])
+    {
+        if ($this->faultHook !== null) {
             ($this->faultHook)($point, $context);
         }
     }
@@ -87,25 +97,27 @@ final class Recovery {
      * key indexes are checked against the data (field and spatial indexes follow by themselves), temp
      * files of interrupted atomic writes are removed and the shard counters recounted from the data
      */
-    public function recoverPendingIndexes($dbname, $path){
+    public function recoverPendingIndexes($dbname, $path)
+    {
         $pending = $this->lockRegistry[$path]['flags']['j'] ?? [];
         $known = $this->segments->listSegments($dbname);
-        $segments = isset($pending['*']) ? $known : array_map(function($segment){
+        $segments = isset($pending['*']) ? $known : array_map(function ($segment) {
             return $segment === 'main' ? null : (int)substr($segment, 1);
         }, array_keys($pending));
-        $segments = array_values(array_filter($segments, function($shardId) use ($known){
+        $segments = array_values(array_filter($segments, function ($shardId) use ($known) {
             return in_array($shardId, $known, true);
         }));
-        foreach($segments as $shardId){
-            $this->checkpoints->readJsonlIndex($dbname, $shardId);
+        $covered = []; // segment => the bytes of its complete lines
+        foreach ($segments as $shardId) {
+            $index = $this->checkpoints->readJsonlIndex($dbname, $shardId);
+            $covered[\noneDB\Internal\Storage\Layout::segmentName($shardId)] = $index === null ? 0 : (int)$index['s'];
             $this->cache->evictBetweenSegments();
         }
-        $home = $this->layout->dbHome($dbname);
-        $gen = $this->layout->genDir($dbname);
-        foreach([$home, $home . 'recovery/', $gen, $gen . 'segments/', $gen . 'indexes/', $gen . 'spatial/', $gen . 'buffer/'] as $dir){
-            $this->removeStaleTemp($dir);
+        $this->removeStaleTemps($dbname);
+        if (isset($pending['*'])) {
+            $this->removeUnprovenFiles($dbname, $this->layout->genDir($dbname), $covered);
         }
-        if($this->segments->isSharded($dbname)){
+        if ($this->segments->isSharded($dbname)) {
             // A write may have died between its data and its counters
             $this->shardMeta->recountMeta($dbname);
         }
@@ -114,14 +126,48 @@ final class Recovery {
     }
 
     /**
+     * A full recovery: nothing is known of what the writer left (a rollback that could not finish, a lost state
+     * record). The derived files nothing bears out go, and are made again from the data (STORAGE_FORMAT.md §7.3):
+     *  - the global indexes: one is used on the word of the lock epoch it was written under (§6.5);
+     *  - a segment's checkpoint or index that covers more bytes than the segment has: its lines were cut, and bytes
+     *    written there later could make it fit again.
+     * While one of them can't be removed the database stays unrecovered.
+     * @param array $covered segment name => the bytes of its complete lines
+     * @throws \RuntimeException
+     */
+    private function removeUnprovenFiles($dbname, $gen, array $covered)
+    {
+        $unproven = array_merge(
+            $this->segments->listFilesWithPrefix($gen . 'indexes/', '/\.gfx$/'),
+            $this->segments->listFilesWithPrefix($gen . 'spatial/', '/\.grx$/')
+        );
+        foreach ([$gen . 'segments/' => '/\.kix$/', $gen . 'indexes/' => '/\.fx$/', $gen . 'spatial/' => '/\.rx$/'] as $dir => $kind) {
+            foreach ($this->segments->listFilesWithPrefix($dir, $kind) as $file) {
+                $name = basename($file);
+                $header = $kind === '/\.kix$/' ? \noneDB\Internal\Storage\KeyIndex::readHeader($file) : $this->secondary->readSecondaryHeader($file);
+                if (is_int($header['s'] ?? null) && $header['s'] > ($covered[substr($name, 0, (int)strpos($name, '.'))] ?? 0)) {
+                    $unproven[] = $file;
+                }
+            }
+        }
+        foreach ($unproven as $file) {
+            clearstatcache(true, $file);
+            if (!$this->io->fsUnlink($file) && file_exists($file)) {
+                throw new \RuntimeException("noneDB: database '{$dbname}' could not be recovered: its file " . basename($file) . " can't be removed");
+            }
+        }
+    }
+
+    /**
      * Remove bytes [$from, $to) at the end of a data or buffer file, keeping them in a quarantine file
      * first (exclusive lock). Fails closed: if the bytes can't be stored and verified, nothing is cut
      * and the write that needed the cut is refused.
      * @throws \RuntimeException
      */
-    public function quarantineAndCut($dbname, $shardId, $path, $from, $to, $action = 'cut-tail'){
+    public function quarantineAndCut($dbname, $shardId, $path, $from, $to, $action = 'cut-tail')
+    {
         $quarantine = $this->quarantineBytes($dbname, $shardId, $path, $from, $to);
-        if(!$this->io->fsTruncate($path, $from)){
+        if (!$this->io->fsTruncate($path, $from)) {
             throw new \RuntimeException("noneDB: could not cut the torn end of a file of database '{$dbname}'");
         }
         $this->recoveryLog->logRecoveryEvent($dbname, ['action' => $action, 'id' => $quarantine['id'], 'file' => basename($path),
@@ -136,15 +182,16 @@ final class Recovery {
      * @return array ['id' => string, 'file' => string, 'durable' => true|false|'unknown']
      * @throws \RuntimeException
      */
-    public function quarantineBytes($dbname, $shardId, $path, $from, $to){
+    public function quarantineBytes($dbname, $shardId, $path, $from, $to)
+    {
         $length = $to - $from;
         $seg = $shardId === 'b' ? 'buffer' : \noneDB\Internal\Storage\Layout::segmentName($shardId);
         $src = @fopen($path, 'rb');
-        if($src === false){
+        if ($src === false) {
             throw new \RuntimeException("noneDB: could not read bytes to quarantine in database '{$dbname}'");
         }
         $dir = $this->layout->dbHome($dbname) . 'recovery/';
-        if(!is_dir($dir)){
+        if (!is_dir($dir)) {
             $this->io->fsMkdir($dir);
         }
         $tmp = $dir . 'q.tmp' . bin2hex(random_bytes(4));
@@ -153,20 +200,20 @@ final class Recovery {
         try {
             $this->fault('quarantine:write', ['db' => $dbname, 'path' => $path]); // @test
             $out = @fopen($tmp, 'xb');
-            if($out === false){
+            if ($out === false) {
                 throw new \RuntimeException("noneDB: could not create a quarantine file for database '{$dbname}'");
             }
             $this->io->setPermissions($tmp);
             $hash = hash_init('sha256');
             fseek($src, $from);
             $left = $length;
-            while($left > 0){
+            while ($left > 0) {
                 $chunk = (string)fread($src, min(65536, $left));
-                if($chunk === ''){
+                if ($chunk === '') {
                     throw new \RuntimeException("noneDB: could not read bytes to quarantine in database '{$dbname}'");
                 }
                 hash_update($hash, $chunk);
-                if(fwrite($out, $chunk) !== strlen($chunk)){
+                if (fwrite($out, $chunk) !== strlen($chunk)) {
                     throw new \RuntimeException("noneDB: could not write a quarantine file for database '{$dbname}'");
                 }
                 $left -= strlen($chunk);
@@ -176,9 +223,9 @@ final class Recovery {
             $fileSynced = fflush($out) ? $this->sync->syncHandle($out, $tmp) : false;
             fclose($out);
             $out = null;
-            if($this->durable){
+            if ($this->durable) {
                 $this->sync->noteRequired('file', $fileSynced === true);
-                if($fileSynced !== true){
+                if ($fileSynced !== true) {
                     throw $this->sync->failure('file', $tmp, false);
                 }
             }
@@ -187,26 +234,26 @@ final class Recovery {
             $name = "q.{$id}.bin";
             $target = $dir . $name;
             clearstatcache(true, $target);
-            if(file_exists($target)){
+            if (file_exists($target)) {
                 @unlink($tmp); // the same event again (e.g. the cut didn't happen last time): keep the first copy
                 $fileSynced = null;
-            } elseif(!@rename($tmp, $target)){
+            } elseif (!@rename($tmp, $target)) {
                 throw new \RuntimeException("noneDB: could not publish a quarantine file for database '{$dbname}'");
             }
             $dirSynced = $this->sync->syncDirectory(rtrim($dir, '/'));
-            if($this->durable){
+            if ($this->durable) {
                 // The copy must be durable before the source bytes are cut
                 $this->sync->noteRequired('dir', $dirSynced === true);
-                if($dirSynced !== true){
+                if ($dirSynced !== true) {
                     throw $this->sync->failure('dir', $dir, false);
                 }
             }
-            if(@filesize($target) !== $length || hash_file('sha256', $target) !== $sha){
+            if (@filesize($target) !== $length || hash_file('sha256', $target) !== $sha) {
                 throw new \RuntimeException("noneDB: quarantine file {$name} doesn't match the bytes it should hold");
             }
-            if($fileSynced === false || $dirSynced === false){
+            if ($fileSynced === false || $dirSynced === false) {
                 $durable = false;
-            } elseif($dirSynced === null){
+            } elseif ($dirSynced === null) {
                 $durable = 'unknown';
             } else {
                 $durable = true;
@@ -214,12 +261,26 @@ final class Recovery {
             return ['id' => $id, 'file' => $name, 'durable' => $durable];
         } finally {
             fclose($src);
-            if($out !== null && $out !== false){
+            if ($out !== null && $out !== false) {
                 fclose($out);
             }
-            if(is_file($tmp)){
+            if (is_file($tmp)) {
                 @unlink($tmp);
             }
+        }
+    }
+
+    /**
+     * Remove every temp file of a database (STORAGE_FORMAT.md §2): what a writer that died inside an atomic
+     * replacement left in its directories. The recovery of a journal flag does it, and the undo of a pending
+     * transaction (caller holds the exclusive lock).
+     */
+    public function removeStaleTemps($dbname)
+    {
+        $home = $this->layout->dbHome($dbname);
+        $gen = $this->layout->genDir($dbname);
+        foreach ([$home, $home . 'recovery/', $gen, $gen . 'segments/', $gen . 'indexes/', $gen . 'spatial/', $gen . 'buffer/'] as $dir) {
+            $this->removeStaleTemp($dir);
         }
     }
 
@@ -227,11 +288,12 @@ final class Recovery {
      * Delete temp files ("*.tmp" + 8 hex digits) starting with $prefix: what a writer that died left
      * behind. Exclusive lock only: no other writer can be in the middle of an atomic write.
      */
-    public function removeStaleTemp($prefix){
-        if($this->noWrites > 0){
+    public function removeStaleTemp($prefix)
+    {
+        if ($this->noWrites > 0) {
             return;
         }
-        foreach($this->segments->listFilesWithPrefix($prefix, '/\.tmp[0-9a-f]{8}$/') as $file){
+        foreach ($this->segments->listFilesWithPrefix($prefix, '/\.tmp[0-9a-f]{8}$/') as $file) {
             @unlink($file);
         }
     }

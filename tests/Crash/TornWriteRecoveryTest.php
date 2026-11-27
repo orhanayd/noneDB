@@ -70,6 +70,7 @@ class TornWriteRecoveryTest extends RegressionTestCase
     /** @test */
     public function sameProcessWriterNoticesFileChangedBehindItsCache(): void
     {
+        $this->withoutCacheCheck('changes the data file behind the process\'s cached index');
         // Something that isn't noneDB appended a line: the generation didn't change, the cached index is
         // stale. The writer notices (the size its append finds), writes nothing and drops the index; the
         // next operation rebuilds it from the data (a torn tail alone is cut and the write goes on).
@@ -142,7 +143,9 @@ class TornWriteRecoveryTest extends RegressionTestCase
     public function tornTailOnAShardIsCutBeforeTheNextAppend(): void
     {
         $db = $this->db(['shardSize' => 5]);
-        $db->insert('tsh', array_map(function ($n) { return ['v' => $n]; }, range(0, 6)));
+        $db->insert('tsh', array_map(function ($n) {
+            return ['v' => $n];
+        }, range(0, 6)));
         clearstatcache();
         $offset = filesize($this->dataFile('tsh', 1));
         file_put_contents($this->dataFile('tsh', 1), '{"v":"half', FILE_APPEND);
@@ -250,8 +253,11 @@ class TornWriteRecoveryTest extends RegressionTestCase
         // secondary indexes cover at most the data before the line
         clearstatcache();
         $this->assertLessThanOrEqual(filesize($this->dataFile('sec')), $this->readKeyIndexFile($this->dbPath('sec', 'kix'))['header']['s']);
-        file_put_contents($this->dataFile('sec'),
-            '{"c":"x","loc":{"type":"Point","coordinates":[2,2]},"key":1}' . "\n", FILE_APPEND);
+        file_put_contents(
+            $this->dataFile('sec'),
+            '{"c":"x","loc":{"type":"Point","coordinates":[2,2]},"key":1}' . "\n",
+            FILE_APPEND
+        );
 
         $db = $this->freshDb(['shardingEnabled' => false]);
         $this->assertSame([0, 1], array_column($db->find('sec', ['c' => 'x']), 'key'));
@@ -295,6 +301,93 @@ class TornWriteRecoveryTest extends RegressionTestCase
         // segment buffer = a buffer file
         $this->assertSame('q.buffer.' . $offset . '.10.' . hash('sha256', '{"v":"half') . '.bin', basename($this->quarantineFiles('btorn')[0]));
         $this->assertSame(['cut-tail'], array_column($db->getRecoveryLog('btorn'), 'action'));
+    }
+
+    /**
+     * @test A process that buffers remembers where its last append ended and takes no look at the file while nobody
+     * else wrote the database. Another process may have flushed that buffer and died in the middle of a line of a new
+     * one, which happens to be as long as the one remembered. That process's writes moved the lock generation: the
+     * remembered end is dropped, the file is looked at, and the torn line is cut before the next record goes in.
+     */
+    public function aTornBufferOfAnotherProcessIsCutEvenWhenItIsAsLongAsTheOneRemembered(): void
+    {
+        if (!function_exists('proc_open') || !function_exists('posix_kill')) {
+            $this->markTestSkipped('needs proc_open and POSIX signals');
+        }
+        $config = ['bufferEnabled' => true, 'shardingEnabled' => false];
+        $db = $this->db($config);
+        $this->assertSame(['n' => 1], $db->insert('bsame', ['v' => 'one']));
+        $buffer = $this->dbPath('bsame', 'buffer');
+        clearstatcache();
+        $length = filesize($buffer);
+        $this->assertGreaterThan(0, $length);
+        // Another process: its read flushes the buffer, then it buffers a longer record and is killed
+        $script = $this->childScript('$db = ' . $this->childDb($config) . ';
+            echo json_encode(array_column($db->find("bsame", 0), "v"));
+            $db->insert("bsame", ["v" => str_repeat("x", 300)]);
+            posix_kill(getmypid(), SIGKILL);');
+        $proc = proc_open([PHP_BINARY, $script], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
+        $this->assertSame('["one"]', stream_get_contents($pipes[1]));
+        $this->assertSame('', stream_get_contents($pipes[2]));
+        proc_close($proc);
+        clearstatcache();
+        $this->assertGreaterThan($length, filesize($buffer), 'the record the other process buffered');
+        // ... as if it had died in the middle of that line, exactly as far in as this process's buffer went
+        $bytes = (string)file_get_contents($buffer);
+        file_put_contents($buffer, substr($bytes, 0, $length));
+        $torn = substr($bytes, 0, $length);
+        $this->assertStringNotContainsString("\n", $torn);
+
+        $this->assertSame(['n' => 1], $db->insert('bsame', ['v' => 'two']));
+        $db->flush('bsame');
+        $this->assertSame(['one', 'two'], $this->values($db, 'bsame'));
+        $this->assertSame([0, 1], array_column($db->find('bsame', 0), 'key'));
+        $this->assertCount(1, $this->quarantineFiles('bsame'));
+        $this->assertSame($torn, file_get_contents($this->quarantineFiles('bsame')[0]));
+        $this->assertTrue($db->checkIntegrity('bsame')['ok']);
+    }
+
+    /**
+     * @test The same when this process has flushed its buffer itself: it remembers that the buffer is gone (it ends
+     * at 0) and holds no count of it any more. Another process then buffers a record and dies in the middle of its
+     * line. Its write moved the lock generation: the remembered end goes with everything else that write made
+     * stale, the file is looked at, and the torn line is cut before the next record goes in.
+     */
+    public function aTornBufferOfAnotherProcessIsCutAfterThisProcessFlushedItsOwn(): void
+    {
+        if (!function_exists('proc_open') || !function_exists('posix_kill')) {
+            $this->markTestSkipped('needs proc_open and POSIX signals');
+        }
+        $config = ['bufferEnabled' => true, 'shardingEnabled' => false];
+        $db = $this->db($config);
+        $this->assertSame(['n' => 1], $db->insert('bgone', ['v' => 'one']));
+        $db->flush('bgone');
+        $buffer = $this->dbPath('bgone', 'buffer');
+        clearstatcache();
+        $this->assertFileDoesNotExist($buffer, 'this process flushed its buffer');
+        // Another process buffers a record and is killed: nothing of it runs at its end
+        $script = $this->childScript('$db = ' . $this->childDb($config) . ';
+            $db->insert("bgone", ["v" => str_repeat("x", 300)]);
+            echo "buffered";
+            posix_kill(getmypid(), SIGKILL);');
+        $proc = proc_open([PHP_BINARY, $script], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
+        $this->assertSame('buffered', stream_get_contents($pipes[1]));
+        $this->assertSame('', stream_get_contents($pipes[2]));
+        proc_close($proc);
+        clearstatcache();
+        $this->assertFileExists($buffer);
+        // ... as if it had died in the middle of that line
+        $torn = substr((string)file_get_contents($buffer), 0, 150);
+        $this->assertStringNotContainsString("\n", $torn);
+        file_put_contents($buffer, $torn);
+
+        $this->assertSame(['n' => 1], $db->insert('bgone', ['v' => 'two']));
+        $db->flush('bgone');
+        $this->assertSame(['one', 'two'], $this->values($db, 'bgone'));
+        $this->assertSame([0, 1], array_column($db->find('bgone', 0), 'key'));
+        $this->assertCount(1, $this->quarantineFiles('bgone'));
+        $this->assertSame($torn, file_get_contents($this->quarantineFiles('bgone')[0]));
+        $this->assertTrue($db->checkIntegrity('bgone')['ok']);
     }
 
     /** @test */
@@ -497,7 +590,9 @@ class TornWriteRecoveryTest extends RegressionTestCase
     public function aCheckpointThatAnnouncesAnImpossibleBodyIsNotRead(): void
     {
         $db = $this->db(['shardingEnabled' => false]);
-        $db->insert('sz', array_map(function ($i) { return ['n' => $i]; }, range(0, 199)));
+        $db->insert('sz', array_map(function ($i) {
+            return ['n' => $i];
+        }, range(0, 199)));
         $path = $this->dbPath('sz', 'kix');
         $intact = (string)file_get_contents($path);
         foreach ([PHP_INT_MAX, 1 << 62, 1 << 45, 1 << 40, 5000000000] as $slots) {

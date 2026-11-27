@@ -82,7 +82,9 @@ class FileSecurityTest extends RegressionTestCase
     /** Everything noneDB writes in a store: records, indexes, buffer, recovery log and quarantine, store log */
     private function exercise(\noneDB $db): void
     {
-        $db->insert('u', array_map(function ($n) { return ['n' => $n, 'c' => 'c' . ($n % 2), 'loc' => ['type' => 'Point', 'coordinates' => [$n, $n]]]; }, range(0, 9)));
+        $db->insert('u', array_map(function ($n) {
+            return ['n' => $n, 'c' => 'c' . ($n % 2), 'loc' => ['type' => 'Point', 'coordinates' => [$n, $n]]];
+        }, range(0, 9)));
         $db->createFieldIndex('u', 'c');
         $db->createSpatialIndex('u', 'loc');
         $db->delete('u', ['n' => 3]);
@@ -137,8 +139,10 @@ class FileSecurityTest extends RegressionTestCase
         }
         foreach ([[0600, 0700], [0644, 0755], ['0640', '0750'], ['640', '750'], [0660, 0770]] as [$file, $dir]) {
             $db = $this->db(['filePermissions' => $file, 'directoryPermissions' => $dir]);
-            $this->assertSame([is_string($file) ? octdec($file) : $file, is_string($dir) ? octdec($dir) : $dir],
-                [Testing::getOf($db, 'filePermissions'), Testing::getOf($db, 'directoryPermissions')]);
+            $this->assertSame(
+                [is_string($file) ? octdec($file) : $file, is_string($dir) ? octdec($dir) : $dir],
+                [Testing::getOf($db, 'filePermissions'), Testing::getOf($db, 'directoryPermissions')]
+            );
         }
     }
 
@@ -182,11 +186,21 @@ class FileSecurityTest extends RegressionTestCase
         \noneDB::clearStaticCache();
         $before = $this->modes($elsewhere) + ['bytes' => md5(serialize(array_map('md5_file', glob($elsewhere . '/generations/*/segments/*'))))];
         $db = $this->db();
-        foreach (['find' => function () use ($db) { $db->find('u', 0); },
-                  'insert' => function () use ($db) { $db->insert('u', ['v' => 3]); },
-                  'count' => function () use ($db) { $db->count('u'); },
-                  'a missing database' => function () use ($db) { $db->find('missing', 0); },
-                  'a new database' => function () use ($db) { $db->insert('new', ['v' => 1]); }] as $case => $fn) {
+        foreach (['find' => function () use ($db) {
+            $db->find('u', 0);
+        },
+                  'insert' => function () use ($db) {
+                      $db->insert('u', ['v' => 3]);
+                  },
+                  'count' => function () use ($db) {
+                      $db->count('u');
+                  },
+                  'a missing database' => function () use ($db) {
+                      $db->find('missing', 0);
+                  },
+                  'a new database' => function () use ($db) {
+                      $db->insert('new', ['v' => 1]);
+                  }] as $case => $fn) {
             $this->assertSame(\noneDB::UNSUPPORTED_FORMAT, $this->code($fn), $case);
         }
         $after = $this->modes($elsewhere) + ['bytes' => md5(serialize(array_map('md5_file', glob($elsewhere . '/generations/*/segments/*'))))];
@@ -199,7 +213,9 @@ class FileSecurityTest extends RegressionTestCase
         file_put_contents($home, 'x');
         \noneDB::clearStaticCache();
         $db = $this->db();
-        $this->assertSame(\noneDB::UNSUPPORTED_FORMAT, $this->code(function () use ($db) { $db->find('u', 0); }));
+        $this->assertSame(\noneDB::UNSUPPORTED_FORMAT, $this->code(function () use ($db) {
+            $db->find('u', 0);
+        }));
         $this->assertSame(['w'], $db->getDBs());
     }
 
@@ -220,10 +236,20 @@ class FileSecurityTest extends RegressionTestCase
             json_encode($db->getDurability()), json_encode($db->checkIntegrity('u'))];
         $messages = [];
         $failing = [
-            function () { (new \noneDB(['secretKey' => 'another-secret-key-77', 'dbDir' => $this->testDbDir]))->find('u', 0); },
-            function () { $this->db(['secretKey' => 'your_key']); },
-            function () { file_put_contents($this->dbPath('u', 'current'), 'x'); \noneDB::clearStaticCache(); $this->db()->find('u', 0); },
-            function () { $this->db()->restore($this->testDbDir, 'u'); },
+            function () {
+                (new \noneDB(['secretKey' => 'another-secret-key-77', 'dbDir' => $this->testDbDir]))->find('u', 0);
+            },
+            function () {
+                $this->db(['secretKey' => 'your_key']);
+            },
+            function () {
+                file_put_contents($this->dbPath('u', 'current'), 'x');
+                \noneDB::clearStaticCache();
+                $this->db()->find('u', 0);
+            },
+            function () {
+                $this->db()->restore($this->testDbDir, 'u');
+            },
         ];
         foreach ($failing as $fn) {
             try {
@@ -238,7 +264,11 @@ class FileSecurityTest extends RegressionTestCase
             $this->assertStringNotContainsString('another-secret-key-77', (string)$text, "text $i");
             $this->assertStringNotContainsString($value, (string)$text, "text $i");
         }
-        $this->assertNotEmpty(array_filter(array_map(function ($l) { return json_decode($l, true)['action'] ?? null; },
-            explode("\n", trim($texts[0])))), 'events were logged');
+        $this->assertNotEmpty(array_filter(array_map(
+            function ($l) {
+                return json_decode($l, true)['action'] ?? null;
+            },
+            explode("\n", trim($texts[0]))
+        )), 'events were logged');
     }
 }

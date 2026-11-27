@@ -159,7 +159,9 @@ class OperationsToolsTest extends RegressionTestCase
             }
             $sizes = $this->nonEmptyFileSizes('fl');
             $this->assertArrayHasKey('generations/1/segments/main.jsonl', $sizes, 'set up');
-            $this->setStatic('flushFn', function ($handle, string $path) { return false; });
+            $this->setStatic('flushFn', function ($handle, string $path) {
+                return false;
+            });
             try {
                 $db->insert('fl', ['v' => 'b']);
                 $this->fail('a failed fflush() must fail the write (an I/O failure: RuntimeException)');
@@ -173,7 +175,9 @@ class OperationsToolsTest extends RegressionTestCase
 
             // The bytes can't be cut back (by the append, nor by the rollback): the outcome is reported as
             // unknown, never as a plain failure that leaves them to be read as a record
-            $this->setStatic('flushFn', function ($handle, string $path) { return false; });
+            $this->setStatic('flushFn', function ($handle, string $path) {
+                return false;
+            });
             $this->setFaultHook(function ($point) {
                 if ($point === 'append:undo' || $point === 'rollback:truncate') {
                     throw new \RuntimeException('disk gone');
@@ -276,8 +280,13 @@ class OperationsToolsTest extends RegressionTestCase
         $this->assertSame([['main', $size, 9]], $report['badLines']);
         $this->assertSame([['segment' => 'main', 'offset' => $size + 9, 'length' => 6]], $report['tornTail']);
         $this->assertSame([3, 2], [$report['lines'], $report['records']], 'complete lines: 2 records and the damaged one');
-        $this->assertSame([['main', 'field c']], array_map(function ($m) { return [$m['segment'], $m['index']]; }, $report['indexMismatches']),
-            'only the field index disagrees: the key index replays the data');
+        $this->assertSame(
+            [['main', 'field c']],
+            array_map(function ($m) {
+                return [$m['segment'], $m['index']];
+            }, $report['indexMismatches']),
+            'only the field index disagrees: the key index replays the data'
+        );
         $this->assertSame(1, $report['bufferedRecords']);
         $this->assertFalse($report['pendingRecovery']);
         $this->assertSame([], $report['quarantineFiles']);
@@ -298,7 +307,9 @@ class OperationsToolsTest extends RegressionTestCase
         // A-6: a switch to shards that died after its commit point left the old data forever (double size). The
         // commit point is PUBLISH: CURRENT names the new generation (STORAGE_FORMAT.md §5.2)
         $db = $this->db(['shardSize' => 4]);
-        $db->insert('a6', array_map(function ($n) { return ['n' => $n]; }, range(0, 2)));
+        $db->insert('a6', array_map(function ($n) {
+            return ['n' => $n];
+        }, range(0, 2)));
         $old = $this->dbPath('a6', 'data');
         $this->assertStringContainsString('/generations/1/', $old, 'set up');
         \noneDB::clearStaticCache();
@@ -330,7 +341,9 @@ class OperationsToolsTest extends RegressionTestCase
         $this->assertSame(1, $result['databases']);
         $this->assertSame(1, $result['flushed']);
         $this->assertSame([], glob(dirname($buffer) . '/*'));
-        $this->assertSame([[1, 0], [2, 1]], array_map(function ($r) { return [$r['v'], $r['key']]; }, $this->db()->find('a8', 0)));
+        $this->assertSame([[1, 0], [2, 1]], array_map(function ($r) {
+            return [$r['v'], $r['key']];
+        }, $this->db()->find('a8', 0)));
     }
 
     /** @test */
@@ -387,7 +400,9 @@ class OperationsToolsTest extends RegressionTestCase
         $this->assertSame([1], array_column($db->find('rr', 0), 'v'));
 
         // Gives up: an index must be written (inserts only append, the key index is a checkpoint)
-        $this->setStatic('renameFn', function () { return false; });
+        $this->setStatic('renameFn', function () {
+            return false;
+        });
         try {
             $db->createFieldIndex('rr', 'v');
             $this->fail('gives up');

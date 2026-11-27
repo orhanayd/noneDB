@@ -89,8 +89,11 @@ class UpdateTest extends noneDBTestCase
         $this->assertCount(1, $result);
         $record = $result[0];
         ksort($record); // field order is not specified
-        $this->assertSame(['age' => 25, 'email' => 'john@test.com', 'key' => 0, 'phone' => '555-1234', 'username' => 'john'], $record,
-            'a new field is added to the stored record');
+        $this->assertSame(
+            ['age' => 25, 'email' => 'john@test.com', 'key' => 0, 'phone' => '555-1234', 'username' => 'john'],
+            $record,
+            'a new field is added to the stored record'
+        );
     }
 
     /**
@@ -146,7 +149,9 @@ class UpdateTest extends noneDBTestCase
 
         $found = $this->noneDB->find($this->testDbName, ['key' => 0]);
         $this->assertTrue($found[0]['updated']);
-        $this->assertSame([true, null, null], array_map(function ($r) { return $r['updated'] ?? null; }, $this->all()));
+        $this->assertSame([true, null, null], array_map(function ($r) {
+            return $r['updated'] ?? null;
+        }, $this->all()));
     }
 
     /**
@@ -162,7 +167,9 @@ class UpdateTest extends noneDBTestCase
         $result = $this->noneDB->update($this->testDbName, $update);
 
         $this->assertSame(['n' => 2], $result);
-        $this->assertSame([true, null, true], array_map(function ($r) { return $r['marked'] ?? null; }, $this->all()));
+        $this->assertSame([true, null, true], array_map(function ($r) {
+            return $r['marked'] ?? null;
+        }, $this->all()));
     }
 
     /**
@@ -219,7 +226,7 @@ class UpdateTest extends noneDBTestCase
 
         $result = $this->noneDB->update($this->testDbName, $update);
 
-        $this->assertSame(['n' => 0, 'error' => 'Please check your update parameters'], $result);
+        $this->assertSame(['n' => 0, 'error' => "unknown update operator 'values'"], $result);
         $this->assertSame($this->original(), $this->all());
     }
 

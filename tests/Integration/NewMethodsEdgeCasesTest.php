@@ -299,7 +299,9 @@ class NewMethodsEdgeCasesTest extends noneDBTestCase
             ->get();
 
         // Should get top 2 cities by count
-        $this->assertSame([['Istanbul', 3], ['Ankara', 2]], array_map(function ($g) { return [$g['_group'], $g['_count']]; }, $results));
+        $this->assertSame([['Istanbul', 3], ['Ankara', 2]], array_map(function ($g) {
+            return [$g['_group'], $g['_count']];
+        }, $results));
     }
 
     /**
@@ -314,7 +316,9 @@ class NewMethodsEdgeCasesTest extends noneDBTestCase
             ->get();
 
         // Skip Istanbul (first), get Ankara and Izmir
-        $this->assertSame([['Ankara', 2], ['Izmir', 1]], array_map(function ($g) { return [$g['_group'], $g['_count']]; }, $results));
+        $this->assertSame([['Ankara', 2], ['Izmir', 1]], array_map(function ($g) {
+            return [$g['_group'], $g['_count']];
+        }, $results));
     }
 
     /**
@@ -413,7 +417,9 @@ class NewMethodsEdgeCasesTest extends noneDBTestCase
 
         // QUERY.md: _group, _count and _items select parts of each group row: only those two
         $rows = array_map([$this, 'normalized'], $results);
-        usort($rows, function ($a, $b) { return strcmp($a['_group'], $b['_group']); });
+        usort($rows, function ($a, $b) {
+            return strcmp($a['_group'], $b['_group']);
+        });
         $this->assertSame([
             ['_count' => 2, '_group' => 'Ankara'],
             ['_count' => 3, '_group' => 'Istanbul'],
@@ -490,7 +496,7 @@ class NewMethodsEdgeCasesTest extends noneDBTestCase
             ->sum('score');
 
         // Eve(22)=80, Frank(40)=70; the builder's sum() is a float
-        $this->assertSame(150.0, $sum);
+        $this->assertSame(150, $sum);
     }
 
     /**
@@ -692,7 +698,9 @@ class NewMethodsEdgeCasesTest extends noneDBTestCase
 
         // IT: count=3, avg=80. HR: count=2, avg=80. Both pass.
         // Sales: count=1, fails count condition
-        $this->assertSame([['IT', 3], ['HR', 2]], array_map(function ($g) { return [$g['_group'], $g['_count']]; }, $results));
+        $this->assertSame([['IT', 3], ['HR', 2]], array_map(function ($g) {
+            return [$g['_group'], $g['_count']];
+        }, $results));
         // a stricter average drops both
         $this->assertSame([], $this->noneDB->query($this->testDbName)->groupBy('department')->having('count', '>=', 2)->having('avg:score', '>', 80)->get());
     }
@@ -822,8 +830,12 @@ class NewMethodsEdgeCasesTest extends noneDBTestCase
         $nullRecord = $results[6];
         $this->assertArrayHasKey('departments', $nullRecord);
         $this->assertNull($nullRecord['departments']); // null key should result in null join
-        $this->assertSame(['IT Dept', null, 'IT Dept', null, 'IT Dept', null, null],
-            array_map(function ($r) { return $r['departments']['name'] ?? null; }, $results));
+        $this->assertSame(
+            ['IT Dept', null, 'IT Dept', null, 'IT Dept', null, null],
+            array_map(function ($r) {
+                return $r['departments']['name'] ?? null;
+            }, $results)
+        );
     }
 
     /**
@@ -893,7 +905,9 @@ class NewMethodsEdgeCasesTest extends noneDBTestCase
         // QUERY.md: true matches only true and false only false
         $this->assertSame(
             ['Active', 'Active', 'Inactive', 'Active', 'Active', 'Inactive', 'Active'],
-            array_map(function ($r) { return $r['statuses']['label'] ?? null; }, $results)
+            array_map(function ($r) {
+                return $r['statuses']['label'] ?? null;
+            }, $results)
         );
         $this->assertSame('BoolDept', $results[6]['name']);
     }
@@ -914,8 +928,12 @@ class NewMethodsEdgeCasesTest extends noneDBTestCase
             ->get();
 
         // IT records match IT Dept; HR/Sales match nothing
-        $this->assertSame(['IT Dept', null, 'IT Dept', null, 'IT Dept', null],
-            array_map(function ($r) { return $r['departments']['name'] ?? null; }, $results));
+        $this->assertSame(
+            ['IT Dept', null, 'IT Dept', null, 'IT Dept', null],
+            array_map(function ($r) {
+                return $r['departments']['name'] ?? null;
+            }, $results)
+        );
 
         // a local null doesn't join the foreign null (null matches nothing)
         $this->noneDB->insert($this->testDbName, ['name' => 'NullDept', 'department' => null]);

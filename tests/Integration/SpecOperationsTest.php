@@ -745,9 +745,15 @@ class SpecOperationsTest extends RegressionTestCase
         $db->insert('busy', ['v' => 1]);
         $before = $this->directorySnapshot();
         $this->holdLock($this->dbPath('busy', 'lock'), LOCK_EX, 5);
-        foreach (['find' => function () use ($db) { $db->find('busy', 0); },
-                  'insert' => function () use ($db) { $db->insert('busy', ['v' => 2]); },
-                  'count' => function () use ($db) { $db->count('busy'); }] as $label => $operation) {
+        foreach (['find' => function () use ($db) {
+            $db->find('busy', 0);
+        },
+                  'insert' => function () use ($db) {
+                      $db->insert('busy', ['v' => 2]);
+                  },
+                  'count' => function () use ($db) {
+                      $db->count('busy');
+                  }] as $label => $operation) {
             $start = microtime(true);
             try {
                 $operation();
@@ -776,8 +782,12 @@ class SpecOperationsTest extends RegressionTestCase
         $steps = $this->locked($db, 'up', false, function () use ($db, $lock) {
             $this->holdLock($lock, LOCK_SH, 5); // another reader
             $steps = [];
-            foreach (['insert' => function () use ($db) { $db->insert('up', ['v' => 2]); },
-                      'find' => function () use ($db) { $db->find('up', 0); }] as $label => $operation) {
+            foreach (['insert' => function () use ($db) {
+                $db->insert('up', ['v' => 2]);
+            },
+                      'find' => function () use ($db) {
+                          $db->find('up', 0);
+                      }] as $label => $operation) {
                 try {
                     $operation();
                     $steps[] = $label . ' ran';
@@ -882,6 +892,57 @@ class SpecOperationsTest extends RegressionTestCase
         $this->assertSame(['ann', 'bob'], array_column($db->find('users', 0), 'name'));
     }
 
+    /**
+     * @test docs/QUERY.md join(): the databases are read under one snapshot; docs/CONFIGURATION.md `bufferEnabled`: a
+     * read sees what the write buffer holds. A record that another process buffers after the join has looked at its
+     * database alone, and before the join holds its locks, is in the buffer when the snapshot is taken: the join
+     * starts again (a flush needs the exclusive lock) and reads it.
+     */
+    public function aJoinReadsWhatAnotherProcessBufferedWhileItTookItsSnapshot(): void
+    {
+        $config = ['shardingEnabled' => false, 'bufferEnabled' => true];
+        $db = $this->db($config);
+        $db->insert('jorders', [['user' => 0, 'item' => 'a'], ['user' => 1, 'item' => 'b'], ['user' => 2, 'item' => 'c']]);
+        $db->insert('jusers', [['name' => 'ann'], ['name' => 'bob']]);
+        $db->flush('jorders');
+        $db->flush('jusers');
+        $this->assertSame([0, 1], array_column($db->find('jusers', 0), 'key'));
+        // The join looks at each database alone first (in the order of their lock files), then takes both locks.
+        // When its second look ends, another process buffers a record of the database it looked at first
+        $looked = [];
+        $child = null;
+        \noneDB\Tests\Support\Testing::set('sessionHook', function ($at, $dbname) use (&$looked, &$child, $config) {
+            if ($at !== 'end' || count($looked) >= 2) {
+                return;
+            }
+            $looked[] = $dbname;
+            if (count($looked) === 2) {
+                $record = $looked[0] === 'jusers' ? ['name' => 'carl'] : ['user' => 1, 'item' => 'd'];
+                $child = $this->runChild('$db = ' . $this->childDb($config) . ';
+                    echo json_encode($db->insert(' . var_export($looked[0], true) . ', ' . var_export($record, true) . '));');
+            }
+        });
+        try {
+            $joined = $db->query('jorders')->join('jusers', 'user', 'key')->get();
+        } finally {
+            \noneDB\Tests\Support\Testing::set('sessionHook', null);
+        }
+        sort($looked);
+        $this->assertSame(['jorders', 'jusers'], $looked, 'the two looks of the join were its first sessions');
+        $this->assertSame('{"n":1}', $child, 'the other process buffered its record');
+        // Expected (docs/QUERY.md join()): each order with the user whose key is its "user", null without one
+        $carl = $db->find('jusers', ['name' => 'carl']);
+        $users = [0 => 'ann', 1 => 'bob'] + ($carl === [] ? [] : [2 => 'carl']);
+        $orders = array_merge([[0, 'a'], [1, 'b'], [2, 'c']], $carl === [] ? [[1, 'd']] : []);
+        $expected = [];
+        foreach ($orders as [$user, $item]) {
+            $expected[] = [$item, $users[$user] ?? null];
+        }
+        $this->assertSame($expected, array_map(function ($row) {
+            return [$row['item'], $row['jusers']['name'] ?? null];
+        }, $joined), 'the join holds the buffered record');
+    }
+
     /** @test a join of a database with itself (one lock) */
     public function selfJoinWorks(): void
     {
@@ -905,14 +966,30 @@ class SpecOperationsTest extends RegressionTestCase
     {
         $db = $this->db(['shardingEnabled' => false]);
         $calls = [
-            'createDB(null)' => function () use ($db) { $db->createDB(null); },
-            'createDB(1.5)' => function () use ($db) { $db->createDB(1.5); },
-            'insert([])' => function () use ($db) { $db->insert(['users'], ['v' => 1]); },
-            'find(true)' => function () use ($db) { $db->find(true, 0); },
-            'dropDB(object)' => function () use ($db) { $db->dropDB(new \stdClass()); },
-            'getDBs([])' => function () use ($db) { $db->getDBs(['users']); },
-            'getDBs(null)' => function () use ($db) { $db->getDBs(null); },
-            'checkIntegrity(2.0)' => function () use ($db) { $db->checkIntegrity(2.0); },
+            'createDB(null)' => function () use ($db) {
+                $db->createDB(null);
+            },
+            'createDB(1.5)' => function () use ($db) {
+                $db->createDB(1.5);
+            },
+            'insert([])' => function () use ($db) {
+                $db->insert(['users'], ['v' => 1]);
+            },
+            'find(true)' => function () use ($db) {
+                $db->find(true, 0);
+            },
+            'dropDB(object)' => function () use ($db) {
+                $db->dropDB(new \stdClass());
+            },
+            'getDBs([])' => function () use ($db) {
+                $db->getDBs(['users']);
+            },
+            'getDBs(null)' => function () use ($db) {
+                $db->getDBs(null);
+            },
+            'checkIntegrity(2.0)' => function () use ($db) {
+                $db->checkIntegrity(2.0);
+            },
         ];
         foreach ($calls as $label => $call) {
             try {
@@ -1064,7 +1141,9 @@ class SpecOperationsTest extends RegressionTestCase
         $mine = $this->db(['shardSize' => 4]);
         $other = new \noneDB(['secretKey' => 'another-key-0123456789', 'dbDir' => $this->testDbDir, 'shardSize' => 4]);
         $mine->insert('plain', ['v' => str_repeat('x', 2000)]);
-        $mine->insert('sharded', array_map(function ($n) { return ['n' => $n, 'pad' => str_repeat('y', 300)]; }, range(0, 9)));
+        $mine->insert('sharded', array_map(function ($n) {
+            return ['n' => $n, 'pad' => str_repeat('y', 300)];
+        }, range(0, 9)));
         // A second key of the same store is registered first (STORAGE_FORMAT.md 3.2, 9.3)
         $this->assertTrue(\noneDB::registerKey($this->testDbDir, self::SECRET, 'another-key-0123456789')['success']);
         $other->insert('theirs', ['v' => 1]);
@@ -1073,7 +1152,11 @@ class SpecOperationsTest extends RegressionTestCase
         $names = $mine->getDBs(false);
         sort($names);
         $this->assertSame(['plain', 'sharded'], $names);
-        $this->assertSame(['plain', 'theirs'], (function () use ($other) { $n = $other->getDBs(false); sort($n); return $n; })());
+        $this->assertSame(['plain', 'theirs'], (function () use ($other) {
+            $n = $other->getDBs(false);
+            sort($n);
+            return $n;
+        })());
 
         // Size of the sharded database: every shard file, converted like docs/API.md says ("2,5 KB")
         $bytes = 0;
@@ -1086,7 +1169,9 @@ class SpecOperationsTest extends RegressionTestCase
         $this->assertSame(['name', 'createdTime', 'size'], array_keys($info));
         $this->assertSame($expectedSize, $info['size']);
         $withInfo = $mine->getDBs(true);
-        usort($withInfo, function ($a, $b) { return strcmp($a['name'], $b['name']); });
+        usort($withInfo, function ($a, $b) {
+            return strcmp($a['name'], $b['name']);
+        });
         $this->assertSame(['plain', 'sharded'], array_column($withInfo, 'name'));
         $this->assertSame($expectedSize, $withInfo[1]['size']);
         $this->assertSame(str_replace('.', ',', (string)round(filesize($this->dbPath('plain', 'data')) / 1024, 2)) . ' KB', $withInfo[0]['size']);
@@ -1112,17 +1197,24 @@ class SpecOperationsTest extends RegressionTestCase
         $db->delete('top', ['key' => 2]);
         $this->assertSame(['sharded' => false, 'shards' => 0, 'totalRecords' => 2, 'shardSize' => 4, 'nextKey' => 3], $db->getShardInfo('top'));
 
-        $db->insert('big', array_map(function ($n) { return ['n' => $n]; }, range(0, 9))); // keys 0-9, shards 0-2
+        $db->insert('big', array_map(function ($n) {
+            return ['n' => $n];
+        }, range(0, 9))); // keys 0-9, shards 0-2
         $db->delete('big', ['n' => 5]);
         $db->delete('big', ['n' => 6]);
-        $this->assertSame(['sharded' => true, 'shards' => 3, 'totalRecords' => 8, 'deletedCount' => 2, 'shardSize' => 4, 'nextKey' => 10],
-            $db->getShardInfo('big'));
+        $this->assertSame(
+            ['sharded' => true, 'shards' => 3, 'totalRecords' => 8, 'deletedCount' => 2, 'shardSize' => 4, 'nextKey' => 10],
+            $db->getShardInfo('big')
+        );
         // Every database keeps the size it was created with when the setting changes (STORAGE_FORMAT.md §4.1)
         $this->assertSame(4, $this->db(['shardSize' => 100])->getShardInfo('big')['shardSize']);
         $this->assertSame(4, $this->db(['shardSize' => 100])->getShardInfo('small')['shardSize']);
         $this->db(['shardSize' => 100])->insert('small', [['n' => 4], ['n' => 5]]); // key 4: the fifth key reaches 4
-        $this->assertSame(['sharded' => true, 'shards' => 2, 'totalRecords' => 4, 'deletedCount' => 0, 'shardSize' => 4, 'nextKey' => 5],
-            $this->db(['shardSize' => 100])->getShardInfo('small'), 'sharded at its own size, not the setting');
+        $this->assertSame(
+            ['sharded' => true, 'shards' => 2, 'totalRecords' => 4, 'deletedCount' => 0, 'shardSize' => 4, 'nextKey' => 5],
+            $this->db(['shardSize' => 100])->getShardInfo('small'),
+            'sharded at its own size, not the setting'
+        );
         $this->db(['shardSize' => 100])->insert('fresh', ['n' => 1]);
         $this->assertSame(100, $this->db(['shardSize' => 4])->getShardInfo('fresh')['shardSize'], 'a new database takes the setting of its creation');
     }
@@ -1132,18 +1224,24 @@ class SpecOperationsTest extends RegressionTestCase
     {
         $db = $this->db(['shardSize' => 3, 'shardingEnabled' => false]);
         $this->assertSame(['success' => false, 'status' => 'database_not_found'], $db->convertToSharded('none'));
-        $db->insert('mg', array_map(function ($n) { return ['n' => $n]; }, range(0, 6)));
+        $db->insert('mg', array_map(function ($n) {
+            return ['n' => $n];
+        }, range(0, 6)));
         $this->assertFalse($db->getShardInfo('mg')['sharded'], 'shardingEnabled off');
         $this->assertSame(['success' => true, 'status' => 'converted'], $db->convertToSharded('mg'));
-        $this->assertSame(['sharded' => true, 'shards' => 3, 'totalRecords' => 7, 'deletedCount' => 0, 'shardSize' => 3, 'nextKey' => 7],
-            $db->getShardInfo('mg'));
+        $this->assertSame(
+            ['sharded' => true, 'shards' => 3, 'totalRecords' => 7, 'deletedCount' => 0, 'shardSize' => 3, 'nextKey' => 7],
+            $db->getShardInfo('mg')
+        );
         $this->assertSame(range(0, 6), array_column($db->find('mg', 0), 'n'));
         $this->assertSame(range(0, 6), array_column($db->find('mg', 0), 'key'), 'keys preserved');
         $this->assertSame(['success' => true, 'status' => 'already_sharded'], $db->convertToSharded('mg'));
 
         // Records waiting in the buffer are flushed first and switched with the rest
         $buffered = $this->db(['shardSize' => 3, 'bufferEnabled' => true]); // the flush itself reaches shardSize
-        $buffered->insert('mb', array_map(function ($n) { return ['n' => $n]; }, range(0, 4)));
+        $buffered->insert('mb', array_map(function ($n) {
+            return ['n' => $n];
+        }, range(0, 4)));
         $this->assertSame(['success' => true, 'status' => 'converted'], $buffered->convertToSharded('mb'));
         $this->assertSame(range(0, 4), array_column($buffered->find('mb', 0), 'n'));
         $this->assertSame(2, $buffered->getShardInfo('mb')['shards']);
@@ -1185,7 +1283,9 @@ class SpecOperationsTest extends RegressionTestCase
         $this->assertSame([0, 2], array_column($db->find('one', 0), 'key'));
 
         // Sharded: shard 1 (keys 3-5) emptied and removed, shard 2 (newest key) kept although empty too
-        $db->insert('many', array_map(function ($n) { return ['n' => $n]; }, range(0, 8)));
+        $db->insert('many', array_map(function ($n) {
+            return ['n' => $n];
+        }, range(0, 8)));
         foreach (range(3, 8) as $n) {
             $db->delete('many', ['n' => $n]);
         }
@@ -1206,7 +1306,9 @@ class SpecOperationsTest extends RegressionTestCase
             'buffers' => ['main' => ['exists' => false, 'size' => 0, 'records' => 0]]], $db->getBufferInfo('none'));
         $this->assertSame([], glob($this->testDbDir . '*'), 'reading buffer info of a missing database creates nothing');
 
-        $db->insert('bi', array_map(function ($n) { return ['n' => $n]; }, range(0, 5)));
+        $db->insert('bi', array_map(function ($n) {
+            return ['n' => $n];
+        }, range(0, 5)));
         $db->flush('bi');
         $db->insert('bi', [['n' => 6], ['n' => 7]]);
         clearstatcache();
@@ -1242,7 +1344,7 @@ class SpecOperationsTest extends RegressionTestCase
     {
         return ['ok' => true, 'database' => $name, 'exists' => true, 'segments' => $segments, 'lines' => $lines, 'records' => $records,
             'badLines' => [], 'tornTail' => [], 'indexMismatches' => [], 'bufferedRecords' => 0, 'pendingRecovery' => false,
-            'quarantineFiles' => [], 'recoveryLog' => []];
+            'transaction' => null, 'quarantineFiles' => [], 'recoveryLog' => [], 'rules' => ['ok' => true, 'file' => 'none', 'violations' => []]];
     }
 
     /** checkIntegrity() through a fresh instance with no caches, asserting that no file changed (lock files included) */
@@ -1283,7 +1385,7 @@ class SpecOperationsTest extends RegressionTestCase
         $before = glob($this->testDbDir . '*');
         $this->assertSame(['ok' => true, 'database' => 'missing', 'exists' => false, 'segments' => 0, 'lines' => 0, 'records' => 0,
             'badLines' => [], 'tornTail' => [], 'indexMismatches' => [], 'bufferedRecords' => 0, 'pendingRecovery' => false,
-            'quarantineFiles' => [], 'recoveryLog' => []], $db->checkIntegrity('missing'));
+            'transaction' => null, 'quarantineFiles' => [], 'recoveryLog' => [], 'rules' => ['ok' => true, 'file' => 'none', 'violations' => []]], $db->checkIntegrity('missing'));
         $this->assertSame($before, glob($this->testDbDir . '*'), 'no lock file, nothing');
     }
 
@@ -1293,6 +1395,7 @@ class SpecOperationsTest extends RegressionTestCase
      */
     public function integrityReportsKeyIndexProblems(): void
     {
+        $this->withoutCacheCheck('puts wrong checkpoints in place for checkIntegrity() to report');
         $db = $this->db(['shardingEnabled' => false]);
         $db->insert('ki', [['c' => 'x'], ['c' => 'y'], ['c' => 'z']]);
         $db->rebuildIndex('ki'); // a checkpoint that covers the whole data file
@@ -1307,11 +1410,15 @@ class SpecOperationsTest extends RegressionTestCase
         unset($edited[1]);
         $edited[9] = [0, $lines[0][1]];
         $cases = [
-            'unreadable' => [function () use ($ckpt) { file_put_contents($ckpt, '{"kind":"kix","v":1,"lay'); }, null],
+            'unreadable' => [function () use ($ckpt) {
+                file_put_contents($ckpt, '{"kind":"kix","v":1,"lay');
+            }, null],
             'beyond the data' => [function () use ($ckpt, $checkpoint, $size) {
                 $this->writeKeyIndexFile($ckpt, ['s' => $size + 10] + $checkpoint['header'], $checkpoint['entries']);
             }, null],
-            'not an index' => [function () use ($ckpt) { file_put_contents($ckpt, '[1,2]'); }, null],
+            'not an index' => [function () use ($ckpt) {
+                file_put_contents($ckpt, '[1,2]');
+            }, null],
             'other entries' => [function () use ($ckpt, $checkpoint, $edited) {
                 $this->writeKeyIndexFile($ckpt, $checkpoint['header'], $edited);
             }, ['1 record', '1 indexed record']],
@@ -1338,6 +1445,7 @@ class SpecOperationsTest extends RegressionTestCase
     /** @test a spatial index whose entries differ from the records is reported; rebuildIndex() fixes it */
     public function integrityReportsSpatialIndexProblems(): void
     {
+        $this->withoutCacheCheck('puts a wrong R-tree in place for checkIntegrity() to report');
         $db = $this->db(['shardingEnabled' => false]);
         $db->insert('isp', [['loc' => ['type' => 'Point', 'coordinates' => [1, 1]]], ['loc' => ['type' => 'Point', 'coordinates' => [2, 2]]]]);
         $db->createSpatialIndex('isp', 'loc');
@@ -1349,7 +1457,9 @@ class SpecOperationsTest extends RegressionTestCase
             foreach ($node as $i => $part) {
                 if (is_array($part) && isset($part[0]) && is_array($part[0]) && count($part[0]) === 5) {
                     $before = count($part);
-                    $node[$i] = array_values(array_filter($part, function ($entry) { return $entry[0] !== 1; }));
+                    $node[$i] = array_values(array_filter($part, function ($entry) {
+                        return $entry[0] !== 1;
+                    }));
                     $removed += $before - count($node[$i]);
                 }
             }
@@ -1359,7 +1469,9 @@ class SpecOperationsTest extends RegressionTestCase
         $this->writeRTreeFile($rx, $header, $nodes);
         $report = $this->integrity('isp');
         $this->assertFalse($report['ok']);
-        $this->assertSame([['main', 'spatial loc']], array_map(function ($m) { return [$m['segment'], $m['index']]; }, $report['indexMismatches']));
+        $this->assertSame([['main', 'spatial loc']], array_map(function ($m) {
+            return [$m['segment'], $m['index']];
+        }, $report['indexMismatches']));
         $this->db(['shardingEnabled' => false])->rebuildIndex('isp');
         $this->assertSame($this->cleanReport('isp', 1, 2, 2), $this->integrity('isp'));
         $this->assertSame([0, 1], array_column($this->db(['shardingEnabled' => false])->withinBBox('isp', 'loc', 0, 0, 3, 3), 'key'));
@@ -1368,11 +1480,14 @@ class SpecOperationsTest extends RegressionTestCase
     /** @test shard meta disagreeing with the shard files: each case is one "meta" mismatch (segment null) */
     public function integrityReportsShardMetaProblems(): void
     {
+        $this->withoutCacheCheck('writes wrong counters into shards.json for checkIntegrity() to report');
         $config = ['shardSize' => 3];
         $setup = function () use ($config) {
             $this->cleanTestDirectory();
             $db = $this->db($config);
-            $db->insert('ish', array_map(function ($n) { return ['n' => $n]; }, range(0, 7))); // keys 0-7: shards 0, 1, 2
+            $db->insert('ish', array_map(function ($n) {
+                return ['n' => $n];
+            }, range(0, 7))); // keys 0-7: shards 0, 1, 2
             $this->assertTrue($db->getShardInfo('ish')['sharded']);
             return $this->dbPath('ish', 'shards');
         };
@@ -1387,9 +1502,18 @@ class SpecOperationsTest extends RegressionTestCase
         $this->assertSame($this->cleanReport('ish', 3, $lineCount(), 8), $this->integrity('ish', $config));
 
         $cases = [
-            'a shard the files lack' => [function (array $m) { $m['shards'][] = ['id' => 5, 'count' => 0, 'deleted' => 0]; return json_encode($m); }, []],
-            'wrong totalRecords' => [function (array $m) { $m['totalRecords'] = 99; return json_encode($m); }, ['99', '8']],
-            'nextKey behind the data' => [function (array $m) { $m['nextKey'] = 3; return json_encode($m); }, ['3', '7']],
+            'a shard the files lack' => [function (array $m) {
+                $m['shards'][] = ['id' => 5, 'count' => 0, 'deleted' => 0];
+                return json_encode($m);
+            }, []],
+            'wrong totalRecords' => [function (array $m) {
+                $m['totalRecords'] = 99;
+                return json_encode($m);
+            }, ['99', '8']],
+            'nextKey behind the data' => [function (array $m) {
+                $m['nextKey'] = 3;
+                return json_encode($m);
+            }, ['3', '7']],
         ];
         foreach ($cases as $label => [$edit, $numbers]) {
             $metaPath = $setup();
@@ -1397,8 +1521,13 @@ class SpecOperationsTest extends RegressionTestCase
             file_put_contents($metaPath, $edit(json_decode((string)file_get_contents($metaPath), true)));
             $report = $this->integrity('ish', $config);
             $this->assertFalse($report['ok'], $label);
-            $this->assertSame([[null, 'meta']], array_map(function ($m) { return [$m['segment'], $m['index']]; }, $report['indexMismatches']),
-                $label . ': ' . json_encode($report['indexMismatches']));
+            $this->assertSame(
+                [[null, 'meta']],
+                array_map(function ($m) {
+                    return [$m['segment'], $m['index']];
+                }, $report['indexMismatches']),
+                $label . ': ' . json_encode($report['indexMismatches'])
+            );
             foreach ($numbers as $number) {
                 $this->assertStringContainsString($number, $report['indexMismatches'][0]['detail'], $label);
             }
@@ -1410,7 +1539,9 @@ class SpecOperationsTest extends RegressionTestCase
         unlink($this->dbPath('ish', 'data', 1));
         @unlink($this->dbPath('ish', 'kix', 1));
         $report = $this->integrity('ish', $config);
-        $this->assertSame([[null, 'meta'], [null, 'meta']], array_map(function ($m) { return [$m['segment'], $m['index']]; }, $report['indexMismatches']));
+        $this->assertSame([[null, 'meta'], [null, 'meta']], array_map(function ($m) {
+            return [$m['segment'], $m['index']];
+        }, $report['indexMismatches']));
         $this->assertSame([2, 5], [$report['segments'], $report['records']]);
         \noneDB::clearStaticCache();
         $this->assertSame(5, $this->db($config)->getIndexInfo('ish')['totalRecords'], 'the key indexes that exist');
@@ -1425,11 +1556,15 @@ class SpecOperationsTest extends RegressionTestCase
     {
         $config = ['shardSize' => 3];
         $db = $this->db($config);
-        $db->insert('um', array_map(function ($n) { return ['n' => $n]; }, range(0, 7)));
+        $db->insert('um', array_map(function ($n) {
+            return ['n' => $n];
+        }, range(0, 7)));
         $metaPath = $this->dbPath('um', 'shards');
         file_put_contents($metaPath, 'garbage{');
         $report = $this->integrity('um', $config); // asserts that no file changed
-        $this->assertSame([[null, 'meta']], array_map(function ($m) { return [$m['segment'], $m['index']]; }, $report['indexMismatches']));
+        $this->assertSame([[null, 'meta']], array_map(function ($m) {
+            return [$m['segment'], $m['index']];
+        }, $report['indexMismatches']));
         $this->assertSame([3, 8], [$report['segments'], $report['records']]);
         $this->assertSame('garbage{', file_get_contents($metaPath));
     }
@@ -1527,8 +1662,11 @@ class SpecOperationsTest extends RegressionTestCase
             $this->assertSame(range(1, $round + 1), array_column($db->find('pend', 0), 'v'), "round $round: the damaged line is skipped");
             $entries = $db->getRecoveryLog('pend');
             $pending = end($entries);
-            $this->assertSame(['skip-line', 'main', $offset, 9, $id, false],
-                [$pending['action'], $pending['seg'], $pending['off'], $pending['len'], $pending['id'], $pending['persisted']], "round $round");
+            $this->assertSame(
+                ['skip-line', 'main', $offset, 9, $id, false],
+                [$pending['action'], $pending['seg'], $pending['off'], $pending['len'], $pending['id'], $pending['persisted']],
+                "round $round"
+            );
             $this->assertCount($round, $entries, "round $round: the persisted entries of earlier rounds and this pending one");
             if ($round === 1) {
                 $this->assertFileDoesNotExist($log, 'reads never write the log');
@@ -1551,7 +1689,9 @@ class SpecOperationsTest extends RegressionTestCase
     public function recoveryLogRotatesPastOneMebibyte(): void
     {
         $db = $this->db(['shardingEnabled' => false, 'autoCompactThreshold' => 0.1]);
-        $db->insert('rot', array_map(function ($n) { return ['n' => $n]; }, range(1, 10)));
+        $db->insert('rot', array_map(function ($n) {
+            return ['n' => $n];
+        }, range(1, 10)));
         $log = $this->dbPath('rot', 'recovery');
         $log1 = $this->dbPath('rot', 'recovery1');
         @mkdir(dirname($log), 0777, true);
@@ -1575,12 +1715,18 @@ class SpecOperationsTest extends RegressionTestCase
         $this->assertSame($old, file_get_contents($log1), 'the full log moved, replacing the older one');
         $current = $this->dataLines($log);
         $this->assertCount(1, $current);
-        $this->assertSame(['deferred-failed', 'compact:main', 'compaction failed'],
-            array_values(array_intersect_key(json_decode($current[0], true), ['action' => 1, 'job' => 1, 'error' => 1])));
+        $this->assertSame(
+            ['deferred-failed', 'compact:main', 'compaction failed'],
+            array_values(array_intersect_key(json_decode($current[0], true), ['action' => 1, 'job' => 1, 'error' => 1]))
+        );
 
         $entries = $db->getRecoveryLog('rot', 3);
-        $this->assertSame([['old', $oldCount - 2], ['old', $oldCount - 1], ['deferred-failed', null]],
-            array_map(function ($e) { return [$e['action'], $e['i'] ?? null]; }, $entries));
+        $this->assertSame(
+            [['old', $oldCount - 2], ['old', $oldCount - 1], ['deferred-failed', null]],
+            array_map(function ($e) {
+                return [$e['action'], $e['i'] ?? null];
+            }, $entries)
+        );
         $this->assertCount(100, $db->getRecoveryLog('rot'), 'default limit 100');
         $this->assertSame('deferred-failed', $db->getRecoveryLog('rot', 1)[0]['action']);
         $this->assertCount($oldCount + 1, $db->getRecoveryLog('rot', 1000000));
@@ -1610,8 +1756,10 @@ class SpecOperationsTest extends RegressionTestCase
         $report = $db->getDurability();
         $this->assertSame(['mode', 'platform', 'lastOperation', 'lastSyncError', 'syncs'], array_keys($report));
         $this->assertSame('performance', $report['mode'], 'the default mode');
-        $this->assertSame(['os' => PHP_OS_FAMILY, 'durableSupported' => PHP_OS_FAMILY === 'Linux'],
-            array_intersect_key($report['platform'], ['os' => 0, 'durableSupported' => 0]));
+        $this->assertSame(
+            ['os' => PHP_OS_FAMILY, 'durableSupported' => PHP_OS_FAMILY === 'Linux'],
+            array_intersect_key($report['platform'], ['os' => 0, 'durableSupported' => 0])
+        );
         $this->assertCount(PHP_OS_FAMILY === 'Linux' ? 0 : 1, $report['platform']['notes'], json_encode($report['platform']['notes']));
         $this->assertSame(['file', 'dir', 'failed'], array_keys($report['syncs']));
 
@@ -1739,7 +1887,9 @@ class SpecOperationsTest extends RegressionTestCase
             $this->cleanTestDirectory();
             $db = $this->db(['shardSize' => 3]);
             $db->createFieldIndex('k1', 'c');
-            $db->insert('k1', array_map(function ($n) { return ['n' => $n, 'c' => 'c' . ($n % 2)]; }, range(0, 6)));
+            $db->insert('k1', array_map(function ($n) {
+                return ['n' => $n, 'c' => 'c' . ($n % 2)];
+            }, range(0, 6)));
             $db->insert('k2', [['v' => 'a'], ['v' => 'b']]);
             \noneDB::clearStaticCache();
             return ['k1' => $this->filesOfDb('k1', null, self::SECRET, true), 'k2' => $this->filesOfDb('k2', null, self::SECRET, true)];
@@ -1773,10 +1923,16 @@ class SpecOperationsTest extends RegressionTestCase
             $databases = $result['databases'];
             sort($databases);
             $this->assertSame(['k1', 'k2'], $databases, $label);
-            $this->assertSame([], array_merge($this->filesOfDb('k1', null, self::SECRET, true), $this->filesOfDb('k2', null, self::SECRET, true)),
-                "$label: nothing left under the old key");
-            $this->assertSame($files, ['k1' => $this->filesOfDb('k1', null, $new, true), 'k2' => $this->filesOfDb('k2', null, $new, true)],
-                "$label: the directories moved with all their files");
+            $this->assertSame(
+                [],
+                array_merge($this->filesOfDb('k1', null, self::SECRET, true), $this->filesOfDb('k2', null, self::SECRET, true)),
+                "$label: nothing left under the old key"
+            );
+            $this->assertSame(
+                $files,
+                ['k1' => $this->filesOfDb('k1', null, $new, true), 'k2' => $this->filesOfDb('k2', null, $new, true)],
+                "$label: the directories moved with all their files"
+            );
             $db = new \noneDB(['secretKey' => $new, 'dbDir' => $this->testDbDir, 'shardSize' => 3, 'autoCreateDB' => false]);
             $this->assertSame(range(0, 6), array_column($db->find('k1', 0), 'n'), $label);
             $this->assertSame([1, 3, 5], array_column($db->find('k1', ['c' => 'c1']), 'n'), $label);
@@ -1903,7 +2059,9 @@ class SpecOperationsTest extends RegressionTestCase
     public function aRecoveryLogThatCannotBeWrittenNeverFailsTheOperation(): void
     {
         $db = $this->db(['shardingEnabled' => false, 'autoCompactThreshold' => 0.1]);
-        $db->insert('nolog', array_map(function ($n) { return ['n' => $n]; }, range(1, 10)));
+        $db->insert('nolog', array_map(function ($n) {
+            return ['n' => $n];
+        }, range(1, 10)));
         $log = $this->dbPath('nolog', 'recovery');
         $this->setStatic('flushFn', function ($handle, string $path) use ($log) {
             return $path === $log ? false : fflush($handle);

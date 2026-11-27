@@ -1,4 +1,5 @@
 <?php
+
 /**
  * noneDB - Database Information Example
  *

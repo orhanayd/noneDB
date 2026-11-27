@@ -62,11 +62,21 @@ class SpecQueryTest extends RegressionTestCase
     /** Sort kinds: missing/null < booleans < numbers < numeric strings < other strings < arrays */
     private static function refSortKind($v): int
     {
-        if ($v === null) return 0;
-        if (is_bool($v)) return 1;
-        if (is_int($v) || is_float($v)) return 2;
-        if (self::refNumericString($v)) return 3;
-        if (is_string($v)) return 4;
+        if ($v === null) {
+            return 0;
+        }
+        if (is_bool($v)) {
+            return 1;
+        }
+        if (is_int($v) || is_float($v)) {
+            return 2;
+        }
+        if (self::refNumericString($v)) {
+            return 3;
+        }
+        if (is_string($v)) {
+            return 4;
+        }
         return 5;
     }
 
@@ -74,7 +84,9 @@ class SpecQueryTest extends RegressionTestCase
     {
         $ka = self::refSortKind($a);
         $kb = self::refSortKind($b);
-        if ($ka !== $kb) return $ka <=> $kb;
+        if ($ka !== $kb) {
+            return $ka <=> $kb;
+        }
         switch ($ka) {
             case 0: return 0;
             case 1: return (int)$a <=> (int)$b;               // false < true
@@ -96,8 +108,10 @@ class SpecQueryTest extends RegressionTestCase
         }
         usort($indexed, function ($x, $y) use ($keys) {
             foreach ($keys as [$field, $order]) {
-                $c = self::refSortCompare(array_key_exists($field, $x[1]) ? $x[1][$field] : null,
-                    array_key_exists($field, $y[1]) ? $y[1][$field] : null);
+                $c = self::refSortCompare(
+                    array_key_exists($field, $x[1]) ? $x[1][$field] : null,
+                    array_key_exists($field, $y[1]) ? $y[1][$field] : null
+                );
                 if ($c !== 0) {
                     return $order === 'desc' ? -$c : $c;
                 }
@@ -115,9 +129,15 @@ class SpecQueryTest extends RegressionTestCase
         $end = $rest !== '' && substr($rest, -1) === '$';
         $body = strtolower($end ? (string)substr($rest, 0, -1) : $rest);
         $s = strtolower($subject);
-        if ($start && $end) return $s === $body;
-        if ($start) return strncmp($s, $body, strlen($body)) === 0;
-        if ($end) return $body === '' || (strlen($s) >= strlen($body) && substr($s, -strlen($body)) === $body);
+        if ($start && $end) {
+            return $s === $body;
+        }
+        if ($start) {
+            return strncmp($s, $body, strlen($body)) === 0;
+        }
+        if ($end) {
+            return $body === '' || (strlen($s) >= strlen($body) && substr($s, -strlen($body)) === $body);
+        }
         return $body === '' || strpos($s, $body) !== false;
     }
 
@@ -145,8 +165,12 @@ class SpecQueryTest extends RegressionTestCase
             case '$regex': // the pattern body as given (no delimiters: "~" is a literal character)
                 return $has && self::refLikeable($v) && preg_match("\x01" . $operand . "\x01iu", (string)$v) === 1;
             case '$contains':
-                if (!$has) return false;
-                if (is_array($v)) return in_array($operand, $v, true);
+                if (!$has) {
+                    return false;
+                }
+                if (is_array($v)) {
+                    return in_array($operand, $v, true);
+                }
                 if (is_string($v) && is_scalar($operand) && !is_bool($operand)) {
                     return (string)$operand === '' || strpos($v, (string)$operand) !== false;
                 }
@@ -248,13 +272,17 @@ class SpecQueryTest extends RegressionTestCase
     /** noneDB::sum()/avg() return an int or a float (docblock): a number equal to $expected, never a string or null */
     private function assertNumber($expected, $actual, string $message = ''): void
     {
-        $this->assertTrue((is_int($actual) || is_float($actual)) && (float)$actual === (float)$expected,
-            $message . ': ' . var_export($actual, true) . ' is not the number ' . var_export($expected, true));
+        $this->assertTrue(
+            (is_int($actual) || is_float($actual)) && (float)$actual === (float)$expected,
+            $message . ': ' . var_export($actual, true) . ' is not the number ' . var_export($expected, true)
+        );
     }
 
     private static function keysOf(array $records): array
     {
-        return array_map(function ($r) { return $r['key']; }, array_values($records));
+        return array_map(function ($r) {
+            return $r['key'];
+        }, array_values($records));
     }
 
     // ======================================================================
@@ -299,7 +327,7 @@ class SpecQueryTest extends RegressionTestCase
             $sharded = strpos($variant, 'shard') === 0;
             $db = $this->db($sharded ? ['shardSize' => 4] : ['shardingEnabled' => false]);
             $name = $prefix . $variant;
-            $this->assertSame(['n' => count($rows)], $db->insert($name, $rows));
+            $this->assertSame(['n' => count($rows), 'keys' => range(0, count($rows) - 1)], $db->insert($name, $rows));
             if ($indexed) {
                 $this->assertTrue($db->createFieldIndex($name, $indexField)['success']);
             }
@@ -426,12 +454,18 @@ class SpecQueryTest extends RegressionTestCase
                 $expected = self::keysOf(self::refWhere($records, [['v' => ['$like' => $pattern]]]));
                 $this->assertSame($expected, self::keysOf($db->query($name)->like('v', $pattern)->get()), $label);
                 $this->assertSame($expected, self::keysOf($db->like($name, 'v', $pattern)), "noneDB::$label");
-                $this->assertSame(array_values(array_diff(self::keysOf($records), $expected)),
-                    self::keysOf($db->query($name)->notLike('v', $pattern)->get()), "notLike: $label");
+                $this->assertSame(
+                    array_values(array_diff(self::keysOf($records), $expected)),
+                    self::keysOf($db->query($name)->notLike('v', $pattern)->get()),
+                    "notLike: $label"
+                );
             }
             // Booleans, null, arrays and missing fields never match, whatever the pattern ("" matches every string and number)
-            $this->assertSame([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21],
-                self::keysOf($db->query($name)->like('v', '')->get()), "$name: like('') matches strings and numbers only");
+            $this->assertSame(
+                [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21],
+                self::keysOf($db->query($name)->like('v', '')->get()),
+                "$name: like('') matches strings and numbers only"
+            );
             $this->assertSame([22, 23, 24, 25, 26, 27, 28, 29], self::keysOf($db->query($name)->notLike('v', '')->get()));
         }
     }
@@ -448,7 +482,9 @@ class SpecQueryTest extends RegressionTestCase
                 $label = $name . ' ' . var_export($min, true) . '..' . var_export($max, true);
                 $expected = [];
                 foreach ($records as $r) {
-                    if (!array_key_exists('v', $r)) continue;
+                    if (!array_key_exists('v', $r)) {
+                        continue;
+                    }
                     $lo = self::refCompare($r['v'], $min);
                     $hi = self::refCompare($r['v'], $max);
                     if ($lo !== null && $hi !== null && $lo >= 0 && $hi <= 0) {
@@ -458,8 +494,11 @@ class SpecQueryTest extends RegressionTestCase
                 $this->assertSame($expected, self::keysOf($db->query($name)->between('v', $min, $max)->get()), "between $label");
                 $this->assertSame($expected, self::keysOf($db->between($name, 'v', $min, $max)), "noneDB::between $label");
                 $this->assertSame($expected, self::keysOf($db->query($name)->where(['v' => ['$gte' => $min, '$lte' => $max]])->get()), "\$gte+\$lte $label");
-                $this->assertSame(array_values(array_diff(self::keysOf($records), $expected)),
-                    self::keysOf($db->query($name)->notBetween('v', $min, $max)->get()), "notBetween $label");
+                $this->assertSame(
+                    array_values(array_diff(self::keysOf($records), $expected)),
+                    self::keysOf($db->query($name)->notBetween('v', $min, $max)->get()),
+                    "notBetween $label"
+                );
             }
             // The extra filter of noneDB::between() is a find() filter; an invalid one returns false (API.md)
             // g = 0: keys 0 (5), 3 (-1), 6 (0.5), 9 ('1e1' = 10), 12 ('-0'), 15, 18, 21, 24, 27 (no numbers)
@@ -501,7 +540,9 @@ class SpecQueryTest extends RegressionTestCase
         $db = $this->db();
         // Inserted in a scrambled order: keys 0..13
         $values = ['a', [1], '1e3', true, 2.5, null, 'Z', '10', false, -1, '9', '1a', 0, self::MISSING, '9 '];
-        $db->insert('ex', array_map(function ($v) { return $v === self::MISSING ? ['x' => 1] : ['v' => $v]; }, $values));
+        $db->insert('ex', array_map(function ($v) {
+            return $v === self::MISSING ? ['x' => 1] : ['v' => $v];
+        }, $values));
         $asc = [5, 13, 8, 3, 9, 12, 4, 10, 14, 7, 2, 11, 6, 0, 1];   // null, missing, false, true, -1, 0, 2.5, "9", "9 ", "10", "1e3", "1a", "Z", "a", [1]
         $this->assertSame($asc, self::keysOf($db->query('ex')->sort('v')->get()));
         // desc reverses the order; equal values ("9" and "9 " are both 9; null and missing) keep key order
@@ -585,7 +626,9 @@ class SpecQueryTest extends RegressionTestCase
             return $out;
         };
         $present = function (array $records) {
-            return array_values(array_filter($records, function ($r) { return isset($r['v']); }));
+            return array_values(array_filter($records, function ($r) {
+                return isset($r['v']);
+            }));
         };
         $distinct = function (array $records) {
             $out = [];
@@ -621,7 +664,9 @@ class SpecQueryTest extends RegressionTestCase
                 $avg = count($nums) > 0 ? array_sum($nums) / count($nums) : 0.0;
                 $asc = self::refSort($present($subset), [['v', 'asc']]);
                 $desc = self::refSort($present($subset), [['v', 'desc']]);
-                $q = function () use ($db, $name, $g) { return $db->query($name)->where(['g' => $g]); };
+                $q = function () use ($db, $name, $g) {
+                    return $db->query($name)->where(['g' => $g]);
+                };
                 $label = "$name g=$g";
                 $this->assertSame($sum, $q()->sum('v'), "sum $label");
                 $this->assertSame((float)$avg, $q()->avg('v'), "avg $label");
@@ -644,15 +689,15 @@ class SpecQueryTest extends RegressionTestCase
             $this->assertSame($distinct($records), $db->query($name)->select(['i'])->distinct('v'), "$name select + distinct");
             $this->assertSame(30, $db->query($name)->select(['i'])->count(), "$name select + count");
 
-            // No values at all: sum and avg 0.0, min/max null, distinct [] (no record has "nothere")
-            $this->assertSame(0.0, $db->query($name)->sum('nothere'));
+            // No values at all: sum 0, avg 0.0, min/max null, distinct [] (no record has "nothere")
+            $this->assertSame(0, $db->query($name)->sum('nothere'));
             $this->assertSame(0.0, $db->query($name)->avg('nothere'));
             $this->assertNull($db->query($name)->min('nothere'));
             $this->assertNull($db->query($name)->max('nothere'));
             $this->assertSame([], $db->query($name)->distinct('nothere'));
             $this->assertSame([], $db->distinct($name, 'nothere'));
             // Only non-numeric values: nothing to add up
-            $this->assertSame(0.0, $db->query($name)->whereIn('v', ['abc', true, null, [1]])->sum('v'));
+            $this->assertSame(0, $db->query($name)->whereIn('v', ['abc', true, null, [1]])->sum('v'));
             $this->assertSame(0.0, $db->query($name)->whereIn('v', ['abc', true, null, [1]])->avg('v'));
             $this->assertNumber(0, $db->sum($name, 'v', ['v' => 'abc']));
             $this->assertNumber(0, $db->avg($name, 'v', ['v' => true]));
@@ -694,7 +739,9 @@ class SpecQueryTest extends RegressionTestCase
                 $rows[] = ['i' => $i, 'm' => $i < 6, 'c' => ['x', 'y', 'z'][$i % 3]];
             }
             $db->insert($name, $rows);
-            $q = function () use ($db, $name) { return $db->query($name)->where(['m' => true]); }; // 6 matches
+            $q = function () use ($db, $name) {
+                return $db->query($name)->where(['m' => true]);
+            }; // 6 matches
             $this->assertSame(6, $q()->count());
             $this->assertSame(4, $q()->offset(2)->count(), 'QUERY.md: offset(2)->count() on 6 matches is 4');
             $this->assertSame(3, $q()->limit(3)->count());
@@ -724,7 +771,9 @@ class SpecQueryTest extends RegressionTestCase
             $rows[] = ['i' => $i, 'score' => $score, 'odd' => $i % 2 === 1];
         }
         $db->insert('fl', $rows);
-        $q = function () use ($db) { return $db->query('fl'); };
+        $q = function () use ($db) {
+            return $db->query('fl');
+        };
         $this->assertSame(0, $q()->first()['key'], 'key order without sort()');
         $this->assertSame(8, $q()->last()['key']);
         $this->assertSame(1, $q()->sort('score')->first()['key'], 'lowest score, ties (1 and 5) in key order');
@@ -835,7 +884,7 @@ class SpecQueryTest extends RegressionTestCase
             $this->assertSame(0, $db->query('ghost')->where(['a' => 1])->count());
             $this->assertNull($db->query('ghost')->first());
             $this->assertFalse($db->query('ghost')->exists());
-            $this->assertSame(0.0, $db->query('ghost')->sum('a'));
+            $this->assertSame(0, $db->query('ghost')->sum('a'));
             $this->assertSame([], $db->query('ghost')->distinct('a'));
             $this->assertSame([], $db->query('ghost')->groupBy('a')->get());
             $this->assertSame($before, glob($this->testDbDir . '*'), 'autoCreateDB ' . var_export($autoCreate, true) . ': no file was created');
@@ -903,7 +952,9 @@ class SpecQueryTest extends RegressionTestCase
             $out = [];
             foreach ($which as $i) {
                 [$value, $keys] = $groups[$i];
-                $out[] = ['_group' => $value, '_items' => array_map(function ($k) use ($records) { return $records[$k]; }, $keys), '_count' => count($keys)];
+                $out[] = ['_group' => $value, '_items' => array_map(function ($k) use ($records) {
+                    return $records[$k];
+                }, $keys), '_count' => count($keys)];
             }
             return $out;
         };
@@ -911,7 +962,9 @@ class SpecQueryTest extends RegressionTestCase
             $db = $this->db($config);
             $name = 'grp' . $n;
             $db->insert($name, $rows);
-            $q = function () use ($db, $name) { return $db->query($name)->groupBy('c'); };
+            $q = function () use ($db, $name) {
+                return $db->query($name)->groupBy('c');
+            };
             $all = $q()->get();
             $this->assertSame(self::canon($expectedRows(range(0, 9))), self::canon($all), "$name groups in order of first appearance");
             $this->assertSame([1, '1', 1.5, 1.0, null, -0.0, 0, true, [1], 'x'], array_column($all, '_group'));
@@ -938,8 +991,13 @@ class SpecQueryTest extends RegressionTestCase
             ];
             foreach ($cases as [[$aggregate, $operator, $value], $which]) {
                 $label = "$name having($aggregate $operator " . var_export($value, true) . ')';
-                $this->assertSame(array_map(function ($i) use ($groups) { return $groups[$i][0]; }, $which),
-                    array_column($q()->having($aggregate, $operator, $value)->get(), '_group'), $label);
+                $this->assertSame(
+                    array_map(function ($i) use ($groups) {
+                        return $groups[$i][0];
+                    }, $which),
+                    array_column($q()->having($aggregate, $operator, $value)->get(), '_group'),
+                    $label
+                );
                 $this->assertSame(count($which), $q()->having($aggregate, $operator, $value)->count(), "count $label");
                 $this->assertSame($which !== [], $q()->having($aggregate, $operator, $value)->exists(), "exists $label");
             }
@@ -983,7 +1041,9 @@ class SpecQueryTest extends RegressionTestCase
     {
         $db = $this->db(['shardSize' => 4]);
         $db->insert('gp', [['s' => 'pending', 'total' => 12.5, 'x' => 1], ['s' => 'done', 'total' => 3, 'x' => 2], ['s' => 'pending', 'total' => 7, 'x' => 3]]);
-        $q = function () use ($db) { return $db->query('gp')->groupBy('s'); };
+        $q = function () use ($db) {
+            return $db->query('gp')->groupBy('s');
+        };
         // The documented example: select(['_group', 'total'])
         $this->assertSame(self::canon([
             ['_group' => 'pending', '_items' => [['total' => 12.5, 'key' => 0], ['total' => 7, 'key' => 2]]],
@@ -995,8 +1055,10 @@ class SpecQueryTest extends RegressionTestCase
             ['_group' => 'done', '_count' => 1, '_items' => [['x' => 2, 'key' => 1]]],
         ]), self::canon($q()->select(['x'])->get()));
         $this->assertSame([['_count' => 2], ['_count' => 1]], $q()->select(['_count'])->get());
-        $this->assertSame(self::canon([['_group' => 'pending', '_count' => 2], ['_group' => 'done', '_count' => 1]]),
-            self::canon($q()->except(['_items'])->get()));
+        $this->assertSame(
+            self::canon([['_group' => 'pending', '_count' => 2], ['_group' => 'done', '_count' => 1]]),
+            self::canon($q()->except(['_items'])->get())
+        );
         $this->assertSame(self::canon([
             ['_group' => 'pending', '_items' => [['s' => 'pending', 'x' => 1, 'key' => 0], ['s' => 'pending', 'x' => 3, 'key' => 2]]],
             ['_group' => 'done', '_items' => [['s' => 'done', 'x' => 2, 'key' => 1]]],
@@ -1023,7 +1085,9 @@ class SpecQueryTest extends RegressionTestCase
                 ini_set('precision', $precision);
                 $groups = $db->query('pr')->groupBy('v')->get();
                 // 0.1 + 0.2 is not 0.3; 1/3 and 0.3333333333333333 are the same double; the two 1e-20 literals are one double
-                $this->assertSame([[0], [1], [2, 3], [4, 5]], array_map(function ($g) { return self::keysOf($g['_items']); }, $groups), "precision $serialize/$precision");
+                $this->assertSame([[0], [1], [2, 3], [4, 5]], array_map(function ($g) {
+                    return self::keysOf($g['_items']);
+                }, $groups), "precision $serialize/$precision");
                 $this->assertSame([0.1 + 0.2, 0.3, 1 / 3], $db->query('pr')->whereIn('v', [0.1 + 0.2, 0.3, 1 / 3])->distinct('v'));
             }
         } finally {
@@ -1050,16 +1114,39 @@ class SpecQueryTest extends RegressionTestCase
                 return $out + ['key' => $r['key']];
             }, $records);
             $this->assertSame(self::canon($expected), self::canon($db->query($name)->select(['v'])->get()), "$name select v");
-            $this->assertSame(self::canon(array_map(function ($r) { return ['i' => $r['i'], 'key' => $r['key']]; }, $records)),
-                self::canon($db->query($name)->select(['i', 'nothere'])->get()), "$name select: a missing field is left out");
-            $this->assertSame(array_map(function ($r) { return ['key' => $r['key']]; }, $records),
-                $db->query($name)->select(['key'])->get(), "$name select key");
-            $this->assertSame(self::canon(array_map(function ($r) { return ['i' => $r['i'], 'key' => $r['key']]; }, $records)),
-                self::canon($db->query($name)->except(['v', 'g', 'nothere'])->get()), "$name except");
+            $this->assertSame(
+                self::canon(array_map(function ($r) {
+                    return ['i' => $r['i'], 'key' => $r['key']];
+                }, $records)),
+                self::canon($db->query($name)->select(['i', 'nothere'])->get()),
+                "$name select: a missing field is left out"
+            );
+            $this->assertSame(
+                array_map(function ($r) {
+                    return ['key' => $r['key']];
+                }, $records),
+                $db->query($name)->select(['key'])->get(),
+                "$name select key"
+            );
+            $this->assertSame(
+                self::canon(array_map(function ($r) {
+                    return ['i' => $r['i'], 'key' => $r['key']];
+                }, $records)),
+                self::canon($db->query($name)->except(['v', 'g', 'nothere'])->get()),
+                "$name except"
+            );
             // Filters and sort see every field
             $subset = self::refSort(self::refWhere($records, [['g' => 1]]), [['v', 'desc']]);
-            $this->assertSame(array_map(function ($r) { return ['i' => $r['i'], 'key' => $r['key']]; }, $subset),
-                array_map(function ($r) { ksort($r); return $r; }, $db->query($name)->select(['i'])->where(['g' => 1])->sort('v', 'desc')->get()), "$name select + where + sort");
+            $this->assertSame(
+                array_map(function ($r) {
+                    return ['i' => $r['i'], 'key' => $r['key']];
+                }, $subset),
+                array_map(function ($r) {
+                    ksort($r);
+                    return $r;
+                }, $db->query($name)->select(['i'])->where(['g' => 1])->sort('v', 'desc')->get()),
+                "$name select + where + sort"
+            );
             $this->assertSame(self::keysOf($subset), self::keysOf($db->query($name)->except(['v', 'g'])->where(['g' => 1])->sort('v', 'desc')->get()));
         }
     }
@@ -1089,10 +1176,17 @@ class SpecQueryTest extends RegressionTestCase
             ['n' => 'd', 'loc' => ['type' => 'Point', 'coordinates' => [1, 0]]],
         ]);
         // On the equator the distance is R * longitude difference (radians), R = 6371000 m (API.md: 0.01 degrees ~ 839.2 m at 41 N)
-        $meters = function (float $deg) { return 6371000.0 * deg2rad($deg); };
-        $within = function () use ($db) { return $db->query('pd')->withinDistance('loc', 0, 0, 5000); };
-        $this->assertSame(self::canon([['n' => 'a', 'key' => 0], ['n' => 'b', 'key' => 1], ['n' => 'c', 'key' => 2]]),
-            self::canon($within()->select(['n'])->get()), 'select() drops the _distance of withinDistance()');
+        $meters = function (float $deg) {
+            return 6371000.0 * deg2rad($deg);
+        };
+        $within = function () use ($db) {
+            return $db->query('pd')->withinDistance('loc', 0, 0, 5000);
+        };
+        $this->assertSame(
+            self::canon([['n' => 'a', 'key' => 0], ['n' => 'b', 'key' => 1], ['n' => 'c', 'key' => 2]]),
+            self::canon($within()->select(['n'])->get()),
+            'select() drops the _distance of withinDistance()'
+        );
         $selected = $within()->select(['n', '_distance'])->get();
         $this->assertSame(['a', 'b', 'c'], array_column($selected, 'n'));
         $this->assertEqualsWithDelta([0.0, $meters(0.01), $meters(0.02)], array_column($selected, '_distance'), 0.011, 'meters, 2 decimals');
@@ -1105,8 +1199,12 @@ class SpecQueryTest extends RegressionTestCase
         }
         $withDistance = $db->query('pd')->withDistance('loc', 0.02, 0)->select(['n'])->get();
         $this->assertSame(['a', 'b', 'c', 'd'], array_column($withDistance, 'n'));
-        $this->assertEqualsWithDelta([$meters(0.02), $meters(0.01), 0.0, $meters(0.98)], array_column($withDistance, '_distance'), 0.0002,
-            'withDistance(): kept by select(), 4 decimals, measured from its own point');
+        $this->assertEqualsWithDelta(
+            [$meters(0.02), $meters(0.01), 0.0, $meters(0.98)],
+            array_column($withDistance, '_distance'),
+            0.0002,
+            'withDistance(): kept by select(), 4 decimals, measured from its own point'
+        );
         foreach ($db->query('pd')->nearest('loc', 0, 0, 2)->select(['n'])->get() as $row) {
             $this->assertArrayNotHasKey('_distance', $row, 'nearest(): dropped unless selected');
         }
@@ -1130,9 +1228,13 @@ class SpecQueryTest extends RegressionTestCase
             $users = 'users' . $n;
             $orders = 'orders' . $n;
             $db->insert($users, [['name' => 'u0'], ['name' => 'u1'], ['name' => 'u2']]);
-            $db->insert($orders, array_map(function ($r) { return $r === self::MISSING ? ['x' => 1] : ['user_id' => $r]; }, $refs));
+            $db->insert($orders, array_map(function ($r) {
+                return $r === self::MISSING ? ['x' => 1] : ['user_id' => $r];
+            }, $refs));
             $userRecords = $db->find($users, 0);
-            $want = array_map(function ($k) use ($userRecords) { return $k === null ? null : $userRecords[$k]; }, $expected);
+            $want = array_map(function ($k) use ($userRecords) {
+                return $k === null ? null : $userRecords[$k];
+            }, $expected);
             $joined = $db->query($orders)->join($users, 'user_id', 'key')->get();
             $this->assertSame($want, array_column($joined, $users), "$users: attached under the database name");
             $this->assertSame($want, array_column($db->query($orders)->join($users, 'user_id', 'key', 'buyer')->get(), 'buyer'), 'alias');
@@ -1156,7 +1258,9 @@ class SpecQueryTest extends RegressionTestCase
         $refs = [5, '5', 5.0, 1.5, '1.5', true, 1, '1', 1.0, '007', 7, '7', null, [5], false, 0, '0', -0.0, '', 'nope', self::MISSING, '-0', ' 5'];
         // By hand: the foreign key (index in joinForeignRows) each ref joins, null for none
         $expected = [2, 2, 2, 3, 4, 5, 6, 6, 6, 7, 8, 8, null, null, 11, 12, 12, 12, 13, null, null, null, null];
-        $local = array_map(function ($r) { return $r === self::MISSING ? ['f' => 'stored'] : ['ref' => $r, 'f' => 'stored']; }, $refs);
+        $local = array_map(function ($r) {
+            return $r === self::MISSING ? ['f' => 'stored'] : ['ref' => $r, 'f' => 'stored'];
+        }, $refs);
         $variants = [['plain', ['shardingEnabled' => false], false], ['indexed', ['shardingEnabled' => false], true], ['sharded', ['shardSize' => 4], true]];
         foreach ($variants as [$variant, $config, $indexed]) {
             $db = $this->db($config);
@@ -1167,7 +1271,9 @@ class SpecQueryTest extends RegressionTestCase
             }
             $db->insert('lj', $local);
             $foreignRecords = $db->find($foreign, 0);
-            $want = array_map(function ($k) use ($foreignRecords) { return $k === null ? null : $foreignRecords[$k]; }, $expected);
+            $want = array_map(function ($k) use ($foreignRecords) {
+                return $k === null ? null : $foreignRecords[$k];
+            }, $expected);
             $this->assertSame($want, array_column($db->query('lj')->join($foreign, 'ref', 'id', 'f')->get(), 'f'), $variant);
             // The attached record replaces the field in the result only
             $this->assertSame(array_fill(0, count($refs), 'stored'), array_column($db->find('lj', 0), 'f'), "$variant: storage unchanged");
@@ -1192,7 +1298,7 @@ class SpecQueryTest extends RegressionTestCase
         foreach ([true, false] as $autoCreate) {
             $db = $this->db(['autoCreateDB' => $autoCreate]);
             $db->createDB('jl');
-            $this->assertSame(['n' => 3], $db->insert('jl', [['ref' => 0], ['ref' => '1'], ['ref' => 'x']]));
+            $this->assertSame(['n' => 3, 'keys' => [0, 1, 2]], $db->insert('jl', [['ref' => 0], ['ref' => '1'], ['ref' => 'x']]));
             $before = glob($this->testDbDir . '*');
             $this->assertSame([null, null, null], array_column($db->query('jl')->join('nowhere', 'ref', 'key')->get(), 'nowhere'));
             $this->assertSame([null, null, null], array_column($db->query('jl')->join('nowhere', 'ref', 'id', 'w')->get(), 'w'));
@@ -1215,8 +1321,12 @@ class SpecQueryTest extends RegressionTestCase
         ]);
         $rows = $db->query('items')->join('cust', 'c', 'key')->join('prod', 'p', 'sku')->where(['qty' => ['$gte' => 2]])->sort('qty', 'desc')->limit(3)->get();
         $this->assertSame([2, 4, 0], self::keysOf($rows));
-        $this->assertSame(['Ann', 'Bob', 'Ann'], array_map(function ($r) { return $r['cust']['name']; }, $rows));
-        $this->assertSame(['Pen', 'Ink', 'Ink'], array_map(function ($r) { return $r['prod']['title']; }, $rows));
+        $this->assertSame(['Ann', 'Bob', 'Ann'], array_map(function ($r) {
+            return $r['cust']['name'];
+        }, $rows));
+        $this->assertSame(['Pen', 'Ink', 'Ink'], array_map(function ($r) {
+            return $r['prod']['title'];
+        }, $rows));
         $all = $db->query('items')->join('cust', 'c', 'key')->join('prod', 'p', 'sku')->get();
         $this->assertNull($all[3]['cust'], 'no customer 2');
         $this->assertNull($all[3]['prod'], 'no product p3');
@@ -1227,7 +1337,9 @@ class SpecQueryTest extends RegressionTestCase
         $groups = $db->query('items')->join('cust', 'c', 'key')->groupBy('c')->get();
         $this->assertSame([0, 1, 2], array_column($groups, '_group'));
         $this->assertSame([['Ann', 'Ann'], ['Bob', 'Bob'], [null]], array_map(function ($g) {
-            return array_map(function ($item) { return $item['cust']['name'] ?? null; }, $g['_items']);
+            return array_map(function ($item) {
+                return $item['cust']['name'] ?? null;
+            }, $g['_items']);
         }, $groups));
     }
 
@@ -1253,8 +1365,10 @@ class SpecQueryTest extends RegressionTestCase
             $this->assertSame(['n' => 2], $db->query($name)->where(['grp' => 'x'])->sort('s')->offset(1)->limit(2)->except(['s'])->delete());
             $this->assertSame([1, 3, 4, 5, 6, 7], self::keysOf($db->find($name, 0)));
             // n desc among b, d, e, f, g, h: h, g, f
-            $this->assertSame(['n' => 3, 'fields_removed' => ['s']],
-                $db->query($name)->sort('n', 'desc')->limit(3)->select(['n'])->join('other', 'n', 'n')->removeFields(['s', 'nothere']));
+            $this->assertSame(
+                ['n' => 3, 'fields_removed' => ['s']],
+                $db->query($name)->sort('n', 'desc')->limit(3)->select(['n'])->join('other', 'n', 'n')->removeFields(['s', 'nothere'])
+            );
             $this->assertSame([1, 3, 4], self::keysOf($db->query($name)->where(['s' => ['$exists' => true]])->get()));
             $this->assertSame(self::canon([['n' => 'h', 'grp' => 'y', 'top' => true, 'key' => 7]]), self::canon($db->find($name, ['key' => 7])));
             // Nothing selected: nothing written
@@ -1278,9 +1392,15 @@ class SpecQueryTest extends RegressionTestCase
         $db->insert('lg', [['g' => 1, 'a' => 1], ['g' => 2, 'a' => 2]]);
         $before = $db->find('lg', 0);
         $writes = [
-            'update' => function ($q) { return $q->update(['a' => 9]); },
-            'delete' => function ($q) { return $q->delete(); },
-            'removeFields' => function ($q) { return $q->removeFields(['a']); },
+            'update' => function ($q) {
+                return $q->update(['a' => 9]);
+            },
+            'delete' => function ($q) {
+                return $q->delete();
+            },
+            'removeFields' => function ($q) {
+                return $q->removeFields(['a']);
+            },
         ];
         foreach ($writes as $label => $write) {
             try {
@@ -1288,7 +1408,7 @@ class SpecQueryTest extends RegressionTestCase
                 $this->fail("$label with groupBy() must throw");
             } catch (\LogicException $e) {
                 $this->assertSame(\LogicException::class, get_class($e), $label);
-                $this->assertSame('noneDB: update(), delete() and removeFields() cannot be combined with groupBy()', $e->getMessage());
+                $this->assertSame('noneDB: a write of the query builder (update(), modify(), upsert(), increment(), decrement(), delete(), removeFields(), findOneAndUpdate(), findOneAndDelete()) cannot be combined with groupBy()', $e->getMessage());
             }
         }
         $this->assertSame($before, $db->find('lg', 0));
@@ -1322,7 +1442,7 @@ class SpecQueryTest extends RegressionTestCase
         }
         $this->assertSame([['a' => 1, 'key' => 0]], $db->find('ins', 0), 'nothing written');
         // A nested "key" is fine, floats keep their type, keys continue
-        $this->assertSame(['n' => 2], $db->insert('ins', [['data' => ['key' => 'v']], ['f' => 2.0]]));
+        $this->assertSame(['n' => 2, 'keys' => [1, 2]], $db->insert('ins', [['data' => ['key' => 'v']], ['f' => 2.0]]));
         $this->assertSame(self::canon([['a' => 1, 'key' => 0], ['data' => ['key' => 'v'], 'key' => 1], ['f' => 2.0, 'key' => 2]]), self::canon($db->find('ins', 0)));
     }
 
@@ -1334,10 +1454,11 @@ class SpecQueryTest extends RegressionTestCase
         $bad = 'Please check your update parameters';
         foreach ([
             'x', 5, null, [], [1 => ['set' => ['x' => 1]]], [['n' => 'a']], [['n' => 'a'], 'set'], [['n' => 'a'], ['set' => 'str']],
-            [['n' => 'a'], ['set' => ['key' => 5]]], ['n', ['set' => ['x' => 1]]], [['n' => 'a'], ['put' => ['x' => 1]]], [['n' => 'a'], ['set' => null]],
+            [['n' => 'a'], ['set' => ['key' => 5]]], ['n', ['set' => ['x' => 1]]], [['n' => 'a'], ['set' => null]],
         ] as $data) {
             $this->assertSame(['n' => 0, 'error' => $bad], $db->update('ud', $data), var_export($data, true));
         }
+        $this->assertSame(['n' => 0, 'error' => "unknown update operator 'put'"], $db->update('ud', [['n' => 'a'], ['put' => ['x' => 1]]]));
         $result = $db->update('ud', [['n' => 'a'], ['set' => ['x' => NAN]]]);
         $this->assertSame(0, $result['n']);
         $this->assertStringStartsWith('update data cannot be encoded as JSON', $result['error']);
@@ -1368,16 +1489,42 @@ class SpecQueryTest extends RegressionTestCase
             }
         }
         $runners = [
-            'get' => function ($q) { return $q->get(); }, 'count' => function ($q) { return $q->count(); },
-            'first' => function ($q) { return $q->first(); }, 'last' => function ($q) { return $q->last(); },
-            'exists' => function ($q) { return $q->exists(); }, 'sum' => function ($q) { return $q->sum('a'); },
-            'avg' => function ($q) { return $q->avg('a'); }, 'min' => function ($q) { return $q->min('a'); },
-            'max' => function ($q) { return $q->max('a'); }, 'distinct' => function ($q) { return $q->distinct('a'); },
-            'update' => function ($q) { return $q->update(['z' => 1]); }, 'delete' => function ($q) { return $q->delete(); },
-            'removeFields' => function ($q) { return $q->removeFields(['a']); },
+            'get' => function ($q) {
+                return $q->get();
+            }, 'count' => function ($q) {
+                return $q->count();
+            },
+            'first' => function ($q) {
+                return $q->first();
+            }, 'last' => function ($q) {
+                return $q->last();
+            },
+            'exists' => function ($q) {
+                return $q->exists();
+            }, 'sum' => function ($q) {
+                return $q->sum('a');
+            },
+            'avg' => function ($q) {
+                return $q->avg('a');
+            }, 'min' => function ($q) {
+                return $q->min('a');
+            },
+            'max' => function ($q) {
+                return $q->max('a');
+            }, 'distinct' => function ($q) {
+                return $q->distinct('a');
+            },
+            'update' => function ($q) {
+                return $q->update(['z' => 1]);
+            }, 'delete' => function ($q) {
+                return $q->delete();
+            },
+            'removeFields' => function ($q) {
+                return $q->removeFields(['a']);
+            },
         ];
         $specs = [
-            [['$gtee' => 1], "noneDB: unknown operator '\$gtee' (supported: \$gt, \$gte, \$lt, \$lte, \$ne, \$eq, \$in, \$nin, \$exists, \$like, \$regex, \$contains)"],
+            [['$gtee' => 1], "noneDB: unknown operator '\$gtee' (supported: \$gt, \$gte, \$lt, \$lte, \$ne, \$eq, \$in, \$nin, \$exists, \$like, \$regex, \$contains, \$all, \$size, \$elemMatch, \$type, \$mod, \$not)"],
             [['$in' => 'notarray'], 'noneDB: $in needs an array'],
             [['$nin' => 5], 'noneDB: $nin needs an array'],
             [['$regex' => '(unclosed'], "noneDB: invalid \$regex pattern '(unclosed'"],
@@ -1464,7 +1611,9 @@ class SpecQueryTest extends RegressionTestCase
             $all = [0, 1, 2, 3, 4, 5];
             foreach ($values as $value) {
                 $label = "$name key " . var_export($value, true);
-                $listed = array_values(array_filter(self::refKeyList($value), function ($k) { return $k <= 5; }));
+                $listed = array_values(array_filter(self::refKeyList($value), function ($k) {
+                    return $k <= 5;
+                }));
                 $sorted = $listed;
                 sort($sorted);
                 $this->assertSame($listed, self::keysOf($db->find($name, ['key' => $value])), "find $label (key-list order)");
@@ -1530,7 +1679,9 @@ class SpecQueryTest extends RegressionTestCase
         }
         $db = $this->db(['shardSize' => 3]);
         $this->seedFolding($db, 'se');
-        $s = function (string $term, array $fields = []) use ($db) { return self::keysOf($db->query('se')->search($term, $fields)->get()); };
+        $s = function (string $term, array $fields = []) use ($db) {
+            return self::keysOf($db->query('se')->search($term, $fields)->get());
+        };
         $this->assertSame([0], $s('php tutorial'), 'no word splitting: "tutorial on php" doesn\'t match');
         $this->assertSame([0, 1], $s('PHP'), 'nested arrays (tags, meta) are not searched');
         $this->assertSame([0], $s('php', ['body']));
@@ -1580,7 +1731,9 @@ class SpecQueryTest extends RegressionTestCase
     /** @test without mbstring: like() uses PCRE /iu (misses ß/ss and İ/i), search() folds only ASCII letters */
     public function foldingWithoutMbstring(): void
     {
-        $this->setMbstringHook(function () { return false; });
+        $this->setMbstringHook(function () {
+            return false;
+        });
         try {
             $db = $this->db();
             $this->seedFolding($db, 'nm');
@@ -1593,7 +1746,9 @@ class SpecQueryTest extends RegressionTestCase
             $this->assertSame([2], $like('body', 'strasse'), 'ß is not ss without mbstring');
             $this->assertSame([7], $like('body', 'ğüneş'), 'PCRE /iu folds Ğ/ğ');
             $this->assertSame([0, 1], $like('t', 'php'));
-            $s = function (string $term) use ($db) { return self::keysOf($db->query('nm')->search($term)->get()); };
+            $s = function (string $term) use ($db) {
+                return self::keysOf($db->query('nm')->search($term)->get());
+            };
             $this->assertSame([4, 5], $s('izmir'));
             $this->assertSame([2], $s('strasse'));
             $this->assertSame([], $s('ğüneş'), 'only ASCII letters are folded');
@@ -1653,7 +1808,7 @@ class SpecQueryTest extends RegressionTestCase
         $this->assertSame([0, 1, 2, 3, 4], self::keysOf($db->query('ws')->where(['v' => ['$lt' => 8]])->get()), '$lt');
         $this->assertSame([0, 1, 2, 3, 4], self::keysOf($db->query('ws')->between('v', 7, 7)->get()), 'between()');
         $this->assertSame([0, 1, 2, 3, 4], self::keysOf($db->between('ws', 'v', 7, 7)), 'noneDB::between()');
-        $this->assertSame(43.0, $db->query('ws')->sum('v'), 'sum: 7 * 5 + 8');
+        $this->assertSame(43, $db->query('ws')->sum('v'), 'sum: 7 * 5 + 8');
         $this->assertNumber(43, $db->sum('ws', 'v'));
         $this->assertSame(43 / 6, $db->query('ws')->avg('v'));
         $this->assertSame(7, $db->query('ws')->min('v'));
@@ -1683,7 +1838,9 @@ class SpecQueryTest extends RegressionTestCase
             $this->assertSame(0, $db->query($name)->nearest('loc', 0, 0, 0)->count());
             $this->assertFalse($db->query($name)->nearest('loc', 0, 0, 0)->exists());
             // Box: longitudes 0.015..0.075 = i 2..7; within 5000 m of (0, 0): i 0..4 (0.01 degree on the equator = 1111.95 m)
-            $meters = function (int $i) { return 6371000.0 * deg2rad($i * 0.01); };
+            $meters = function (int $i) {
+                return 6371000.0 * deg2rad($i * 0.01);
+            };
             foreach ([
                 $db->query($name)->withinBBox('loc', 0.015, -1, 0.075, 1)->withinDistance('loc', 0, 0, 5000),
                 $db->query($name)->withinDistance('loc', 0, 0, 5000)->withinBBox('loc', 0.015, -1, 0.075, 1),
@@ -1699,8 +1856,10 @@ class SpecQueryTest extends RegressionTestCase
                 $this->assertSame('spatial', $plan['access']);
                 $this->assertFalse($plan['earlyExit']);
             }
-            $this->assertSame(['withinBBox', 'withinDistance'],
-                $db->query($name)->withinBBox('loc', 0, 0, 1, 1)->withinDistance('loc', 0, 0, 1)->explain()['spatial']);
+            $this->assertSame(
+                ['withinBBox', 'withinDistance'],
+                $db->query($name)->withinBBox('loc', 0, 0, 1, 1)->withinDistance('loc', 0, 0, 1)->explain()['spatial']
+            );
             // nearest() among other filters: its k after the where() filter, nearest first
             $this->assertSame([5, 7], self::keysOf($db->query($name)->nearest('loc', 0.051, 0, 2)->where(['i' => ['$in' => [1, 5, 7, 9]]])->get()));
         }

@@ -23,7 +23,9 @@ class HeldDataTest extends RegressionTestCase
     {
         $config += ['shardSize' => 10, 'cacheMemoryLimit' => $this->limit()];
         $db = $this->db($config);
-        $db->insert('hd', array_map(function ($n) { return ['u' => 'u' . $n, 'n' => $n]; }, range(0, $records - 1)));
+        $db->insert('hd', array_map(function ($n) {
+            return ['u' => 'u' . $n, 'n' => $n];
+        }, range(0, $records - 1)));
         $db->createFieldIndex('hd', 'u');
         \noneDB::clearStaticCache();
         Testing::set('cacheMemoryLimit', $config['cacheMemoryLimit'] === 'auto' ? null : $config['cacheMemoryLimit']);
@@ -48,6 +50,7 @@ class HeldDataTest extends RegressionTestCase
     /** @test */
     public function aShardInRepeatedUseAnswersFromItsHeldBytesAsTheDiskDoes(): void
     {
+        $this->withoutCacheCheck('moves a data file away behind the process that holds its bytes');
         $db = $this->shards();
         $before = $this->stat('dataHeld');
         $this->assertSame(['u' => 'u35', 'n' => 35, 'key' => 35], $db->find('hd', ['u' => 'u35'])[0]);
@@ -62,8 +65,11 @@ class HeldDataTest extends RegressionTestCase
         $reads = $this->stat('heldReads');
         try {
             $this->assertSame(['u' => 'u37', 'n' => 37, 'key' => 37], $db->find('hd', ['u' => 'u37'])[0]);
-            $this->assertSame([['u' => 'u30', 'n' => 30, 'key' => 30], ['u' => 'u31', 'n' => 31, 'key' => 31]],
-                array_values($db->find('hd', ['key' => [30, 31]])), 'several keys of the shard too');
+            $this->assertSame(
+                [['u' => 'u30', 'n' => 30, 'key' => 30], ['u' => 'u31', 'n' => 31, 'key' => 31]],
+                array_values($db->find('hd', ['key' => [30, 31]])),
+                'several keys of the shard too'
+            );
         } finally {
             rename($file . '.away', $file);
         }
@@ -90,7 +96,9 @@ class HeldDataTest extends RegressionTestCase
         $config = ['shardSize' => 8000, 'cacheMemoryLimit' => $this->limit()];
         $db = $this->db($config);
         foreach (array_chunk(range(0, 15999), 4000) as $part) {
-            $db->insert('hd', array_map(function ($n) { return ['u' => $n % 7]; }, $part));
+            $db->insert('hd', array_map(function ($n) {
+                return ['u' => $n % 7];
+            }, $part));
         }
         \noneDB::clearStaticCache();
         $config['cacheMemoryLimit'] = 2 * (memory_get_usage() + 640000);
@@ -135,13 +143,18 @@ class HeldDataTest extends RegressionTestCase
         $this->assertSame($before, $this->stat('dataHeld'));
     }
 
-    /** @test */
+    /**
+     * @test Its own process: 7 MB of records (see aHeldBodyAnswersWithTheShardsWhoseFiltersHoldTheValue)
+     * @runInSeparateProcess
+     */
     public function aLargerFileWaitsForMoreUses(): void
     {
         // Lines of about 35 KB: a shard of 10 is about 350 KB, more than two uses pay for (131072 bytes each), less than three
         $db = $this->db(['shardSize' => 10, 'cacheMemoryLimit' => $this->limit()]);
         $pad = str_repeat('x', 35000);
-        $db->insert('hd', array_map(function ($n) use ($pad) { return ['u' => 'u' . $n, 'p' => $pad]; }, range(0, 199)));
+        $db->insert('hd', array_map(function ($n) use ($pad) {
+            return ['u' => 'u' . $n, 'p' => $pad];
+        }, range(0, 199)));
         $db->createFieldIndex('hd', 'u');
         \noneDB::clearStaticCache();
         Testing::set('cacheMemoryLimit', $this->limit());
@@ -259,6 +272,7 @@ class HeldDataTest extends RegressionTestCase
     /** @test */
     public function checkIntegrityReadsTheDiskNotTheBytesHeld(): void
     {
+        $this->withoutCacheCheck('changes a data file behind the process that holds its bytes');
         $db = $this->shards();
         $db->find('hd', ['u' => 'u35']);
         $db->find('hd', ['u' => 'u36']);
@@ -291,7 +305,9 @@ class HeldDataTest extends RegressionTestCase
     public function aWholeReadOfASegmentWithoutGarbageSplitsItsLines(): void
     {
         $db = $this->db(['shardingEnabled' => false]);
-        $db->insert('hd', array_map(function ($n) { return ['n' => $n, 'p' => str_repeat('x', $n % 300)]; }, range(0, 4999)));
+        $db->insert('hd', array_map(function ($n) {
+            return ['n' => $n, 'p' => str_repeat('x', $n % 300)];
+        }, range(0, 4999)));
         \noneDB::clearStaticCache();
         $db = $this->db(['shardingEnabled' => false]);
         $before = $this->stat('liveReads');
@@ -328,12 +344,18 @@ class HeldDataTest extends RegressionTestCase
     public function aSegmentWithGarbageIsReadByPosition(): void
     {
         foreach ([
-            'an update' => function ($db) { $db->update('hd', [['key' => 3], ['set' => ['m' => 1]]]); },
-            'a delete' => function ($db) { $db->delete('hd', ['key' => 3]); },
+            'an update' => function ($db) {
+                $db->update('hd', [['key' => 3], ['set' => ['m' => 1]]]);
+            },
+            'a delete' => function ($db) {
+                $db->delete('hd', ['key' => 3]);
+            },
         ] as $case => $change) {
             $this->cleanTestDirectory();
             $db = $this->db(['shardingEnabled' => false]);
-            $db->insert('hd', array_map(function ($n) { return ['n' => $n]; }, range(0, 9)));
+            $db->insert('hd', array_map(function ($n) {
+                return ['n' => $n];
+            }, range(0, 9)));
             $change($db);
             $expected = $case === 'an update' ? range(0, 9) : array_values(array_diff(range(0, 9), [3]));
             \noneDB::clearStaticCache();
@@ -349,7 +371,9 @@ class HeldDataTest extends RegressionTestCase
     {
         // Compaction keeps the highest key by a tombstone: no garbage line, one that is no record
         $db = $this->db(['shardingEnabled' => false]);
-        $db->insert('hd', array_map(function ($n) { return ['n' => $n]; }, range(0, 99)));
+        $db->insert('hd', array_map(function ($n) {
+            return ['n' => $n];
+        }, range(0, 99)));
         $db->delete('hd', ['key' => 99]);
         $db->compact('hd');
         $header = $this->readKeyIndexFile($this->dbPath('hd', 'kix'))['header'];
@@ -364,8 +388,11 @@ class HeldDataTest extends RegressionTestCase
     /** @test */
     public function aKeyTheLinesDontHoldIsLeftToTheReadByPosition(): void
     {
+        $this->withoutCacheCheck('writes a checkpoint with a key the data does not hold');
         $db = $this->db(['shardingEnabled' => false]);
-        $db->insert('hd', array_map(function ($n) { return ['n' => $n]; }, range(0, 99)));
+        $db->insert('hd', array_map(function ($n) {
+            return ['n' => $n];
+        }, range(0, 99)));
         $kix = $this->dbPath('hd', 'kix');
         $checkpoint = $this->readKeyIndexFile($kix);
         \noneDB::clearStaticCache();
@@ -382,7 +409,9 @@ class HeldDataTest extends RegressionTestCase
     public function aShardWithoutCandidatesIsNotRead(): void
     {
         $db = $this->db(['shardSize' => 10]);
-        $db->insert('hd', array_map(function ($n) { return ['a' => $n % 2, 'b' => ($n + 1) % 2]; }, range(0, 39)));
+        $db->insert('hd', array_map(function ($n) {
+            return ['a' => $n % 2, 'b' => ($n + 1) % 2];
+        }, range(0, 39)));
         $db->createFieldIndex('hd', 'a');
         $db->createFieldIndex('hd', 'b');
         // Both fields are in every shard, the two values never in one record: the filters let every shard through, its candidates are none
@@ -395,7 +424,9 @@ class HeldDataTest extends RegressionTestCase
     public function aFieldWithoutAnIndexGetsNone(): void
     {
         $db = $this->db(['shardSize' => 10]);
-        $db->insert('hd', array_map(function ($n) { return ['a' => $n % 2, 'plain' => 'p' . $n]; }, range(0, 39)));
+        $db->insert('hd', array_map(function ($n) {
+            return ['a' => $n % 2, 'plain' => 'p' . $n];
+        }, range(0, 39)));
         $db->createFieldIndex('hd', 'a');
         $this->assertSame([3], array_column($db->find('hd', ['a' => 1, 'plain' => 'p3']), 'key'));
         $this->assertSame([3], array_column($db->find('hd', ['plain' => 'p3']), 'key'));
@@ -406,7 +437,9 @@ class HeldDataTest extends RegressionTestCase
     public function linesOutOfKeyOrderAreSorted(): void
     {
         $db = $this->db(['shardingEnabled' => false]);
-        $db->insert('hd', array_map(function ($n) { return ['n' => 100 + $n]; }, range(0, 99))); // past the checkpoint threshold
+        $db->insert('hd', array_map(function ($n) {
+            return ['n' => 100 + $n];
+        }, range(0, 99))); // past the checkpoint threshold
         $data = $this->dbPath('hd', 'data');
         $kix = $this->dbPath('hd', 'kix');
         $checkpoint = $this->readKeyIndexFile($kix);
@@ -429,8 +462,11 @@ class HeldDataTest extends RegressionTestCase
     /** @test */
     public function aLineThatIsNotWhereTheIndexSaysIsLeftToTheReadByPosition(): void
     {
+        $this->withoutCacheCheck('writes a data file whose lines are not where the checkpoint says');
         $db = $this->db(['shardingEnabled' => false]);
-        $db->insert('hd', array_map(function ($n) { return ['n' => 100 + $n]; }, range(0, 99)));
+        $db->insert('hd', array_map(function ($n) {
+            return ['n' => 100 + $n];
+        }, range(0, 99)));
         $data = $this->dbPath('hd', 'data');
         $this->assertFileExists($this->dbPath('hd', 'kix'), 'precondition: an index on disk the swap goes behind');
         \noneDB::clearStaticCache();
@@ -481,11 +517,18 @@ class HeldDataTest extends RegressionTestCase
      */
     public function aWrongLengthInTheIndexGivesNoWrongRecord(): void
     {
-        foreach (['all records' => function ($db) { return $db->find('hd', 0); },
-                  'by key' => function ($db) { return array_merge($db->find('hd', ['key' => 50]), $db->find('hd', ['key' => 99])); }] as $read => $run) {
+        $this->withoutCacheCheck('writes a checkpoint with wrong lengths');
+        foreach (['all records' => function ($db) {
+            return $db->find('hd', 0);
+        },
+                  'by key' => function ($db) {
+                      return array_merge($db->find('hd', ['key' => 50]), $db->find('hd', ['key' => 99]));
+                  }] as $read => $run) {
             $this->cleanTestDirectory();
             $db = $this->db(['shardingEnabled' => false]);
-            $db->insert('hd', array_map(function ($n) { return ['n' => 100 + $n]; }, range(0, 99)));
+            $db->insert('hd', array_map(function ($n) {
+                return ['n' => 100 + $n];
+            }, range(0, 99)));
             $kix = $this->dbPath('hd', 'kix');
             $checkpoint = $this->readKeyIndexFile($kix);
             \noneDB::clearStaticCache();

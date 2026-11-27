@@ -1,4 +1,5 @@
 <?php
+
 /**
  * Shared setup for the examples.
  *

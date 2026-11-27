@@ -1,4 +1,5 @@
 <?php
+
 /**
  * The cost of durability 'durable' against 'performance' (docs/DURABILITY.md): the same operations in both modes, each
  * mode in a process of its own, median and p95 per operation and the syncs each made (getDurability()['syncs']).
@@ -21,7 +22,9 @@ if ($options['mode'] !== null) {
     exec('rm -rf ' . escapeshellarg($dir));
     $config = ['secretKey' => 'durability-cost-key-0123456789abcdef', 'dbDir' => $dir, 'durability' => $options['mode'], 'shardingEnabled' => false];
     $db = new noneDB($config);
-    $db->insert('d', array_map(function ($i) { return ['n' => $i, 'v' => str_repeat('x', 40)]; }, range(0, 9999)));
+    $db->insert('d', array_map(function ($i) {
+        return ['n' => $i, 'v' => str_repeat('x', 40)];
+    }, range(0, 9999)));
     $measure = function (callable $op, int $count) use ($db) {
         $times = [];
         $before = $db->getDurability()['syncs'];
@@ -37,15 +40,27 @@ if ($options['mode'] !== null) {
     };
     $next = 10000;
     $result = [
-        'insert one record' => $measure(function () use ($db, &$next) { $db->insert('d', ['n' => $next++, 'v' => 'y']); }, $runs),
+        'insert one record' => $measure(function () use ($db, &$next) {
+            $db->insert('d', ['n' => $next++, 'v' => 'y']);
+        }, $runs),
         'insert 100 records' => $measure(function () use ($db, &$next) {
-            $db->insert('d', array_map(function ($i) { return ['n' => $i, 'v' => 'z']; }, range($next, $next + 99)));
+            $db->insert('d', array_map(function ($i) {
+                return ['n' => $i, 'v' => 'z'];
+            }, range($next, $next + 99)));
             $next += 100;
         }, max(10, intdiv($runs, 10))),
-        'update one record by key' => $measure(function ($i) use ($db) { $db->update('d', [['key' => $i], ['set' => ['v' => 'u' . $i]]]); }, $runs),
-        'delete one record by key' => $measure(function ($i) use ($db) { $db->delete('d', ['key' => 5000 + $i]); }, $runs),
-        'create a database' => $measure(function ($i) use ($db) { $db->createDB('c' . $i); }, max(10, intdiv($runs, 10))),
-        'compact (10 000 records, after the writes above)' => $measure(function () use ($db) { $db->compact('d'); }, 1),
+        'update one record by key' => $measure(function ($i) use ($db) {
+            $db->update('d', [['key' => $i], ['set' => ['v' => 'u' . $i]]]);
+        }, $runs),
+        'delete one record by key' => $measure(function ($i) use ($db) {
+            $db->delete('d', ['key' => 5000 + $i]);
+        }, $runs),
+        'create a database' => $measure(function ($i) use ($db) {
+            $db->createDB('c' . $i);
+        }, max(10, intdiv($runs, 10))),
+        'compact (10 000 records, after the writes above)' => $measure(function () use ($db) {
+            $db->compact('d');
+        }, 1),
     ];
     exec('rm -rf ' . escapeshellarg($dir));
     echo json_encode($result);

@@ -12,6 +12,11 @@ use noneDB\Tests\RegressionTestCase;
  * complete contents, and random find()/query() results, must be identical. Runs in several storage
  * configurations: non-sharded, sharded with tiny shards (the switch to shards happens mid-run), field
  * indexes, write buffer, and two instances with separate caches used alternately.
+ *
+ * What the process caches is compared with the files every hundredth operation and at the end of every program (the
+ * cache coherence check, tests/Support/CacheCoherence.php). Not in every lock session: measured, that takes this test
+ * from 21 s to 286 s (17 822 sessions checked) and finds nothing. The check after every step is the work of
+ * CacheTransitionsFuzzTest, and a run of the suite with NONEDB_CACHE_CHECK=1 checks every session of this test too.
  */
 class DifferentialFuzzTest extends RegressionTestCase
 {
@@ -114,10 +119,14 @@ class DifferentialFuzzTest extends RegressionTestCase
         $has = array_key_exists($field, $rec);
         $v = $has ? $rec[$field] : null;
         switch ($op) {
-            case '$gt':  $c = $has ? self::cmp($v, $operand) : null; return $c !== null && $c > 0;
-            case '$gte': $c = $has ? self::cmp($v, $operand) : null; return $c !== null && $c >= 0;
-            case '$lt':  $c = $has ? self::cmp($v, $operand) : null; return $c !== null && $c < 0;
-            case '$lte': $c = $has ? self::cmp($v, $operand) : null; return $c !== null && $c <= 0;
+            case '$gt':  $c = $has ? self::cmp($v, $operand) : null;
+                return $c !== null && $c > 0;
+            case '$gte': $c = $has ? self::cmp($v, $operand) : null;
+                return $c !== null && $c >= 0;
+            case '$lt':  $c = $has ? self::cmp($v, $operand) : null;
+                return $c !== null && $c < 0;
+            case '$lte': $c = $has ? self::cmp($v, $operand) : null;
+                return $c !== null && $c <= 0;
             case '$ne':  return !$has || $v !== $operand;
             case '$eq':  return $has && $v === $operand;
             case '$in':  return $has && in_array($v, $operand, true);
@@ -146,11 +155,21 @@ class DifferentialFuzzTest extends RegressionTestCase
     // Order B: null < bool < numbers < numeric strings (by number) < other strings (bytes) < arrays
     private static function sortRank($v): int
     {
-        if ($v === null) return 0;
-        if (is_bool($v)) return 1;
-        if (is_int($v) || is_float($v)) return 2;
-        if (is_string($v) && is_numeric(rtrim($v, " \t\n\r\v\f"))) return 3;
-        if (is_string($v)) return 4;
+        if ($v === null) {
+            return 0;
+        }
+        if (is_bool($v)) {
+            return 1;
+        }
+        if (is_int($v) || is_float($v)) {
+            return 2;
+        }
+        if (is_string($v) && is_numeric(rtrim($v, " \t\n\r\v\f"))) {
+            return 3;
+        }
+        if (is_string($v)) {
+            return 4;
+        }
         return 5;
     }
 
@@ -158,10 +177,18 @@ class DifferentialFuzzTest extends RegressionTestCase
     {
         $ra = self::sortRank($a);
         $rb = self::sortRank($b);
-        if ($ra !== $rb) return $ra <=> $rb;
-        if ($ra === 3) return (rtrim($a, " \t\n\r\v\f") + 0) <=> (rtrim($b, " \t\n\r\v\f") + 0);
-        if ($ra === 4) return strcmp($a, $b) <=> 0;
-        if ($ra === 5) return strcmp(json_encode($a), json_encode($b)) <=> 0;
+        if ($ra !== $rb) {
+            return $ra <=> $rb;
+        }
+        if ($ra === 3) {
+            return (rtrim($a, " \t\n\r\v\f") + 0) <=> (rtrim($b, " \t\n\r\v\f") + 0);
+        }
+        if ($ra === 4) {
+            return strcmp($a, $b) <=> 0;
+        }
+        if ($ra === 5) {
+            return strcmp(json_encode($a), json_encode($b)) <=> 0;
+        }
         return $a <=> $b;
     }
 
@@ -175,33 +202,51 @@ class DifferentialFuzzTest extends RegressionTestCase
             if ($hasWhere) {
                 $all = true;
                 foreach ($q['where'] as $g) {
-                    if (!self::groupMatch($r, $g)) { $all = false; break; }
+                    if (!self::groupMatch($r, $g)) {
+                        $all = false;
+                        break;
+                    }
                 }
                 $match = $all;
             }
             if (!$match && $hasOr) {
                 foreach ($q['or'] as $g) {
-                    if (self::groupMatch($r, $g)) { $match = true; break; }
+                    if (self::groupMatch($r, $g)) {
+                        $match = true;
+                        break;
+                    }
                 }
             }
-            if (!$match) return false;
+            if (!$match) {
+                return false;
+            }
             foreach ($q['whereIn'] as [$f, $vals]) {
-                if (!array_key_exists($f, $r) || !in_array($r[$f], $vals, true)) return false;
+                if (!array_key_exists($f, $r) || !in_array($r[$f], $vals, true)) {
+                    return false;
+                }
             }
             foreach ($q['whereNotIn'] as [$f, $vals]) {
-                if (array_key_exists($f, $r) && in_array($r[$f], $vals, true)) return false;
+                if (array_key_exists($f, $r) && in_array($r[$f], $vals, true)) {
+                    return false;
+                }
             }
             // A field of whereNot() matches when all its conditions match; any matching field excludes
             foreach ($q['whereNot'] as $g) {
                 foreach ($g as $f => $v) {
-                    if (self::groupMatch($r, [$f => $v])) return false;
+                    if (self::groupMatch($r, [$f => $v])) {
+                        return false;
+                    }
                 }
             }
             foreach ($q['between'] as [$f, $min, $max]) {
-                if (!array_key_exists($f, $r)) return false;
+                if (!array_key_exists($f, $r)) {
+                    return false;
+                }
                 $lo = self::cmp($r[$f], $min);
                 $hi = self::cmp($r[$f], $max);
-                if ($lo === null || $hi === null || $lo < 0 || $hi > 0) return false;
+                if ($lo === null || $hi === null || $lo < 0 || $hi > 0) {
+                    return false;
+                }
             }
             return true;
         }));
@@ -213,7 +258,9 @@ class DifferentialFuzzTest extends RegressionTestCase
             }
             usort($decorated, function ($x, $y) use ($field, $order) {
                 $c = self::sortCompare($x[1][$field] ?? null, $y[1][$field] ?? null);
-                if ($order === 'desc') $c = -$c;
+                if ($order === 'desc') {
+                    $c = -$c;
+                }
                 return $c !== 0 ? $c : $x[0] <=> $y[0];
             });
             $rows = array_column($decorated, 1);
@@ -292,30 +339,66 @@ class DifferentialFuzzTest extends RegressionTestCase
     private function randQuery(): array
     {
         $q = ['where' => [], 'or' => [], 'whereIn' => [], 'whereNotIn' => [], 'whereNot' => [], 'between' => [], 'sort' => null, 'limit' => null, 'offset' => 0];
-        for ($i = mt_rand(0, 2); $i > 0; $i--) $q['where'][] = $this->randOperatorGroup();
-        for ($i = mt_rand(0, 2) === 0 ? 1 : 0; $i > 0; $i--) $q['or'][] = $this->randOperatorGroup();
-        if (mt_rand(0, 3) === 0) $q['whereIn'][] = ['b', ['x', 'y', false]];
-        if (mt_rand(0, 3) === 0) $q['whereNotIn'][] = ['a', [0, '3']];
-        if (mt_rand(0, 3) === 0) $q['whereNot'][] = [['b' => 'z'], ['a' => ['$gte' => 2, '$lt' => 5]], ['b' => 'z', 'c' => ['$gt' => 0]]][mt_rand(0, 2)];
-        if (mt_rand(0, 3) === 0) $q['between'][] = ['a', 1, '5'];
-        if (mt_rand(0, 1)) $q['sort'] = [['a', 'b', 'c', 'd'][mt_rand(0, 3)], mt_rand(0, 1) ? 'asc' : 'desc'];
-        if (mt_rand(0, 2) === 0) $q['limit'] = mt_rand(0, 5);
-        if (mt_rand(0, 3) === 0) $q['offset'] = mt_rand(0, 3);
+        for ($i = mt_rand(0, 2); $i > 0; $i--) {
+            $q['where'][] = $this->randOperatorGroup();
+        }
+        for ($i = mt_rand(0, 2) === 0 ? 1 : 0; $i > 0; $i--) {
+            $q['or'][] = $this->randOperatorGroup();
+        }
+        if (mt_rand(0, 3) === 0) {
+            $q['whereIn'][] = ['b', ['x', 'y', false]];
+        }
+        if (mt_rand(0, 3) === 0) {
+            $q['whereNotIn'][] = ['a', [0, '3']];
+        }
+        if (mt_rand(0, 3) === 0) {
+            $q['whereNot'][] = [['b' => 'z'], ['a' => ['$gte' => 2, '$lt' => 5]], ['b' => 'z', 'c' => ['$gt' => 0]]][mt_rand(0, 2)];
+        }
+        if (mt_rand(0, 3) === 0) {
+            $q['between'][] = ['a', 1, '5'];
+        }
+        if (mt_rand(0, 1)) {
+            $q['sort'] = [['a', 'b', 'c', 'd'][mt_rand(0, 3)], mt_rand(0, 1) ? 'asc' : 'desc'];
+        }
+        if (mt_rand(0, 2) === 0) {
+            $q['limit'] = mt_rand(0, 5);
+        }
+        if (mt_rand(0, 3) === 0) {
+            $q['offset'] = mt_rand(0, 3);
+        }
         return $q;
     }
 
     private function runQuery(\noneDB $db, string $name, array $q): array
     {
         $b = $db->query($name);
-        foreach ($q['where'] as $g) $b->where($g);
-        foreach ($q['or'] as $g) $b->orWhere($g);
-        foreach ($q['whereIn'] as [$f, $v]) $b->whereIn($f, $v);
-        foreach ($q['whereNotIn'] as [$f, $v]) $b->whereNotIn($f, $v);
-        foreach ($q['whereNot'] as $g) $b->whereNot($g);
-        foreach ($q['between'] as [$f, $min, $max]) $b->between($f, $min, $max);
-        if ($q['sort'] !== null) $b->sort($q['sort'][0], $q['sort'][1]);
-        if ($q['limit'] !== null) $b->limit($q['limit']);
-        if ($q['offset'] > 0) $b->offset($q['offset']);
+        foreach ($q['where'] as $g) {
+            $b->where($g);
+        }
+        foreach ($q['or'] as $g) {
+            $b->orWhere($g);
+        }
+        foreach ($q['whereIn'] as [$f, $v]) {
+            $b->whereIn($f, $v);
+        }
+        foreach ($q['whereNotIn'] as [$f, $v]) {
+            $b->whereNotIn($f, $v);
+        }
+        foreach ($q['whereNot'] as $g) {
+            $b->whereNot($g);
+        }
+        foreach ($q['between'] as [$f, $min, $max]) {
+            $b->between($f, $min, $max);
+        }
+        if ($q['sort'] !== null) {
+            $b->sort($q['sort'][0], $q['sort'][1]);
+        }
+        if ($q['limit'] !== null) {
+            $b->limit($q['limit']);
+        }
+        if ($q['offset'] > 0) {
+            $b->offset($q['offset']);
+        }
         return $b->get();
     }
 
@@ -352,7 +435,8 @@ class DifferentialFuzzTest extends RegressionTestCase
                     $records[] = $this->randRecord();
                 }
                 $r = $db->insert($name, $batch === 1 ? $records[0] : $records);
-                $this->assertSame(['n' => $batch], $r, $ctx);
+                // Through the write buffer the keys are given at the flush
+                $this->assertSame(empty($config['bufferEnabled']) ? ['n' => $batch, 'keys' => range($this->nextKey, $this->nextKey + $batch - 1)] : ['n' => $batch], $r, $ctx);
                 foreach ($records as $rec) {
                     $this->model[$this->nextKey++] = $rec;
                 }
@@ -360,9 +444,13 @@ class DifferentialFuzzTest extends RegressionTestCase
                 $filter = $this->randFilter();
                 $set = [];
                 foreach (['a', 'b', 'c', 'd', 'e'] as $f) {
-                    if (mt_rand(0, 2) === 0) $set[$f] = $f === 'e' ? $op : $this->randValue($f);
+                    if (mt_rand(0, 2) === 0) {
+                        $set[$f] = $f === 'e' ? $op : $this->randValue($f);
+                    }
                 }
-                if (empty($set)) $set['e'] = $op;
+                if (empty($set)) {
+                    $set['e'] = $op;
+                }
                 $expected = $this->modelSelect($filter);
                 $r = $db->update($name, [$filter, ['set' => $set]]);
                 $this->assertSame(['n' => count($expected)], $r, "$ctx update " . json_encode($filter));
@@ -371,7 +459,9 @@ class DifferentialFuzzTest extends RegressionTestCase
                 }
             } elseif ($kind <= 6) {
                 $filter = $this->randFilter();
-                if (empty($filter)) $filter = ['b' => 'z'];
+                if (empty($filter)) {
+                    $filter = ['b' => 'z'];
+                }
                 $expected = $this->modelSelect($filter);
                 $r = $db->delete($name, $filter);
                 $this->assertSame(['n' => count($expected)], $r, "$ctx delete " . json_encode($filter));
@@ -392,6 +482,10 @@ class DifferentialFuzzTest extends RegressionTestCase
 
             if ($op % 25 === 0 || $op === $ops - 1) {
                 $this->assertSame(self::withKeys($this->modelSelect([])), $db->find($name, 0), "$ctx full contents");
+            }
+            // What the process caches against the files (see the class comment for why not in every session)
+            if ($op % 100 === 99 || $op === $ops - 1) {
+                $this->assertSame([], \noneDB\Tests\Support\CacheCoherence::check($this->dbPath($name, 'lock')), "$ctx cache coherence");
             }
         }
 
