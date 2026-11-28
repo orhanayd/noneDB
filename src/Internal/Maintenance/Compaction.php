@@ -44,9 +44,10 @@ final class Compaction
      */
     public function bind(): void
     {
-        $this->indexCache = &$this->k->indexCache;
-        $this->autoCompactThreshold = &$this->k->autoCompactThreshold;
-        $this->verifiedIndexes = &$this->k->verifiedIndexes;
+        $k = $this->k;
+        $this->indexCache = &$k->indexCache;
+        $this->autoCompactThreshold = &$k->autoCompactThreshold;
+        $this->verifiedIndexes = &$k->verifiedIndexes;
         $this->metrics = &$this->rt->metrics;
     }
 

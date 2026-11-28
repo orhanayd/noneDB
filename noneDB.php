@@ -32,7 +32,6 @@ final class Runtime
     public $configData = null;
     public $configFilePath = null;
     public $configFileDir = null;
-    public $scriptDirs = [];
 
 
     public $placeholderKeys = [
@@ -60,7 +59,6 @@ final class Runtime
     public $staticGenerationFiles = [];
     public $staticMetaCache = [];
     public $staticHashCache = [];
-    public $staticFileExistsCache = [];
     public $staticSanitizeCache = [];
     public $staticFieldIndexCache = [];
     public $staticSpatialIndexCache = [];
@@ -405,25 +403,26 @@ final class Kernel
 
     private function linkCaches(): void
     {
+        $rt = $this->rt;
 
-        if ($this->rt->staticCacheEnabled) {
-            $this->indexCache = &$this->rt->staticIndexCache;
-            $this->verifiedIndexes = &$this->rt->staticVerifiedIndexes;
-            $this->generationFiles = &$this->rt->staticGenerationFiles;
-            $this->metaCache = &$this->rt->staticMetaCache;
-            $this->hashCache = &$this->rt->staticHashCache;
-            $this->fieldIndexCache = &$this->rt->staticFieldIndexCache;
-            $this->spatialIndexCache = &$this->rt->staticSpatialIndexCache;
-            $this->globalSpatialIndexCache = &$this->rt->staticGlobalSpatialIndexCache;
-            $this->generations = &$this->rt->staticGenerations;
-            $this->writableIndexes = &$this->rt->staticWritableIndexes;
-            $this->dataSizes = &$this->rt->staticDataSizes;
-            $this->globalSkip = &$this->rt->staticGlobalSkip;
-            $this->segWrites = &$this->rt->staticSegWrites;
-            $this->dataEpochs = &$this->rt->staticDataEpochs;
-            $this->shardFilesUpTo = &$this->rt->staticShardFilesUpTo;
-            $this->currentGenerations = &$this->rt->staticCurrentGenerations;
-            $this->formatRecords = &$this->rt->staticFormatRecords;
+        if ($rt->staticCacheEnabled) {
+            $this->indexCache = &$rt->staticIndexCache;
+            $this->verifiedIndexes = &$rt->staticVerifiedIndexes;
+            $this->generationFiles = &$rt->staticGenerationFiles;
+            $this->metaCache = &$rt->staticMetaCache;
+            $this->hashCache = &$rt->staticHashCache;
+            $this->fieldIndexCache = &$rt->staticFieldIndexCache;
+            $this->spatialIndexCache = &$rt->staticSpatialIndexCache;
+            $this->globalSpatialIndexCache = &$rt->staticGlobalSpatialIndexCache;
+            $this->generations = &$rt->staticGenerations;
+            $this->writableIndexes = &$rt->staticWritableIndexes;
+            $this->dataSizes = &$rt->staticDataSizes;
+            $this->globalSkip = &$rt->staticGlobalSkip;
+            $this->segWrites = &$rt->staticSegWrites;
+            $this->dataEpochs = &$rt->staticDataEpochs;
+            $this->shardFilesUpTo = &$rt->staticShardFilesUpTo;
+            $this->currentGenerations = &$rt->staticCurrentGenerations;
+            $this->formatRecords = &$rt->staticFormatRecords;
             $this->linked = array_fill_keys(['indexCache', 'verifiedIndexes', 'generationFiles', 'metaCache', 'hashCache', 'fieldIndexCache', 'spatialIndexCache', 'globalSpatialIndexCache', 'generations', 'writableIndexes', 'dataSizes', 'globalSkip', 'segWrites', 'dataEpochs', 'shardFilesUpTo', 'currentGenerations', 'formatRecords'], true);
         }
     }
@@ -484,9 +483,8 @@ final class Kernel
 }
 namespace noneDB\Internal\Cache {
 
-use function array_fill_keys, array_keys, clearstatcache, count, fclose, file_exists, gc_mem_caches, hash_hmac, ini_get,
-intdiv, is_array, max, memory_get_peak_usage, memory_get_usage, min, preg_match, strlen, strncmp, strrpos,
-strtolower, substr, trim, usort;
+use function array_fill_keys, array_keys, count, fclose, gc_mem_caches, hash_hmac, ini_get, intdiv, is_array, max,
+memory_get_peak_usage, memory_get_usage, min, preg_match, strlen, strncmp, strrpos, strtolower, substr, trim, usort;
 
 use const PHP_INT_MAX;
 
@@ -526,7 +524,6 @@ final class CacheManager
     private $metrics;
     private $secondaryChecked;
     private $staticCacheEnabled;
-    private $staticFileExistsCache;
     private $staticVerifiedIndexes;
     private $staticWritableIndexes;
     private $tailCache;
@@ -547,36 +544,37 @@ final class CacheManager
 
     public function bind(): void
     {
-        $this->dataEpochs = &$this->k->dataEpochs;
-        $this->dataSizes = &$this->k->dataSizes;
-        $this->fieldIndexCache = &$this->k->fieldIndexCache;
-        $this->globalSkip = &$this->k->globalSkip;
-        $this->generationFiles = &$this->k->generationFiles;
-        $this->globalSpatialIndexCache = &$this->k->globalSpatialIndexCache;
-        $this->indexCache = &$this->k->indexCache;
-        $this->keyFingerprint = &$this->k->keyFingerprint;
-        $this->metaCache = &$this->k->metaCache;
-        $this->segWrites = &$this->k->segWrites;
-        $this->shardFilesUpTo = &$this->k->shardFilesUpTo;
-        $this->spatialIndexCache = &$this->k->spatialIndexCache;
-        $this->verifiedIndexes = &$this->k->verifiedIndexes;
-        $this->bufferCounts = &$this->rt->bufferCounts;
-        $this->bufferEnds = &$this->rt->bufferEnds;
-        $this->cacheGrew = &$this->rt->cacheGrew;
-        $this->cacheTouch = &$this->rt->cacheTouch;
-        $this->decodeDue = &$this->rt->decodeDue;
-        $this->uncheckpointed = &$this->rt->uncheckpointed;
-        $this->writableIndexes = &$this->k->writableIndexes;
-        $this->sessionLimit = &$this->rt->sessionLimit;
-        $this->sessionNear = &$this->rt->sessionNear;
-        $this->lockRegistry = &$this->rt->lockRegistry;
-        $this->metrics = &$this->rt->metrics;
-        $this->secondaryChecked = &$this->rt->secondaryChecked;
-        $this->staticCacheEnabled = &$this->rt->staticCacheEnabled;
-        $this->staticFileExistsCache = &$this->rt->staticFileExistsCache;
-        $this->staticVerifiedIndexes = &$this->rt->staticVerifiedIndexes;
-        $this->staticWritableIndexes = &$this->rt->staticWritableIndexes;
-        $this->tailCache = &$this->rt->tailCache;
+        $k = $this->k;
+        $rt = $this->rt;
+        $this->dataEpochs = &$k->dataEpochs;
+        $this->dataSizes = &$k->dataSizes;
+        $this->fieldIndexCache = &$k->fieldIndexCache;
+        $this->globalSkip = &$k->globalSkip;
+        $this->generationFiles = &$k->generationFiles;
+        $this->globalSpatialIndexCache = &$k->globalSpatialIndexCache;
+        $this->indexCache = &$k->indexCache;
+        $this->keyFingerprint = &$k->keyFingerprint;
+        $this->metaCache = &$k->metaCache;
+        $this->segWrites = &$k->segWrites;
+        $this->shardFilesUpTo = &$k->shardFilesUpTo;
+        $this->spatialIndexCache = &$k->spatialIndexCache;
+        $this->verifiedIndexes = &$k->verifiedIndexes;
+        $this->bufferCounts = &$rt->bufferCounts;
+        $this->bufferEnds = &$rt->bufferEnds;
+        $this->cacheGrew = &$rt->cacheGrew;
+        $this->cacheTouch = &$rt->cacheTouch;
+        $this->decodeDue = &$rt->decodeDue;
+        $this->uncheckpointed = &$rt->uncheckpointed;
+        $this->writableIndexes = &$k->writableIndexes;
+        $this->sessionLimit = &$rt->sessionLimit;
+        $this->sessionNear = &$rt->sessionNear;
+        $this->lockRegistry = &$rt->lockRegistry;
+        $this->metrics = &$rt->metrics;
+        $this->secondaryChecked = &$rt->secondaryChecked;
+        $this->staticCacheEnabled = &$rt->staticCacheEnabled;
+        $this->staticVerifiedIndexes = &$rt->staticVerifiedIndexes;
+        $this->staticWritableIndexes = &$rt->staticWritableIndexes;
+        $this->tailCache = &$rt->tailCache;
     }
 
 
@@ -623,7 +621,6 @@ final class CacheManager
         \noneDB\Internal\Cache\Runtime::get()->staticGenerationFiles = [];
         \noneDB\Internal\Cache\Runtime::get()->staticMetaCache = [];
         \noneDB\Internal\Cache\Runtime::get()->staticHashCache = [];
-        \noneDB\Internal\Cache\Runtime::get()->staticFileExistsCache = [];
         \noneDB\Internal\Cache\Runtime::get()->staticSanitizeCache = [];
         \noneDB\Internal\Cache\Runtime::get()->staticFieldIndexCache = [];
         \noneDB\Internal\Cache\Runtime::get()->staticSpatialIndexCache = [];
@@ -672,50 +669,6 @@ final class CacheManager
     public static function enableStaticCache()
     {
         \noneDB\Internal\Cache\Runtime::get()->staticCacheEnabled = true;
-    }
-
-
-
-
-
-
-
-
-    public function cachedFileExists($path)
-    {
-        if (!$this->staticCacheEnabled) {
-            clearstatcache(true, $path);
-            return file_exists($path);
-        }
-        if (isset($this->staticFileExistsCache[$path])) {
-            return $this->staticFileExistsCache[$path];
-        }
-        clearstatcache(true, $path);
-        $exists = file_exists($path);
-        $this->staticFileExistsCache[$path] = $exists;
-        return $exists;
-    }
-
-
-
-
-
-    public function markFileExists($path)
-    {
-        if ($this->staticCacheEnabled) {
-            $this->staticFileExistsCache[$path] = true;
-        }
-    }
-
-
-
-
-
-    public function markFileNotExists($path)
-    {
-        if ($this->staticCacheEnabled) {
-            $this->staticFileExistsCache[$path] = false;
-        }
     }
 
 
@@ -825,7 +778,7 @@ final class CacheManager
 
     private const OF_A_DATABASE = [
         'parsedLockStates', 'staticGenerations', 'staticCurrentGenerations', 'staticFormatRecords', 'staticMetaCache',
-        'staticGenerationFiles', 'staticFileExistsCache', 'staticShardFilesUpTo', 'staticVerifiedIndexes',
+        'staticGenerationFiles', 'staticShardFilesUpTo', 'staticVerifiedIndexes',
         'staticWritableIndexes', 'staticDataSizes', 'staticDataEpochs', 'secondaryChecked', 'tailCache',
         'staticGlobalSkip', 'staticSegWrites', 'bufferCounts', 'bufferEnds', 'cacheTouch', 'uncheckpointed', 'decodeDue',
     ];
@@ -988,11 +941,6 @@ final class CacheManager
             }
             unset($cache, $this->decodeDue[$prefix . 'LOCK'], $this->uncheckpointed[$prefix . 'LOCK']);
         }
-        foreach (array_keys($this->staticFileExistsCache) as $key) {
-            if (strncmp((string)$key, $prefix, $len) === 0) {
-                unset($this->staticFileExistsCache[$key]);
-            }
-        }
         $lockPath = $this->locks->getLockPath($dbname);
         unset($this->globalSkip[$lockPath], $this->segWrites[$lockPath]);
 
@@ -1031,6 +979,9 @@ final class CacheManager
 
 
 
+
+
+
     public function invalidateWrittenSegments($dbname, ?array $written)
     {
         if ($written === null) {
@@ -1045,7 +996,7 @@ final class CacheManager
             &$this->indexCache, &$this->verifiedIndexes, &$this->generationFiles, &$this->metaCache,
             &$this->fieldIndexCache, &$this->spatialIndexCache,
             &$this->globalSpatialIndexCache, &$this->dataSizes, &$this->dataEpochs, &$this->shardFilesUpTo,
-            &$this->secondaryChecked, &$this->tailCache, &$this->cacheTouch, &$this->writableIndexes, &$this->staticFileExistsCache,
+            &$this->secondaryChecked, &$this->tailCache, &$this->cacheTouch, &$this->writableIndexes,
         ];
         foreach ($caches as &$cache) {
             foreach (array_keys($cache) as $key) {
@@ -1065,12 +1016,6 @@ final class CacheManager
         foreach ($this->uncheckpointed[$lockPath] ?? [] as $name => $shardId) {
             if (isset($written[\noneDB\Internal\Storage\Layout::segmentName($shardId)])) {
                 unset($this->uncheckpointed[$lockPath][$name]);
-            }
-        }
-        unset($this->globalSkip[$lockPath], $this->segWrites[$lockPath]);
-        foreach (array_keys($this->bufferCounts + $this->bufferEnds) as $key) {
-            if (strncmp((string)$key, $prefix, $len) === 0) {
-                unset($this->bufferCounts[$key], $this->bufferEnds[$key]);
             }
         }
     }
@@ -1232,54 +1177,56 @@ final class LockManager
 
     public function bind(): void
     {
-        $this->dataEpochs = &$this->k->dataEpochs;
-        $this->dataSizes = &$this->k->dataSizes;
-        $this->dbDir = &$this->k->dbDir;
-        $this->fieldIndexCache = &$this->k->fieldIndexCache;
-        $this->formatRecords = &$this->k->formatRecords;
-        $this->durable = &$this->k->durable;
-        $this->generations = &$this->k->generations;
-        if (empty($this->k->linked)) {
+        $k = $this->k;
+        $rt = $this->rt;
+        $this->dataEpochs = &$k->dataEpochs;
+        $this->dataSizes = &$k->dataSizes;
+        $this->dbDir = &$k->dbDir;
+        $this->fieldIndexCache = &$k->fieldIndexCache;
+        $this->formatRecords = &$k->formatRecords;
+        $this->durable = &$k->durable;
+        $this->generations = &$k->generations;
+        if (empty($k->linked)) {
             $this->ownCaches = true;
-            $this->rt->ownCacheLocks++;
+            $rt->ownCacheLocks++;
         } else {
 
 
-            $this->ownCaches = &$this->rt->ownCacheLocks;
+            $this->ownCaches = &$rt->ownCacheLocks;
         }
-        $this->globalSkip = &$this->k->globalSkip;
-        $this->globalSpatialIndexCache = &$this->k->globalSpatialIndexCache;
-        $this->lockPaths = &$this->k->lockPaths;
-        $this->lockRetryDelay = &$this->k->lockRetryDelay;
-        $this->lockTimeout = &$this->k->lockTimeout;
-        $this->segWrites = &$this->k->segWrites;
-        $this->cacheGrew = &$this->rt->cacheGrew;
-        $this->decodeDue = &$this->rt->decodeDue;
-        $this->lockHandles = &$this->rt->lockHandles;
-        $this->writerPriority = &$this->k->writerPriority;
+        $this->globalSkip = &$k->globalSkip;
+        $this->globalSpatialIndexCache = &$k->globalSpatialIndexCache;
+        $this->lockPaths = &$k->lockPaths;
+        $this->lockRetryDelay = &$k->lockRetryDelay;
+        $this->lockTimeout = &$k->lockTimeout;
+        $this->segWrites = &$k->segWrites;
+        $this->cacheGrew = &$rt->cacheGrew;
+        $this->decodeDue = &$rt->decodeDue;
+        $this->lockHandles = &$rt->lockHandles;
+        $this->writerPriority = &$k->writerPriority;
         if ($this->writerPriority) {
 
             $this->keptHandles = [];
-            $this->turnstiles = &$this->rt->turnstiles;
+            $this->turnstiles = &$rt->turnstiles;
         } else {
-            $this->keptHandles = &$this->rt->lockHandles;
+            $this->keptHandles = &$rt->lockHandles;
         }
-        $this->lockRegistry = &$this->rt->lockRegistry;
-        $this->maintenanceDepth = &$this->rt->maintenanceDepth;
-        $this->metrics = &$this->rt->metrics;
-        $this->multiLock = &$this->rt->multiLock;
-        $this->txn = &$this->rt->txn;
-        $this->noWrites = &$this->rt->noWrites;
-        $this->parsedLockStates = &$this->rt->parsedLockStates;
-        $this->secondaryChecked = &$this->rt->secondaryChecked;
-        $this->sessionCounter = &$this->rt->sessionCounter;
-        $this->sessionLimit = &$this->rt->sessionLimit;
-        $this->sessionNear = &$this->rt->sessionNear;
-        $this->staticCacheEnabled = &$this->rt->staticCacheEnabled;
-        $this->storeLocks = &$this->rt->storeLocks;
-        $this->storeState = &$this->rt->storeState;
-        $this->unlockedLooks = &$this->rt->unlockedLooks;
-        $this->tailCache = &$this->rt->tailCache;
+        $this->lockRegistry = &$rt->lockRegistry;
+        $this->maintenanceDepth = &$rt->maintenanceDepth;
+        $this->metrics = &$rt->metrics;
+        $this->multiLock = &$rt->multiLock;
+        $this->txn = &$rt->txn;
+        $this->noWrites = &$rt->noWrites;
+        $this->parsedLockStates = &$rt->parsedLockStates;
+        $this->secondaryChecked = &$rt->secondaryChecked;
+        $this->sessionCounter = &$rt->sessionCounter;
+        $this->sessionLimit = &$rt->sessionLimit;
+        $this->sessionNear = &$rt->sessionNear;
+        $this->staticCacheEnabled = &$rt->staticCacheEnabled;
+        $this->storeLocks = &$rt->storeLocks;
+        $this->storeState = &$rt->storeState;
+        $this->unlockedLooks = &$rt->unlockedLooks;
+        $this->tailCache = &$rt->tailCache;
     }
 
 
@@ -2486,8 +2433,9 @@ final class Snapshot
 
     public function bind(): void
     {
-        $this->lockRetryDelay = &$this->k->lockRetryDelay;
-        $this->lockTimeout = &$this->k->lockTimeout;
+        $k = $this->k;
+        $this->lockRetryDelay = &$k->lockRetryDelay;
+        $this->lockTimeout = &$k->lockTimeout;
         $this->multiLock = &$this->rt->multiLock;
     }
 
@@ -2582,7 +2530,7 @@ final class Snapshot
 }
 namespace noneDB\Internal\Config {
 
-use function array_key_exists, array_keys, array_reverse, array_unique, basename, count, ctype_digit, define, defined,
+use function array_key_exists, array_keys, array_reverse, array_unique, basename, ctype_digit, define, defined,
 dirname, fclose, file_exists, file_get_contents, flock, floor, getcwd, getenv, implode, in_array, is_array, is_bool,
 is_file, is_finite, is_float, is_int, is_link, is_numeric, is_string, json_decode, levenshtein, md5, octdec,
 preg_match, preg_replace, realpath, register_shutdown_function, rtrim, spl_object_id, str_replace, strpos,
@@ -2645,32 +2593,34 @@ final class Configuration
 
     public function bind(): void
     {
-        $this->autoCreateDB = &$this->k->autoCreateDB;
-        $this->bufferEnabled = &$this->k->bufferEnabled;
-        $this->cloneSourceId = &$this->k->cloneSourceId;
-        $this->dbDir = &$this->k->dbDir;
-        $this->devMode = &$this->k->devMode;
-        $this->fieldIndexEnabled = &$this->k->fieldIndexEnabled;
-        $this->directoryPermissions = &$this->k->directoryPermissions;
-        $this->durable = &$this->k->durable;
-        $this->filePermissions = &$this->k->filePermissions;
-        $this->autoCompactThreshold = &$this->k->autoCompactThreshold;
-        $this->keyFingerprint = &$this->k->keyFingerprint;
-        $this->lockRetryDelay = &$this->k->lockRetryDelay;
-        $this->lockTimeout = &$this->k->lockTimeout;
-        $this->shardSize = &$this->k->shardSize;
-        $this->shardingEnabled = &$this->k->shardingEnabled;
-        $this->spatialIndexEnabled = &$this->k->spatialIndexEnabled;
-        $this->writerPriority = &$this->k->writerPriority;
-        $this->cacheMemoryLimit = &$this->rt->cacheMemoryLimit;
-        $this->configData = &$this->rt->configData;
-        $this->configFileDir = &$this->rt->configFileDir;
-        $this->configFilePath = &$this->rt->configFilePath;
-        $this->configLoaded = &$this->rt->configLoaded;
-        $this->devModeNoticeShown = &$this->rt->devModeNoticeShown;
-        $this->placeholderKeys = &$this->rt->placeholderKeys;
-        $this->secretKeys = &$this->rt->secretKeys;
-        $this->shutdownCleanupRegistered = &$this->rt->shutdownCleanupRegistered;
+        $k = $this->k;
+        $rt = $this->rt;
+        $this->autoCreateDB = &$k->autoCreateDB;
+        $this->bufferEnabled = &$k->bufferEnabled;
+        $this->cloneSourceId = &$k->cloneSourceId;
+        $this->dbDir = &$k->dbDir;
+        $this->devMode = &$k->devMode;
+        $this->fieldIndexEnabled = &$k->fieldIndexEnabled;
+        $this->directoryPermissions = &$k->directoryPermissions;
+        $this->durable = &$k->durable;
+        $this->filePermissions = &$k->filePermissions;
+        $this->autoCompactThreshold = &$k->autoCompactThreshold;
+        $this->keyFingerprint = &$k->keyFingerprint;
+        $this->lockRetryDelay = &$k->lockRetryDelay;
+        $this->lockTimeout = &$k->lockTimeout;
+        $this->shardSize = &$k->shardSize;
+        $this->shardingEnabled = &$k->shardingEnabled;
+        $this->spatialIndexEnabled = &$k->spatialIndexEnabled;
+        $this->writerPriority = &$k->writerPriority;
+        $this->cacheMemoryLimit = &$rt->cacheMemoryLimit;
+        $this->configData = &$rt->configData;
+        $this->configFileDir = &$rt->configFileDir;
+        $this->configFilePath = &$rt->configFilePath;
+        $this->configLoaded = &$rt->configLoaded;
+        $this->devModeNoticeShown = &$rt->devModeNoticeShown;
+        $this->placeholderKeys = &$rt->placeholderKeys;
+        $this->secretKeys = &$rt->secretKeys;
+        $this->shutdownCleanupRegistered = &$rt->shutdownCleanupRegistered;
     }
 
 
@@ -2902,12 +2852,6 @@ final class Configuration
     private static function scriptDir(): string
     {
         $script = $_SERVER['SCRIPT_FILENAME'] ?? '';
-        $cwd = getcwd();
-
-        $memoKey = $script . "\0" . $cwd;
-        if (isset(\noneDB\Internal\Cache\Runtime::get()->scriptDirs[$memoKey])) {
-            return \noneDB\Internal\Cache\Runtime::get()->scriptDirs[$memoKey];
-        }
         $dir = null;
         if ($script !== '') {
             $real = realpath($script);
@@ -2921,12 +2865,10 @@ final class Configuration
             }
         }
         if ($dir === null) {
+            $cwd = getcwd();
             $dir = $cwd !== false ? $cwd : __DIR__;
         }
-        if (count(\noneDB\Internal\Cache\Runtime::get()->scriptDirs) > 16) {
-            \noneDB\Internal\Cache\Runtime::get()->scriptDirs = [];
-        }
-        return \noneDB\Internal\Cache\Runtime::get()->scriptDirs[$memoKey] = $dir;
+        return $dir;
     }
 
 
@@ -3372,8 +3314,9 @@ final class Crud
 
     public function bind(): void
     {
-        $this->autoCreateDB = &$this->k->autoCreateDB;
-        $this->bufferEnabled = &$this->k->bufferEnabled;
+        $k = $this->k;
+        $this->autoCreateDB = &$k->autoCreateDB;
+        $this->bufferEnabled = &$k->bufferEnabled;
         $this->txn = &$this->rt->txn;
     }
 
@@ -3888,10 +3831,12 @@ final class Transaction
 
     public function bind(): void
     {
-        $this->durable = &$this->k->durable;
-        $this->lockRegistry = &$this->rt->lockRegistry;
-        $this->lockTimeout = &$this->k->lockTimeout;
-        $this->txn = &$this->rt->txn;
+        $k = $this->k;
+        $rt = $this->rt;
+        $this->durable = &$k->durable;
+        $this->lockRegistry = &$rt->lockRegistry;
+        $this->lockTimeout = &$k->lockTimeout;
+        $this->txn = &$rt->txn;
     }
 
 
@@ -4134,10 +4079,11 @@ final class DatabaseOps
 
     public function bind(): void
     {
-        $this->autoCreateDB = &$this->k->autoCreateDB;
-        $this->dbDir = &$this->k->dbDir;
-        $this->indexCache = &$this->k->indexCache;
-        $this->verifiedIndexes = &$this->k->verifiedIndexes;
+        $k = $this->k;
+        $this->autoCreateDB = &$k->autoCreateDB;
+        $this->dbDir = &$k->dbDir;
+        $this->indexCache = &$k->indexCache;
+        $this->verifiedIndexes = &$k->verifiedIndexes;
     }
 
 
@@ -4304,7 +4250,6 @@ final class DatabaseOps
         }
         $this->layout->createDatabaseFiles($dbname);
         $dataPath = $this->segments->getDataPath($dbname);
-        $this->cache->markFileExists($dataPath);
         $index = $this->checkpoints->newJsonlIndex();
         $index['e'] = bin2hex(random_bytes(4));
         $this->indexCache[\noneDB\Internal\Storage\Checkpoints::ckptPath($dataPath)] = $index;
@@ -4535,10 +4480,11 @@ final class Integrity
 
     public function bind(): void
     {
-        $this->integrityChecks = &$this->rt->integrityChecks;
-        $this->lastIntegrity = &$this->rt->lastIntegrity;
-        $this->lockRegistry = &$this->rt->lockRegistry;
-        $this->noWrites = &$this->rt->noWrites;
+        $rt = $this->rt;
+        $this->integrityChecks = &$rt->integrityChecks;
+        $this->lastIntegrity = &$rt->lastIntegrity;
+        $this->lockRegistry = &$rt->lockRegistry;
+        $this->noWrites = &$rt->noWrites;
     }
 
 
@@ -5018,11 +4964,12 @@ final class Metrics
 
     public function bind(): void
     {
-        $this->integrityChecks = &$this->rt->integrityChecks;
-        $this->lastIntegrity = &$this->rt->lastIntegrity;
-        $this->lockRegistry = &$this->rt->lockRegistry;
-        $this->metrics = &$this->rt->metrics;
-        $this->noWrites = &$this->rt->noWrites;
+        $rt = $this->rt;
+        $this->integrityChecks = &$rt->integrityChecks;
+        $this->lastIntegrity = &$rt->lastIntegrity;
+        $this->lockRegistry = &$rt->lockRegistry;
+        $this->metrics = &$rt->metrics;
+        $this->noWrites = &$rt->noWrites;
     }
 
 
@@ -5173,12 +5120,12 @@ final class Metrics
 }
 namespace noneDB\Internal\Durability {
 
-use function array_reverse, basename, bin2hex, chmod, clearstatcache, dirname, fclose, fflush, file_exists, file_get_contents,
-file_put_contents, fopen, fseek, ftell, ftruncate, fwrite, ini_get, ini_set, is_dir, is_file, is_link, is_string,
-json_decode, json_encode, json_last_error, json_last_error_msg, mkdir, random_bytes, rmdir, rtrim, strlen,
+use function array_reverse, basename, bin2hex, chmod, clearstatcache, dirname, fclose, fflush, file_exists,
+file_put_contents, fopen, fseek, ftell, ftruncate, fwrite, ini_get, ini_set, is_dir, is_link, is_string,
+json_encode, json_last_error_msg, mkdir, random_bytes, rmdir, rtrim, strlen,
 microtime, substr, touch, unlink;
 
-use const JSON_ERROR_NONE, JSON_PRESERVE_ZERO_FRACTION, JSON_PRETTY_PRINT, JSON_THROW_ON_ERROR,
+use const JSON_PRESERVE_ZERO_FRACTION, JSON_PRETTY_PRINT, JSON_THROW_ON_ERROR,
 JSON_UNESCAPED_SLASHES, JSON_UNESCAPED_UNICODE, SEEK_END;
 
 
@@ -5216,12 +5163,14 @@ final class FileIO
 
     public function bind(): void
     {
-        $this->appendMismatch = &$this->k->appendMismatch;
-        $this->directoryPermissions = &$this->k->directoryPermissions;
-        $this->durable = &$this->k->durable;
-        $this->filePermissions = &$this->k->filePermissions;
-        $this->exactFloats = &$this->rt->exactFloats;
-        $this->metrics = &$this->rt->metrics;
+        $k = $this->k;
+        $rt = $this->rt;
+        $this->appendMismatch = &$k->appendMismatch;
+        $this->directoryPermissions = &$k->directoryPermissions;
+        $this->durable = &$k->durable;
+        $this->filePermissions = &$k->filePermissions;
+        $this->exactFloats = &$rt->exactFloats;
+        $this->metrics = &$rt->metrics;
     }
 
 
@@ -5669,30 +5618,6 @@ final class FileIO
 
 
 
-    public function atomicRead($path, $default = null)
-    {
-        clearstatcache(true, $path);
-        if (!is_file($path)) {
-            return $default;
-        }
-        $content = @file_get_contents($path);
-        if ($content === false || $content === '') {
-            return $default;
-        }
-        $data = json_decode($content, true);
-        if ($data === null && json_last_error() !== JSON_ERROR_NONE) {
-            return null;
-        }
-        return $data !== null ? $data : $default;
-    }
-
-
-
-
-
-
-
-
 
     public function atomicWrite($path, $data, $prettyPrint = false, $mode = 'derived')
     {
@@ -5742,13 +5667,15 @@ final class Sync
 
     public function bind(): void
     {
-        $this->dbDir = &$this->k->dbDir;
-        $this->durable = &$this->k->durable;
-        $this->lockTimeout = &$this->k->lockTimeout;
-        $this->lastOperation = &$this->rt->lastOperation;
-        $this->lastSyncError = &$this->rt->lastSyncError;
-        $this->lockRegistry = &$this->rt->lockRegistry;
-        $this->syncStats = &$this->rt->syncStats;
+        $k = $this->k;
+        $rt = $this->rt;
+        $this->dbDir = &$k->dbDir;
+        $this->durable = &$k->durable;
+        $this->lockTimeout = &$k->lockTimeout;
+        $this->lastOperation = &$rt->lastOperation;
+        $this->lastSyncError = &$rt->lastSyncError;
+        $this->lockRegistry = &$rt->lockRegistry;
+        $this->syncStats = &$rt->syncStats;
     }
 
 
@@ -5956,7 +5883,7 @@ namespace noneDB\Internal\Index {
 use noneDB\Internal\Storage\Segments;
 
 use function abs, array_fill_keys, array_flip, array_intersect, array_intersect_key, array_key_exists, array_keys,
-array_map, array_merge, array_multisort, array_search, array_slice, array_sum, array_unique, array_values, bin2hex,
+array_map, array_merge, array_multisort, array_slice, array_sum, array_unique, array_values, bin2hex,
 clearstatcache, count, fclose, fgets, file_exists, file_get_contents, filesize, fopen, fread, fseek, fstat, hex2bin,
 in_array, intdiv, is_array, is_float, is_int, is_nan, is_null, is_numeric, is_scalar, is_string, json_decode,
 ksort, max, random_bytes, sort, strcmp, strlen, strpos, substr, time, unpack;
@@ -6008,17 +5935,19 @@ final class FieldIndex
 
     public function bind(): void
     {
-        $this->fieldIndexCache = &$this->k->fieldIndexCache;
-        $this->fieldIndexEnabled = &$this->k->fieldIndexEnabled;
-        $this->indexCache = &$this->k->indexCache;
-        $this->verifiedIndexes = &$this->k->verifiedIndexes;
-        $this->cacheGrew = &$this->rt->cacheGrew;
-        $this->sessionCounter = &$this->rt->sessionCounter;
-        $this->cacheTick = &$this->rt->cacheTick;
-        $this->cacheTouch = &$this->rt->cacheTouch;
-        $this->metrics = &$this->rt->metrics;
-        $this->multiLock = &$this->rt->multiLock;
-        $this->noWrites = &$this->rt->noWrites;
+        $k = $this->k;
+        $rt = $this->rt;
+        $this->fieldIndexCache = &$k->fieldIndexCache;
+        $this->fieldIndexEnabled = &$k->fieldIndexEnabled;
+        $this->indexCache = &$k->indexCache;
+        $this->verifiedIndexes = &$k->verifiedIndexes;
+        $this->cacheGrew = &$rt->cacheGrew;
+        $this->sessionCounter = &$rt->sessionCounter;
+        $this->cacheTick = &$rt->cacheTick;
+        $this->cacheTouch = &$rt->cacheTouch;
+        $this->metrics = &$rt->metrics;
+        $this->multiLock = &$rt->multiLock;
+        $this->noWrites = &$rt->noWrites;
     }
 
 
@@ -6230,7 +6159,10 @@ final class FieldIndex
 
 
 
-    private function fieldIndexApply(array &$index, $key, $record)
+
+
+
+    private function fieldIndexApply(array &$index, $key, $record, array &$drop)
     {
         $field = $index['field'];
         $value = $record === null ? null : \noneDB\Internal\Query\Values::fieldValue($record, $field, $has);
@@ -6267,26 +6199,45 @@ final class FieldIndex
                 $index['views'] = null;
                 $index['idsAt'] = null;
             } else {
-                $at = array_search($key, $keys, true);
-                if ($at !== false) {
-                    unset($keys[$at]);
-                }
-                $keys = array_values($keys);
-                if (count($keys) === 1) {
-                    $index['b'][$old] = $keys[0];
-                } elseif (empty($keys)) {
-                    unset($index['b'][$old]);
-                    $index['views'] = null;
+                $drop[$old][$key] = true;
+                if (count($drop[$old]) === count($keys)) {
                     $index['idsAt'] = null;
-                } else {
-                    $index['b'][$old] = $keys;
                 }
             }
             unset($index['rev'][$key]);
         }
         if ($new !== null) {
-            $this->fieldIndexAdd($index, $new, $key);
+            if (isset($drop[$new][$key])) {
+                unset($drop[$new][$key]);
+            } else {
+                $this->fieldIndexAdd($index, $new, $key);
+            }
             $index['rev'][$key] = $new;
+        }
+    }
+
+
+
+
+
+    private function dropKeys(array &$index, array $drop)
+    {
+        foreach ($drop as $bucket => $gone) {
+            $keys = [];
+            foreach ($index['b'][$bucket] as $key) {
+                if (!isset($gone[$key])) {
+                    $keys[] = $key;
+                }
+            }
+            if (count($keys) > 1) {
+                $index['b'][$bucket] = $keys;
+            } elseif ($keys !== []) {
+                $index['b'][$bucket] = $keys[0];
+            } else {
+                unset($index['b'][$bucket]);
+                $index['views'] = null;
+                $index['idsAt'] = null;
+            }
         }
     }
 
@@ -6380,9 +6331,11 @@ final class FieldIndex
 
     public function replayFieldIndex($dbname, $shardId, array &$index, $to)
     {
+        $drop = [];
         foreach ($this->secondary->segmentTail($dbname, $shardId, $index['s'], $to) as [$k, $record]) {
-            $this->fieldIndexApply($index, $k, $record);
+            $this->fieldIndexApply($index, $k, $record, $drop);
         }
+        $this->dropKeys($index, $drop);
         $index['s'] = $to;
     }
 
@@ -7299,25 +7252,27 @@ final class GlobalFieldIndex
 
     public function bind(): void
     {
-        $this->dataEpochs = &$this->k->dataEpochs;
-        $this->dataSizes = &$this->k->dataSizes;
-        $this->fieldIndexCache = &$this->k->fieldIndexCache;
-        $this->fieldIndexEnabled = &$this->k->fieldIndexEnabled;
-        $this->globalSkip = &$this->k->globalSkip;
-        $this->globalSpatialIndexCache = &$this->k->globalSpatialIndexCache;
-        $this->indexCache = &$this->k->indexCache;
-        $this->segWrites = &$this->k->segWrites;
-        $this->verifiedIndexes = &$this->k->verifiedIndexes;
-        $this->cacheGrew = &$this->rt->cacheGrew;
-        $this->sessionCounter = &$this->rt->sessionCounter;
-        $this->cacheTick = &$this->rt->cacheTick;
-        $this->cacheTouch = &$this->rt->cacheTouch;
-        $this->indexTokens = &$this->rt->indexTokens;
-        $this->lockRegistry = &$this->rt->lockRegistry;
-        $this->metrics = &$this->rt->metrics;
-        $this->multiLock = &$this->rt->multiLock;
-        $this->noWrites = &$this->rt->noWrites;
-        $this->secondaryChecked = &$this->rt->secondaryChecked;
+        $k = $this->k;
+        $rt = $this->rt;
+        $this->dataEpochs = &$k->dataEpochs;
+        $this->dataSizes = &$k->dataSizes;
+        $this->fieldIndexCache = &$k->fieldIndexCache;
+        $this->fieldIndexEnabled = &$k->fieldIndexEnabled;
+        $this->globalSkip = &$k->globalSkip;
+        $this->globalSpatialIndexCache = &$k->globalSpatialIndexCache;
+        $this->indexCache = &$k->indexCache;
+        $this->segWrites = &$k->segWrites;
+        $this->verifiedIndexes = &$k->verifiedIndexes;
+        $this->cacheGrew = &$rt->cacheGrew;
+        $this->sessionCounter = &$rt->sessionCounter;
+        $this->cacheTick = &$rt->cacheTick;
+        $this->cacheTouch = &$rt->cacheTouch;
+        $this->indexTokens = &$rt->indexTokens;
+        $this->lockRegistry = &$rt->lockRegistry;
+        $this->metrics = &$rt->metrics;
+        $this->multiLock = &$rt->multiLock;
+        $this->noWrites = &$rt->noWrites;
+        $this->secondaryChecked = &$rt->secondaryChecked;
     }
 
 
@@ -8852,21 +8807,23 @@ final class SecondaryFiles
 
     public function bind(): void
     {
-        $this->currentGenerations = &$this->k->currentGenerations;
-        $this->fieldIndexCache = &$this->k->fieldIndexCache;
-        $this->genPaths = &$this->k->genPaths;
-        $this->indexCache = &$this->k->indexCache;
-        $this->lockPaths = &$this->k->lockPaths;
-        $this->spatialIndexCache = &$this->k->spatialIndexCache;
-        $this->verifiedIndexes = &$this->k->verifiedIndexes;
-        $this->cacheTick = &$this->rt->cacheTick;
-        $this->indexTokens = &$this->rt->indexTokens;
-        $this->lockRegistry = &$this->rt->lockRegistry;
-        $this->metrics = &$this->rt->metrics;
-        $this->multiLock = &$this->rt->multiLock;
-        $this->noWrites = &$this->rt->noWrites;
-        $this->secondaryChecked = &$this->rt->secondaryChecked;
-        $this->tailCache = &$this->rt->tailCache;
+        $k = $this->k;
+        $rt = $this->rt;
+        $this->currentGenerations = &$k->currentGenerations;
+        $this->fieldIndexCache = &$k->fieldIndexCache;
+        $this->genPaths = &$k->genPaths;
+        $this->indexCache = &$k->indexCache;
+        $this->lockPaths = &$k->lockPaths;
+        $this->spatialIndexCache = &$k->spatialIndexCache;
+        $this->verifiedIndexes = &$k->verifiedIndexes;
+        $this->cacheTick = &$rt->cacheTick;
+        $this->indexTokens = &$rt->indexTokens;
+        $this->lockRegistry = &$rt->lockRegistry;
+        $this->metrics = &$rt->metrics;
+        $this->multiLock = &$rt->multiLock;
+        $this->noWrites = &$rt->noWrites;
+        $this->secondaryChecked = &$rt->secondaryChecked;
+        $this->tailCache = &$rt->tailCache;
     }
 
 
@@ -10784,16 +10741,18 @@ final class RTree
 
     public function bind(): void
     {
-        $this->globalSpatialIndexCache = &$this->k->globalSpatialIndexCache;
-        $this->rtreeNodeSize = &$this->k->rtreeNodeSize;
-        $this->spatialIndexCache = &$this->k->spatialIndexCache;
-        $this->cacheGrew = &$this->rt->cacheGrew;
-        $this->cacheTick = &$this->rt->cacheTick;
-        $this->cacheTouch = &$this->rt->cacheTouch;
-        $this->lockRegistry = &$this->rt->lockRegistry;
-        $this->metrics = &$this->rt->metrics;
-        $this->multiLock = &$this->rt->multiLock;
-        $this->noWrites = &$this->rt->noWrites;
+        $k = $this->k;
+        $rt = $this->rt;
+        $this->globalSpatialIndexCache = &$k->globalSpatialIndexCache;
+        $this->rtreeNodeSize = &$k->rtreeNodeSize;
+        $this->spatialIndexCache = &$k->spatialIndexCache;
+        $this->cacheGrew = &$rt->cacheGrew;
+        $this->cacheTick = &$rt->cacheTick;
+        $this->cacheTouch = &$rt->cacheTouch;
+        $this->lockRegistry = &$rt->lockRegistry;
+        $this->metrics = &$rt->metrics;
+        $this->multiLock = &$rt->multiLock;
+        $this->noWrites = &$rt->noWrites;
     }
 
 
@@ -11799,9 +11758,10 @@ final class SpatialIndexApi
 
     public function bind(): void
     {
-        $this->autoCreateDB = &$this->k->autoCreateDB;
-        $this->spatialIndexCache = &$this->k->spatialIndexCache;
-        $this->spatialIndexEnabled = &$this->k->spatialIndexEnabled;
+        $k = $this->k;
+        $this->autoCreateDB = &$k->autoCreateDB;
+        $this->spatialIndexCache = &$k->spatialIndexCache;
+        $this->spatialIndexEnabled = &$k->spatialIndexEnabled;
     }
 
 
@@ -12007,9 +11967,10 @@ final class Compaction
 
     public function bind(): void
     {
-        $this->indexCache = &$this->k->indexCache;
-        $this->autoCompactThreshold = &$this->k->autoCompactThreshold;
-        $this->verifiedIndexes = &$this->k->verifiedIndexes;
+        $k = $this->k;
+        $this->indexCache = &$k->indexCache;
+        $this->autoCompactThreshold = &$k->autoCompactThreshold;
+        $this->verifiedIndexes = &$k->verifiedIndexes;
         $this->metrics = &$this->rt->metrics;
     }
 
@@ -12955,9 +12916,10 @@ final class KeyMaintenance
 
     public function bind(): void
     {
+        $rt = $this->rt;
         $this->dbDir = &$this->k->dbDir;
-        $this->maintenanceDepth = &$this->rt->maintenanceDepth;
-        $this->storeState = &$this->rt->storeState;
+        $this->maintenanceDepth = &$rt->maintenanceDepth;
+        $this->storeState = &$rt->storeState;
     }
 
 
@@ -13603,12 +13565,13 @@ final class Maintenance
 
     public function bind(): void
     {
-        $this->bufferCountLimit = &$this->k->bufferCountLimit;
-        $this->bufferEnabled = &$this->k->bufferEnabled;
-        $this->bufferFlushInterval = &$this->k->bufferFlushInterval;
-        $this->bufferSizeLimit = &$this->k->bufferSizeLimit;
-        $this->shardSize = &$this->k->shardSize;
-        $this->shardingEnabled = &$this->k->shardingEnabled;
+        $k = $this->k;
+        $this->bufferCountLimit = &$k->bufferCountLimit;
+        $this->bufferEnabled = &$k->bufferEnabled;
+        $this->bufferFlushInterval = &$k->bufferFlushInterval;
+        $this->bufferSizeLimit = &$k->bufferSizeLimit;
+        $this->shardSize = &$k->shardSize;
+        $this->shardingEnabled = &$k->shardingEnabled;
         $this->lockRegistry = &$this->rt->lockRegistry;
     }
 
@@ -13881,9 +13844,6 @@ final class Maintenance
         }
 
         $this->cache->forgetShards($dbname, $removed);
-        foreach ($removed as $shardId) {
-            $this->cache->markFileNotExists($this->segments->getShardPath($dbname, $shardId));
-        }
 
 
         foreach ($manifest['fields'] as $field) {
@@ -13918,7 +13878,9 @@ final class Maintenance
         if ($this->segments->isSharded($dbname)) {
             return array("success" => true, "status" => "converted");
         }
-        if (!$this->cache->cachedFileExists($this->segments->getDataPath($dbname))) {
+        $dataPath = $this->segments->getDataPath($dbname);
+        clearstatcache(true, $dataPath);
+        if (!file_exists($dataPath)) {
             return array("success" => false, "status" => "database_not_found");
         }
         if ($this->layoutSwitch->convertToSharded($dbname)) {
@@ -15049,8 +15011,9 @@ final class Planner
 
     public function bind(): void
     {
-        $this->autoCreateDB = &$this->k->autoCreateDB;
-        $this->fieldIndexEnabled = &$this->k->fieldIndexEnabled;
+        $k = $this->k;
+        $this->autoCreateDB = &$k->autoCreateDB;
+        $this->fieldIndexEnabled = &$k->fieldIndexEnabled;
         $this->noWrites = &$this->rt->noWrites;
     }
 
@@ -15806,8 +15769,9 @@ final class SpatialQueries
 
     public function bind(): void
     {
-        $this->indexedCandidates = &$this->k->indexedCandidates;
-        $this->spatialIndexEnabled = &$this->k->spatialIndexEnabled;
+        $k = $this->k;
+        $this->indexedCandidates = &$k->indexedCandidates;
+        $this->spatialIndexEnabled = &$k->spatialIndexEnabled;
     }
 
 
@@ -17613,9 +17577,10 @@ final class Recovery
 
     public function bind(): void
     {
+        $rt = $this->rt;
         $this->durable = &$this->k->durable;
-        $this->lockRegistry = &$this->rt->lockRegistry;
-        $this->noWrites = &$this->rt->noWrites;
+        $this->lockRegistry = &$rt->lockRegistry;
+        $this->noWrites = &$rt->noWrites;
     }
 
 
@@ -17891,10 +17856,11 @@ final class RecoveryLog
 
     public function bind(): void
     {
-        $this->lockRegistry = &$this->rt->lockRegistry;
-        $this->metrics = &$this->rt->metrics;
-        $this->noWrites = &$this->rt->noWrites;
-        $this->pendingRecoveryEvents = &$this->rt->pendingRecoveryEvents;
+        $rt = $this->rt;
+        $this->lockRegistry = &$rt->lockRegistry;
+        $this->metrics = &$rt->metrics;
+        $this->noWrites = &$rt->noWrites;
+        $this->pendingRecoveryEvents = &$rt->pendingRecoveryEvents;
     }
 
 
@@ -18027,6 +17993,7 @@ final class RollbackScope
     private $txn;
     private $pendingRecoveryEvents;
     private $cache;
+    private $checkpoints;
     private $io;
     private $locks;
     private $recovery;
@@ -18040,7 +18007,7 @@ final class RollbackScope
     {
         $this->k = $k;
         $this->rt = $k->rt;
-        unset($this->cache, $this->io, $this->locks, $this->recovery, $this->recoveryLog, $this->segments, $this->shardMeta, $this->sync, $this->txnJournal);
+        unset($this->cache, $this->checkpoints, $this->io, $this->locks, $this->recovery, $this->recoveryLog, $this->segments, $this->shardMeta, $this->sync, $this->txnJournal);
     }
 
 
@@ -18049,11 +18016,12 @@ final class RollbackScope
 
     public function bind(): void
     {
+        $rt = $this->rt;
         $this->durable = &$this->k->durable;
-        $this->lockRegistry = &$this->rt->lockRegistry;
-        $this->noWrites = &$this->rt->noWrites;
-        $this->txn = &$this->rt->txn;
-        $this->pendingRecoveryEvents = &$this->rt->pendingRecoveryEvents;
+        $this->lockRegistry = &$rt->lockRegistry;
+        $this->noWrites = &$rt->noWrites;
+        $this->txn = &$rt->txn;
+        $this->pendingRecoveryEvents = &$rt->pendingRecoveryEvents;
     }
 
 
@@ -18070,6 +18038,7 @@ final class RollbackScope
     public function unbind(): void
     {
         $this->cache = null;
+        $this->checkpoints = null;
         $this->io = null;
         $this->locks = null;
         $this->recovery = null;
@@ -18214,6 +18183,7 @@ final class RollbackScope
         $refused = !$this->lockRegistry[$path]['wrote'];
         $this->lockRegistry[$path][$refused ? 'refused' : 'rolledBack'] = true;
         $failed = [];
+        $pastCuts = $this->checkpoints->linesPastCuts($dbname, $marks);
 
 
 
@@ -18243,7 +18213,7 @@ final class RollbackScope
 
         $written = !$ran && empty($failed) && $e->getCode() !== \noneDB::OUTCOME_UNKNOWN ? $this->cache->segmentsOf($dbname, array_keys($marks)) : null;
         if (!$refused) {
-            $this->cache->invalidateWrittenSegments($dbname, $written);
+            $this->checkpoints->dropUndone($dbname, $written, $marks, $pastCuts);
             if ($written !== null) {
                 $this->lockRegistry[$path]['undone'] = true;
             }
@@ -18304,6 +18274,7 @@ final class RollbackScope
                 throw new \RuntimeException("noneDB: the commit of a write to database '{$dbname}' failed and its state record could not be written again: the outcome is unknown, read the state again", \noneDB::OUTCOME_UNKNOWN, $e);
             }
         }
+        $pastCuts = $this->checkpoints->linesPastCuts($dbname, $scope['marks']);
         $done = true;
         try {
             foreach ($scope['derived'] as $file => $unused) {
@@ -18320,7 +18291,7 @@ final class RollbackScope
 
 
         $written = $done && !isset($scope['ran']) ? $this->cache->segmentsOf($dbname, array_keys($scope['marks'])) : null;
-        $this->cache->invalidateWrittenSegments($dbname, $written);
+        $this->checkpoints->dropUndone($dbname, $written, $scope['marks'], $pastCuts);
         $this->locks->dropElsewhere($dbname, $path);
         if ($done) {
             try {
@@ -18625,10 +18596,12 @@ final class TxnJournal
 
     public function bind(): void
     {
-        $this->dbDir = &$this->k->dbDir;
-        $this->durable = &$this->k->durable;
-        $this->lockRegistry = &$this->rt->lockRegistry;
-        $this->txn = &$this->rt->txn;
+        $k = $this->k;
+        $rt = $this->rt;
+        $this->dbDir = &$k->dbDir;
+        $this->durable = &$k->durable;
+        $this->lockRegistry = &$rt->lockRegistry;
+        $this->txn = &$rt->txn;
     }
 
 
@@ -19408,8 +19381,9 @@ final class Rules
 
     public function bind(): void
     {
-        $this->autoCreateDB = &$this->k->autoCreateDB;
-        $this->metaCache = &$this->k->metaCache;
+        $k = $this->k;
+        $this->autoCreateDB = &$k->autoCreateDB;
+        $this->metaCache = &$k->metaCache;
     }
 
 
@@ -20369,7 +20343,6 @@ final class LayoutSwitch
     private $rt;
 
     private $buffer;
-    private $cache;
     private $checkpoints;
     private $fieldIndex;
     private $io;
@@ -20384,7 +20357,7 @@ final class LayoutSwitch
     {
         $this->k = $k;
         $this->rt = $k->rt;
-        unset($this->buffer, $this->cache, $this->checkpoints, $this->fieldIndex, $this->io, $this->layout, $this->locks, $this->records, $this->recovery, $this->scope, $this->segments);
+        unset($this->buffer, $this->checkpoints, $this->fieldIndex, $this->io, $this->layout, $this->locks, $this->records, $this->recovery, $this->scope, $this->segments);
     }
 
 
@@ -20409,7 +20382,6 @@ final class LayoutSwitch
     public function unbind(): void
     {
         $this->buffer = null;
-        $this->cache = null;
         $this->checkpoints = null;
         $this->fieldIndex = null;
         $this->io = null;
@@ -20438,9 +20410,6 @@ final class LayoutSwitch
                 return true;
             }
             $singlePath = $this->segments->getDataPath($dbname);
-            if (!$this->cache->cachedFileExists($singlePath)) {
-                return false;
-            }
             $this->scope->refuseUncommittedFile($singlePath, 'The switch to shards');
             $this->buffer->flushPendingBuffers($dbname);
 
@@ -20668,7 +20637,8 @@ final class ShardInfo
 }
 namespace noneDB\Internal\Sharding {
 
-use function clearstatcache, count, fclose, fgets, fopen, is_array, is_file, is_int, max, sort, strlen, substr;
+use function clearstatcache, count, fclose, fgets, file_get_contents, fopen, is_array, is_file, is_int, json_decode, max,
+sort, strlen, substr;
 
 
 
@@ -20706,11 +20676,12 @@ final class ShardMeta
 
     public function bind(): void
     {
+        $rt = $this->rt;
         $this->metaCache = &$this->k->metaCache;
-        $this->cacheGrew = &$this->rt->cacheGrew;
-        $this->cacheTick = &$this->rt->cacheTick;
-        $this->cacheTouch = &$this->rt->cacheTouch;
-        $this->noWrites = &$this->rt->noWrites;
+        $this->cacheGrew = &$rt->cacheGrew;
+        $this->cacheTick = &$rt->cacheTick;
+        $this->cacheTouch = &$rt->cacheTouch;
+        $this->noWrites = &$rt->noWrites;
     }
 
 
@@ -20751,9 +20722,11 @@ final class ShardMeta
 
 
 
+
+
     public function readMeta($dbname)
     {
-        $meta = $this->io->atomicRead($this->getMetaPath($dbname), null);
+        $meta = json_decode((string)@file_get_contents($this->getMetaPath($dbname)), true);
         return is_array($meta) && ($meta['kind'] ?? null) === 'shards' && ($meta['v'] ?? null) === 1
             && is_int($meta['shardSize'] ?? null) && is_int($meta['nextKey'] ?? null)
             && isset($meta['shards']) && is_array($meta['shards']) ? $meta : null;
@@ -20985,10 +20958,11 @@ final class ShardRouter
 
     public function bind(): void
     {
-        $this->fieldIndexCache = &$this->k->fieldIndexCache;
-        $this->indexCache = &$this->k->indexCache;
-        $this->shardFilesUpTo = &$this->k->shardFilesUpTo;
-        $this->spatialIndexCache = &$this->k->spatialIndexCache;
+        $k = $this->k;
+        $this->fieldIndexCache = &$k->fieldIndexCache;
+        $this->indexCache = &$k->indexCache;
+        $this->shardFilesUpTo = &$k->shardFilesUpTo;
+        $this->spatialIndexCache = &$k->spatialIndexCache;
     }
 
 
@@ -21194,17 +21168,19 @@ final class Buffer
 
     public function bind(): void
     {
-        $this->autoCreateDB = &$this->k->autoCreateDB;
-        $this->bufferAutoFlushOnShutdown = &$this->k->bufferAutoFlushOnShutdown;
-        $this->bufferCountLimit = &$this->k->bufferCountLimit;
-        $this->bufferFlushInterval = &$this->k->bufferFlushInterval;
-        $this->bufferLastFlush = &$this->k->bufferLastFlush;
-        $this->bufferSizeLimit = &$this->k->bufferSizeLimit;
-        $this->shutdownHandlerRegistered = &$this->k->shutdownHandlerRegistered;
-        $this->bufferCounts = &$this->rt->bufferCounts;
-        $this->bufferEnds = &$this->rt->bufferEnds;
-        $this->flushingNow = &$this->rt->flushingNow;
-        $this->lockRegistry = &$this->rt->lockRegistry;
+        $k = $this->k;
+        $rt = $this->rt;
+        $this->autoCreateDB = &$k->autoCreateDB;
+        $this->bufferAutoFlushOnShutdown = &$k->bufferAutoFlushOnShutdown;
+        $this->bufferCountLimit = &$k->bufferCountLimit;
+        $this->bufferFlushInterval = &$k->bufferFlushInterval;
+        $this->bufferLastFlush = &$k->bufferLastFlush;
+        $this->bufferSizeLimit = &$k->bufferSizeLimit;
+        $this->shutdownHandlerRegistered = &$k->shutdownHandlerRegistered;
+        $this->bufferCounts = &$rt->bufferCounts;
+        $this->bufferEnds = &$rt->bufferEnds;
+        $this->flushingNow = &$rt->flushingNow;
+        $this->lockRegistry = &$rt->lockRegistry;
     }
 
 
@@ -21322,13 +21298,8 @@ final class Buffer
 
 
 
-    private function repairBufferTail($dbname, $bufferPath)
+    private function repairBufferTail($dbname, $bufferPath, $size)
     {
-        clearstatcache(true, $bufferPath);
-        $size = @filesize($bufferPath);
-        if (!$size || ($this->bufferEnds[$bufferPath] ?? null) === $size) {
-            return;
-        }
         $last = $this->checkpoints->lastNewlineIn($bufferPath, max(0, $size - 65536), $size);
         if ($last !== $size - 1) {
             if ($last < 0) {
@@ -21516,7 +21487,7 @@ final class Buffer
             $known = null;
         }
         if ($size > 0 && ($this->bufferEnds[$bufferPath] ?? null) !== $size) {
-            $this->repairBufferTail($dbname, $bufferPath);
+            $this->repairBufferTail($dbname, $bufferPath, $size);
             clearstatcache(true, $bufferPath);
             $size = (int)@filesize($bufferPath);
             $known = null;
@@ -21594,7 +21565,7 @@ final class Buffer
 }
 namespace noneDB\Internal\Storage {
 
-use function array_keys, basename, bin2hex, clearstatcache, count, crc32, end, fclose, file_exists, filesize, fopen,
+use function array_keys, basename, bin2hex, clearstatcache, count, crc32, end, explode, fclose, file_exists, file_get_contents, filesize, fopen,
 fread, fseek, hash, in_array, intdiv, is_array, is_file, is_int, is_string, json_decode, max, min, random_bytes,
 range, sprintf, strlen, strpos, strrpos, substr, time;
 
@@ -21656,24 +21627,26 @@ final class Checkpoints
 
     public function bind(): void
     {
-        $this->currentGenerations = &$this->k->currentGenerations;
-        $this->dataEpochs = &$this->k->dataEpochs;
-        $this->fieldIndexCache = &$this->k->fieldIndexCache;
-        $this->genPaths = &$this->k->genPaths;
-        $this->indexCache = &$this->k->indexCache;
-        $this->lockPaths = &$this->k->lockPaths;
-        $this->spatialIndexCache = &$this->k->spatialIndexCache;
-        $this->verifiedIndexes = &$this->k->verifiedIndexes;
-        $this->writableIndexes = &$this->k->writableIndexes;
-        $this->cacheGrew = &$this->rt->cacheGrew;
-        $this->sessionCounter = &$this->rt->sessionCounter;
-        $this->cacheTick = &$this->rt->cacheTick;
-        $this->cacheTouch = &$this->rt->cacheTouch;
-        $this->lockRegistry = &$this->rt->lockRegistry;
-        $this->metrics = &$this->rt->metrics;
-        $this->noWrites = &$this->rt->noWrites;
-        $this->uncheckpointed = &$this->rt->uncheckpointed;
-        $this->decodeDue = &$this->rt->decodeDue;
+        $k = $this->k;
+        $rt = $this->rt;
+        $this->currentGenerations = &$k->currentGenerations;
+        $this->dataEpochs = &$k->dataEpochs;
+        $this->fieldIndexCache = &$k->fieldIndexCache;
+        $this->genPaths = &$k->genPaths;
+        $this->indexCache = &$k->indexCache;
+        $this->lockPaths = &$k->lockPaths;
+        $this->spatialIndexCache = &$k->spatialIndexCache;
+        $this->verifiedIndexes = &$k->verifiedIndexes;
+        $this->writableIndexes = &$k->writableIndexes;
+        $this->cacheGrew = &$rt->cacheGrew;
+        $this->sessionCounter = &$rt->sessionCounter;
+        $this->cacheTick = &$rt->cacheTick;
+        $this->cacheTouch = &$rt->cacheTouch;
+        $this->lockRegistry = &$rt->lockRegistry;
+        $this->metrics = &$rt->metrics;
+        $this->noWrites = &$rt->noWrites;
+        $this->uncheckpointed = &$rt->uncheckpointed;
+        $this->decodeDue = &$rt->decodeDue;
     }
 
 
@@ -21810,7 +21783,6 @@ final class Checkpoints
             if (file_exists($dataPath)) {
                 throw new \RuntimeException("noneDB: data file of database '{$dbname}' is not a regular file: " . basename($dataPath));
             }
-            $this->cache->markFileNotExists($dataPath);
             return null;
         }
         $size = (int)filesize($dataPath);
@@ -22024,6 +21996,159 @@ final class Checkpoints
         $this->indexCache[$path] = $index;
         $this->verifiedIndexes[$path] = true;
         $this->lockRegistry[$this->locks->getLockPath($dbname)]['touched'][$shardId === null ? 'main' : $shardId] = $shardId;
+    }
+
+
+
+
+
+
+    public function linesPastCuts($dbname, array $marks)
+    {
+
+
+        $found = [];
+        $budget = self::CHECKPOINT_BYTES;
+        try {
+            foreach ($marks as $dataPath => [$cut]) {
+                $path = self::ckptPath($dataPath);
+                $index = $this->indexCache[$path] ?? null;
+                if ($index === null || $index['kb'] !== '' || !isset($this->verifiedIndexes[$path])
+                    || (int)$index['s'] - $cut > $budget) {
+                    continue;
+                }
+                $lines = $this->linesIn($dbname, $dataPath, $cut, (int)$index['s']);
+                if ($lines !== null) {
+                    $budget -= (int)$index['s'] - $cut;
+                    $found[$path] = $lines;
+                }
+            }
+        } catch (\Throwable $e) {
+            return [];
+        }
+        return $found;
+    }
+
+
+
+
+
+
+
+
+
+
+
+
+    public function dropUndone($dbname, ?array $written, array $marks, array $pastCuts)
+    {
+        if ($written === null) {
+
+            $this->cache->invalidateWrittenSegments($dbname, null);
+            return;
+        }
+        $kept = [];
+        foreach ($marks as $dataPath => [$cut]) {
+            $path = self::ckptPath($dataPath);
+            $index = $this->indexCache[$path] ?? null;
+            $header = $index === null ? null : KeyIndex::readHeader($path);
+            if ($header === null || $header['s'] > $cut || $header['s'] !== $index['ck']) {
+                continue;
+            }
+            [$shardId, $base] = $this->rangeOf($dbname, $dataPath);
+            if ($index['kb'] !== '') {
+                $fresh = KeyIndex::fromFile($header, $index['kb']);
+                $fresh['ckh'] = $header['h'];
+                $this->replaySegment($dbname, $shardId, $fresh, $cut);
+                $kept[$path] = $fresh + $index;
+                continue;
+            }
+            $between = isset($pastCuts[$path]) ? $this->linesIn($dbname, $dataPath, $header['s'], $cut) : null;
+            if ($between === null) {
+                continue;
+            }
+
+            $at = [];
+            $n = $header['n'];
+            foreach ($between as [$entry, $offset]) {
+                $n = max($n, $entry[1] - $base + 1);
+                $at[$entry[1]] = $entry[0] === 't' ? null : [$offset + $entry[2], $entry[3]];
+            }
+            $keys = [];
+            foreach ($pastCuts[$path] as [$entry]) {
+                $keys[$entry[1]] = true;
+            }
+            $body = KeyIndex::entriesAt($path, $header, array_keys($keys));
+            if ($body === null) {
+                continue;
+            }
+            unset($this->indexCache[$path]);
+            $at += $body;
+            $live = [];
+            foreach ($keys as $key => $unused) {
+                $live[$key] = isset($at[$key]);
+                if ($live[$key]) {
+                    $index['p'][$key] = $at[$key][0];
+                    $index['l'][$key] = $at[$key][1];
+                } else {
+                    unset($index['p'][$key], $index['l'][$key]);
+                }
+            }
+            foreach ($pastCuts[$path] as [$entry]) {
+                $index['d'] -= $live[$entry[1]] ? 1 : 0;
+                $index['t'] -= $entry[0] === 't' ? 1 : 0;
+                $live[$entry[1]] = $entry[0] !== 't';
+            }
+            $index['n'] = $n;
+            $index['s'] = $cut;
+            $index['live'] = count($index['p']);
+            $index['tl'] = count($between);
+            $kept[$path] = $index;
+        }
+        $this->cache->invalidateWrittenSegments($dbname, $written);
+        foreach ($kept as $path => $index) {
+            $this->indexCache[$path] = $index;
+            $this->verifiedIndexes[$path] = true;
+            $this->cacheTouch[$path] = ++$this->cacheTick;
+        }
+    }
+
+
+    private function rangeOf($dbname, $dataPath)
+    {
+        $name = basename($dataPath);
+        if ($name === 'main.jsonl') {
+            return [null, 0, null];
+        }
+        $shardId = (int)substr($name, 1, -6);
+        $size = $this->segments->shardSizeOf($dbname);
+        return [$shardId, $shardId * $size, ($shardId + 1) * $size];
+    }
+
+
+
+
+
+    private function linesIn($dbname, $dataPath, $from, $to)
+    {
+        if ($to - $from > self::CHECKPOINT_BYTES) {
+            return null;
+        }
+        $bytes = (string)@file_get_contents($dataPath, false, null, $from, $to - $from);
+        if (strlen($bytes) !== $to - $from) {
+            return null;
+        }
+        [, $base, $limit] = $this->rangeOf($dbname, $dataPath);
+        $lines = [];
+        foreach ($bytes === '' ? [] : explode("\n", substr($bytes, 0, -1)) as $json) {
+            $entry = $this->classifyLine($json, $base, $limit);
+            if ($entry === null) {
+                return null;
+            }
+            $lines[] = [$entry, $from];
+            $from += strlen($json) + 1;
+        }
+        return $lines;
     }
 
 
@@ -22542,7 +22667,7 @@ namespace noneDB\Internal\Storage {
 
 use function array_combine, array_fill, array_filter, array_intersect_key, array_key_last, array_keys,
 array_replace, array_slice, array_values, count, crc32, in_array, intdiv, is_array, is_int, is_string,
-fclose, fopen, fread, fstat, json_decode, json_encode, ksort, max, min, pack, range, rtrim, str_pad, strlen, strrpos, substr, time, unpack;
+fclose, fopen, fread, fseek, fstat, json_decode, json_encode, ksort, max, min, pack, range, rtrim, str_pad, strlen, strrpos, substr, time, unpack;
 
 use const JSON_UNESCAPED_SLASHES, PHP_INT_MAX, PHP_INT_MIN;
 
@@ -23031,6 +23156,46 @@ final class KeyIndex
     }
 
 
+
+
+
+
+    public static function entriesAt(string $path, array $header, array $keys): ?array
+    {
+        $fp = $header['layout'] === 'dense' ? @fopen($path, 'rb') : false;
+        if ($fp === false) {
+            return null;
+        }
+        try {
+            $found = [];
+            $blocks = [];
+            foreach ($keys as $key) {
+                $local = $key - $header['base'];
+                if ($local < 0 || $local >= $header['slots']) {
+                    continue;
+                }
+                $block = intdiv($local, self::DENSE_SLOTS);
+                if (!isset($blocks[$block])) {
+                    fseek($fp, self::HEADER + $block * self::BLOCK);
+                    $blocks[$block] = (string)fread($fp, self::BLOCK);
+                    if (crc32($blocks[$block]) !== self::CRC_RESIDUE) {
+                        return null;
+                    }
+                }
+
+                $entry = self::baseGet(['kb' => $blocks[$block], 'kl' => 'dense', 'kbase' => $header['base'] + $block * self::DENSE_SLOTS,
+                    'kslots' => min(self::DENSE_SLOTS, $header['slots'] - $block * self::DENSE_SLOTS)], $key);
+                if ($entry !== null) {
+                    $found[$key] = $entry;
+                }
+            }
+            return $found;
+        } finally {
+            fclose($fp);
+        }
+    }
+
+
     public static function readHeader(string $path): ?array
     {
         $fp = @fopen($path, 'rb');
@@ -23198,18 +23363,20 @@ final class Layout
 
     public function bind(): void
     {
-        $this->currentGenerations = &$this->k->currentGenerations;
-        $this->dbDir = &$this->k->dbDir;
-        $this->dbHomes = &$this->k->dbHomes;
-        $this->durable = &$this->k->durable;
-        $this->formatRecords = &$this->k->formatRecords;
-        $this->genPaths = &$this->k->genPaths;
-        $this->lockPaths = &$this->k->lockPaths;
-        $this->shardSize = &$this->k->shardSize;
-        $this->lockRegistry = &$this->rt->lockRegistry;
-        $this->noWrites = &$this->rt->noWrites;
-        $this->staticCacheEnabled = &$this->rt->staticCacheEnabled;
-        $this->staticSanitizeCache = &$this->rt->staticSanitizeCache;
+        $k = $this->k;
+        $rt = $this->rt;
+        $this->currentGenerations = &$k->currentGenerations;
+        $this->dbDir = &$k->dbDir;
+        $this->dbHomes = &$k->dbHomes;
+        $this->durable = &$k->durable;
+        $this->formatRecords = &$k->formatRecords;
+        $this->genPaths = &$k->genPaths;
+        $this->lockPaths = &$k->lockPaths;
+        $this->shardSize = &$k->shardSize;
+        $this->lockRegistry = &$rt->lockRegistry;
+        $this->noWrites = &$rt->noWrites;
+        $this->staticCacheEnabled = &$rt->staticCacheEnabled;
+        $this->staticSanitizeCache = &$rt->staticSanitizeCache;
     }
 
 
@@ -23937,7 +24104,6 @@ final class RecordIO
     private $verifiedIndexes;
     private $writableIndexes;
     private $lockRegistry;
-    private $cache;
     private $checkpoints;
     private $io;
     private $locks;
@@ -23947,7 +24113,7 @@ final class RecordIO
     {
         $this->k = $k;
         $this->rt = $k->rt;
-        unset($this->cache, $this->checkpoints, $this->io, $this->locks, $this->segments);
+        unset($this->checkpoints, $this->io, $this->locks, $this->segments);
     }
 
 
@@ -23956,16 +24122,18 @@ final class RecordIO
 
     public function bind(): void
     {
-        $this->appendMismatch = &$this->k->appendMismatch;
-        $this->indexCache = &$this->k->indexCache;
-        $this->fieldIndexCache = &$this->k->fieldIndexCache;
-        $this->cacheTouch = &$this->rt->cacheTouch;
-        $this->sessionLimit = &$this->rt->sessionLimit;
-        $this->cacheTick = &$this->rt->cacheTick;
-        $this->cacheGrew = &$this->rt->cacheGrew;
-        $this->verifiedIndexes = &$this->k->verifiedIndexes;
-        $this->writableIndexes = &$this->k->writableIndexes;
-        $this->lockRegistry = &$this->rt->lockRegistry;
+        $k = $this->k;
+        $rt = $this->rt;
+        $this->appendMismatch = &$k->appendMismatch;
+        $this->indexCache = &$k->indexCache;
+        $this->fieldIndexCache = &$k->fieldIndexCache;
+        $this->cacheTouch = &$rt->cacheTouch;
+        $this->sessionLimit = &$rt->sessionLimit;
+        $this->cacheTick = &$rt->cacheTick;
+        $this->cacheGrew = &$rt->cacheGrew;
+        $this->verifiedIndexes = &$k->verifiedIndexes;
+        $this->writableIndexes = &$k->writableIndexes;
+        $this->lockRegistry = &$rt->lockRegistry;
     }
 
 
@@ -23981,7 +24149,6 @@ final class RecordIO
 
     public function unbind(): void
     {
-        $this->cache = null;
         $this->checkpoints = null;
         $this->io = null;
         $this->locks = null;
@@ -24335,7 +24502,6 @@ final class RecordIO
             $this->failedAppend($dbname, $shardId);
         }
         $index['s'] = $offset + strlen($buffer);
-        $this->cache->markFileExists($dataPath);
         $index['d'] += KeyIndex::setLines($index, $lines, $offset);
         $index['tl'] = (int)$index['tl'] + count($lines);
     }
@@ -24391,7 +24557,6 @@ final class RecordIO
         if (!file_exists($path) && !$this->io->fsTouch($path)) {
             throw new \RuntimeException("noneDB: cannot create data file of database '{$dbname}'");
         }
-        $this->cache->markFileExists($path);
         $index = $this->checkpoints->newJsonlIndex();
         $index['e'] = bin2hex(random_bytes(4));
         $this->indexCache[\noneDB\Internal\Storage\Checkpoints::ckptPath($path)] = $index;
@@ -24440,12 +24605,13 @@ final class Segments
 
     public function bind(): void
     {
-        $this->currentGenerations = &$this->k->currentGenerations;
-        $this->formatRecords = &$this->k->formatRecords;
-        $this->genPaths = &$this->k->genPaths;
-        $this->generationFiles = &$this->k->generationFiles;
-        $this->lockPaths = &$this->k->lockPaths;
-        $this->shardSize = &$this->k->shardSize;
+        $k = $this->k;
+        $this->currentGenerations = &$k->currentGenerations;
+        $this->formatRecords = &$k->formatRecords;
+        $this->genPaths = &$k->genPaths;
+        $this->generationFiles = &$k->generationFiles;
+        $this->lockPaths = &$k->lockPaths;
+        $this->shardSize = &$k->shardSize;
     }
 
 
@@ -24740,13 +24906,15 @@ final class StoreRecord
 
     public function bind(): void
     {
-        $this->dbDir = &$this->k->dbDir;
-        $this->hashCache = &$this->k->hashCache;
-        $this->maintenanceDepth = &$this->rt->maintenanceDepth;
-        $this->metrics = &$this->rt->metrics;
-        $this->noWrites = &$this->rt->noWrites;
-        $this->storeLocks = &$this->rt->storeLocks;
-        $this->storeState = &$this->rt->storeState;
+        $k = $this->k;
+        $rt = $this->rt;
+        $this->dbDir = &$k->dbDir;
+        $this->hashCache = &$k->hashCache;
+        $this->maintenanceDepth = &$rt->maintenanceDepth;
+        $this->metrics = &$rt->metrics;
+        $this->noWrites = &$rt->noWrites;
+        $this->storeLocks = &$rt->storeLocks;
+        $this->storeState = &$rt->storeState;
     }
 
 
@@ -25274,8 +25442,9 @@ final class Writer
 
     public function bind(): void
     {
-        $this->autoCreateDB = &$this->k->autoCreateDB;
-        $this->shardingEnabled = &$this->k->shardingEnabled;
+        $k = $this->k;
+        $this->autoCreateDB = &$k->autoCreateDB;
+        $this->shardingEnabled = &$k->shardingEnabled;
     }
 
 

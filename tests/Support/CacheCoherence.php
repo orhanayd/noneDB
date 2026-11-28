@@ -651,11 +651,6 @@ final class CacheCoherence
             }
         }
 
-        foreach (Testing::get('staticFileExistsCache') as $path => $exists) {
-            if (strncmp((string)$path, $home, strlen($home)) === 0 && $exists !== file_exists((string)$path)) {
-                $findings[] = 'the cached answer for ' . substr((string)$path, strlen($home)) . ' is ' . ($exists ? 'exists' : 'missing') . ', the opposite of the disk';
-            }
-        }
         return array_values(array_unique($findings));
     }
 
@@ -967,4 +962,56 @@ final class CacheCoherence
     {
         return $items === [] ? '' : $label . ' ' . implode(', ', array_slice($items, 0, 5)) . (count($items) > 5 ? ', … (' . count($items) . ')' : '');
     }
+
+    // The caches of tests/Support/CacheRegistry.php: each has a rule above (RULES: what it is compared with; the code
+    // above names it) or the reason it has none (NO_RULE). tests/Integration/CacheRegistryTest.php holds the two
+    // lists to the registry. (They stay at the end of the class: the test looks for each cache of RULES in the code
+    // before them.)
+
+    public const RULES = [
+        'staticIndexCache' => 'a key index in memory holds the keys of the bytes it covers and names the epoch of its checkpoint',
+        'staticVerifiedIndexes' => 'a verified key index covers the complete lines of its data file',
+        'staticFieldIndexCache' => 'a field index in memory holds the buckets of the bytes it covers; a global field index and its exact map rule out no shard that holds the value',
+        'staticSpatialIndexCache' => 'an R-tree in memory holds the boxes of the bytes it covers',
+        'staticGlobalSpatialIndexCache' => 'a global spatial index boxes out no shard that holds the point',
+        'tailCache' => 'the parsed lines are those of the data file, at line ends',
+        'staticMetaCache' => 'the cached shard list and rules are what their files say',
+        'staticGenerationFiles' => 'an optional file of the generation that was looked for is there as the bits say',
+        'staticDataSizes' => 'the cached size is the size of the data file',
+        'staticDataEpochs' => 'the cached epoch is the one of the segment\'s key index',
+        'secondaryChecked' => 'the bytes a derived file was checked against are the data file\'s',
+        'bufferCounts' => 'the counted records are the lines of the buffer of that size',
+        'bufferEnds' => 'the buffer ends where the process remembers its last append to have ended',
+        'staticCurrentGenerations' => 'the cached generation is what CURRENT says',
+        'staticFormatRecords' => 'the cached FORMAT record is what the file holds',
+        'parsedLockStates' => 'the state record parsed of the bytes of the lock file is what they say',
+    ];
+
+    public const NO_RULE = [
+        'staticWritableIndexes' => 'what a writer saw once: every append compares the size of the data file with its key index again',
+        'cacheTouch' => 'an order of use, which says nothing of a file',
+        'staticShardFilesUpTo' => 'the highest shard with files at the last listing of the directory: above it only this process creates shard files (another process\'s write drops it)',
+        'staticGlobalSkip' => 'the shards a lookup in a global field index checks, worked out from the global index within one epoch: the rule of the global index covers it',
+        'staticSegWrites' => 'what this process did (the data files it wrote, in their order): no file says it',
+        'decodeDue' => 'work for the next session of the database: each entry is looked at when it is used',
+        'uncheckpointed' => 'work for the next write session of the database: each entry is looked at when it is used',
+        'staticGenerations' => 'the state the caches were checked against: the check compares an instance\'s caches only when it is the state of the session',
+        'unlockedLooks' => 'a note that a name was asked while it had no database: no file says it',
+        'lockHandles' => 'open files: each is compared with the file its path names (pid and inode) before it is locked',
+        'turnstiles' => 'open files: each is compared with the file its path names (pid and inode) before it is locked',
+        'staticHashCache' => 'a function of the name and the key alone',
+        'staticSanitizeCache' => 'a function of the name alone',
+        'dbHomes' => 'a function of the name, the key and dbDir, which are fixed for an instance',
+        'lockPaths' => 'a function of the name, the key and dbDir, which are fixed for an instance',
+        'genPaths' => 'a function of the name and the generation it names, compared with the active generation at every use',
+        'keyFingerprint' => 'a function of the instance\'s key',
+        'storeState' => 'that the store was opened with the key: read again whenever a database shows a new epoch',
+        'indexTokens' => 'a function of the field name alone',
+        'configLoaded' => 'the configuration file, read once per process (clearConfigCache())',
+        'configData' => 'the configuration file, read once per process (clearConfigCache())',
+        'configFilePath' => 'the configuration file, read once per process (clearConfigCache())',
+        'configFileDir' => 'the configuration file, read once per process (clearConfigCache())',
+        'memoryLimitSetting' => 'the memory_limit the half below was worked out from, compared with it at every use',
+        'memoryLimitHalf' => 'worked out from memory_limit, compared with it at every use',
+    ];
 }

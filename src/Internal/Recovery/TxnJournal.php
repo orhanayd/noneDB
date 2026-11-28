@@ -59,12 +59,14 @@ final class TxnJournal
      */
     public function bind(): void
     {
-        $this->dbDir = &$this->k->dbDir;
-        $this->durable = &$this->k->durable;
-        $this->faultHook = &$this->rt->faultHook; // @test
-        $this->indexStats = &$this->rt->indexStats; // @test
-        $this->lockRegistry = &$this->rt->lockRegistry;
-        $this->txn = &$this->rt->txn;
+        $k = $this->k;
+        $rt = $this->rt;
+        $this->dbDir = &$k->dbDir;
+        $this->durable = &$k->durable;
+        $this->faultHook = &$rt->faultHook; // @test
+        $this->indexStats = &$rt->indexStats; // @test
+        $this->lockRegistry = &$rt->lockRegistry;
+        $this->txn = &$rt->txn;
     }
 
     /**

@@ -228,12 +228,6 @@ class HardeningRegressionTest extends RegressionTestCase
         $this->assertSame([], array_values(array_filter(array_column($all, 'old'))), 'no old record is visible');
         $info = $db->getDBs('orph');
         $this->assertNotEmpty($info['orphanFiles'] ?? [], 'the set-aside files are reported');
-        // What the process remembers about files is what the disk says: the names of the files set aside are those
-        // of the new shard's files now
-        clearstatcache();
-        foreach (\noneDB\Tests\Support\Testing::get('staticFileExistsCache') as $path => $exists) {
-            $this->assertSame(file_exists($path), $exists, 'the cached answer for ' . basename($path));
-        }
         foreach ($info['orphanFiles'] as $file) {
             $this->assertMatchesRegularExpression('/^s1\..*\.orphan\.\d+$/', $file);
         }

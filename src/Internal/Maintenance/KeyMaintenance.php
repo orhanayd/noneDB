@@ -46,9 +46,10 @@ final class KeyMaintenance
      */
     public function bind(): void
     {
+        $rt = $this->rt;
         $this->dbDir = &$this->k->dbDir;
-        $this->maintenanceDepth = &$this->rt->maintenanceDepth;
-        $this->storeState = &$this->rt->storeState;
+        $this->maintenanceDepth = &$rt->maintenanceDepth;
+        $this->storeState = &$rt->storeState;
     }
 
     /**

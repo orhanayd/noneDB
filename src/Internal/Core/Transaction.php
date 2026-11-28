@@ -53,10 +53,12 @@ final class Transaction
      */
     public function bind(): void
     {
-        $this->durable = &$this->k->durable;
-        $this->lockRegistry = &$this->rt->lockRegistry;
-        $this->lockTimeout = &$this->k->lockTimeout;
-        $this->txn = &$this->rt->txn;
+        $k = $this->k;
+        $rt = $this->rt;
+        $this->durable = &$k->durable;
+        $this->lockRegistry = &$rt->lockRegistry;
+        $this->lockTimeout = &$k->lockTimeout;
+        $this->txn = &$rt->txn;
     }
 
     /**

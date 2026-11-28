@@ -4,7 +4,7 @@
 
 namespace noneDB\Internal\Config;
 
-use function array_key_exists, array_keys, array_reverse, array_unique, basename, count, ctype_digit, define, defined,
+use function array_key_exists, array_keys, array_reverse, array_unique, basename, ctype_digit, define, defined,
 dirname, fclose, file_exists, file_get_contents, flock, floor, getcwd, getenv, implode, in_array, is_array, is_bool,
 is_file, is_finite, is_float, is_int, is_link, is_numeric, is_string, json_decode, levenshtein, md5, octdec,
 preg_match, preg_replace, realpath, register_shutdown_function, rtrim, spl_object_id, str_replace, strpos,
@@ -67,32 +67,34 @@ final class Configuration
      */
     public function bind(): void
     {
-        $this->autoCreateDB = &$this->k->autoCreateDB;
-        $this->bufferEnabled = &$this->k->bufferEnabled;
-        $this->cloneSourceId = &$this->k->cloneSourceId;
-        $this->dbDir = &$this->k->dbDir;
-        $this->devMode = &$this->k->devMode;
-        $this->fieldIndexEnabled = &$this->k->fieldIndexEnabled;
-        $this->directoryPermissions = &$this->k->directoryPermissions;
-        $this->durable = &$this->k->durable;
-        $this->filePermissions = &$this->k->filePermissions;
-        $this->autoCompactThreshold = &$this->k->autoCompactThreshold;
-        $this->keyFingerprint = &$this->k->keyFingerprint;
-        $this->lockRetryDelay = &$this->k->lockRetryDelay;
-        $this->lockTimeout = &$this->k->lockTimeout;
-        $this->shardSize = &$this->k->shardSize;
-        $this->shardingEnabled = &$this->k->shardingEnabled;
-        $this->spatialIndexEnabled = &$this->k->spatialIndexEnabled;
-        $this->writerPriority = &$this->k->writerPriority;
-        $this->cacheMemoryLimit = &$this->rt->cacheMemoryLimit;
-        $this->configData = &$this->rt->configData;
-        $this->configFileDir = &$this->rt->configFileDir;
-        $this->configFilePath = &$this->rt->configFilePath;
-        $this->configLoaded = &$this->rt->configLoaded;
-        $this->devModeNoticeShown = &$this->rt->devModeNoticeShown;
-        $this->placeholderKeys = &$this->rt->placeholderKeys;
-        $this->secretKeys = &$this->rt->secretKeys;
-        $this->shutdownCleanupRegistered = &$this->rt->shutdownCleanupRegistered;
+        $k = $this->k;
+        $rt = $this->rt;
+        $this->autoCreateDB = &$k->autoCreateDB;
+        $this->bufferEnabled = &$k->bufferEnabled;
+        $this->cloneSourceId = &$k->cloneSourceId;
+        $this->dbDir = &$k->dbDir;
+        $this->devMode = &$k->devMode;
+        $this->fieldIndexEnabled = &$k->fieldIndexEnabled;
+        $this->directoryPermissions = &$k->directoryPermissions;
+        $this->durable = &$k->durable;
+        $this->filePermissions = &$k->filePermissions;
+        $this->autoCompactThreshold = &$k->autoCompactThreshold;
+        $this->keyFingerprint = &$k->keyFingerprint;
+        $this->lockRetryDelay = &$k->lockRetryDelay;
+        $this->lockTimeout = &$k->lockTimeout;
+        $this->shardSize = &$k->shardSize;
+        $this->shardingEnabled = &$k->shardingEnabled;
+        $this->spatialIndexEnabled = &$k->spatialIndexEnabled;
+        $this->writerPriority = &$k->writerPriority;
+        $this->cacheMemoryLimit = &$rt->cacheMemoryLimit;
+        $this->configData = &$rt->configData;
+        $this->configFileDir = &$rt->configFileDir;
+        $this->configFilePath = &$rt->configFilePath;
+        $this->configLoaded = &$rt->configLoaded;
+        $this->devModeNoticeShown = &$rt->devModeNoticeShown;
+        $this->placeholderKeys = &$rt->placeholderKeys;
+        $this->secretKeys = &$rt->secretKeys;
+        $this->shutdownCleanupRegistered = &$rt->shutdownCleanupRegistered;
     }
 
     /**
@@ -324,12 +326,6 @@ final class Configuration
     private static function scriptDir(): string
     {
         $script = $_SERVER['SCRIPT_FILENAME'] ?? '';
-        $cwd = getcwd();
-        // A relative SCRIPT_FILENAME depends on the working directory: both are part of the memo key
-        $memoKey = $script . "\0" . $cwd;
-        if (isset(\noneDB\Internal\Cache\Runtime::get()->scriptDirs[$memoKey])) {
-            return \noneDB\Internal\Cache\Runtime::get()->scriptDirs[$memoKey];
-        }
         $dir = null;
         if ($script !== '') {
             $real = realpath($script);
@@ -343,12 +339,10 @@ final class Configuration
             }
         }
         if ($dir === null) {
+            $cwd = getcwd();
             $dir = $cwd !== false ? $cwd : __DIR__;
         }
-        if (count(\noneDB\Internal\Cache\Runtime::get()->scriptDirs) > 16) {
-            \noneDB\Internal\Cache\Runtime::get()->scriptDirs = [];
-        }
-        return \noneDB\Internal\Cache\Runtime::get()->scriptDirs[$memoKey] = $dir;
+        return $dir;
     }
 
     /**

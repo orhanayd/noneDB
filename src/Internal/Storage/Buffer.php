@@ -54,17 +54,19 @@ final class Buffer
      */
     public function bind(): void
     {
-        $this->autoCreateDB = &$this->k->autoCreateDB;
-        $this->bufferAutoFlushOnShutdown = &$this->k->bufferAutoFlushOnShutdown;
-        $this->bufferCountLimit = &$this->k->bufferCountLimit;
-        $this->bufferFlushInterval = &$this->k->bufferFlushInterval;
-        $this->bufferLastFlush = &$this->k->bufferLastFlush;
-        $this->bufferSizeLimit = &$this->k->bufferSizeLimit;
-        $this->shutdownHandlerRegistered = &$this->k->shutdownHandlerRegistered;
-        $this->bufferCounts = &$this->rt->bufferCounts;
-        $this->bufferEnds = &$this->rt->bufferEnds;
-        $this->flushingNow = &$this->rt->flushingNow;
-        $this->lockRegistry = &$this->rt->lockRegistry;
+        $k = $this->k;
+        $rt = $this->rt;
+        $this->autoCreateDB = &$k->autoCreateDB;
+        $this->bufferAutoFlushOnShutdown = &$k->bufferAutoFlushOnShutdown;
+        $this->bufferCountLimit = &$k->bufferCountLimit;
+        $this->bufferFlushInterval = &$k->bufferFlushInterval;
+        $this->bufferLastFlush = &$k->bufferLastFlush;
+        $this->bufferSizeLimit = &$k->bufferSizeLimit;
+        $this->shutdownHandlerRegistered = &$k->shutdownHandlerRegistered;
+        $this->bufferCounts = &$rt->bufferCounts;
+        $this->bufferEnds = &$rt->bufferEnds;
+        $this->flushingNow = &$rt->flushingNow;
+        $this->lockRegistry = &$rt->lockRegistry;
     }
 
     /**
@@ -179,16 +181,11 @@ final class Buffer
     }
 
     /**
-     * Before appending to a buffer: a torn last line (crashed append) goes to quarantine and is cut off,
-     * so the next record isn't glued to it. Skipped when the file has the size this process wrote last.
+     * Before appending to a buffer of $size bytes (more than none) that does not have the size this process wrote
+     * last: a torn last line (crashed append) goes to quarantine and is cut off, so the next record isn't glued to it.
      */
-    private function repairBufferTail($dbname, $bufferPath)
+    private function repairBufferTail($dbname, $bufferPath, $size)
     {
-        clearstatcache(true, $bufferPath);
-        $size = @filesize($bufferPath);
-        if (!$size || ($this->bufferEnds[$bufferPath] ?? null) === $size) {
-            return;
-        }
         $last = $this->checkpoints->lastNewlineIn($bufferPath, max(0, $size - 65536), $size);
         if ($last !== $size - 1) {
             if ($last < 0) {
@@ -376,7 +373,7 @@ final class Buffer
             $known = null;
         }
         if ($size > 0 && ($this->bufferEnds[$bufferPath] ?? null) !== $size) {
-            $this->repairBufferTail($dbname, $bufferPath);
+            $this->repairBufferTail($dbname, $bufferPath, $size);
             clearstatcache(true, $bufferPath);
             $size = (int)@filesize($bufferPath);
             $known = null;

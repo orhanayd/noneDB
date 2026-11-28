@@ -88,15 +88,34 @@ function appendLine(string $file, array $data): void
     fclose($fp);
 }
 
+/**
+ * The lines of a file, one at a time, as text: a journal grows between two compactions (a fast machine writes some
+ * megabytes a minute to a transaction writer's), and neither the file nor its decoded lines are held at once
+ */
+function eachLine(string $file): Generator
+{
+    if (!is_file($file)) {
+        return;
+    }
+    $fp = fopen($file, 'rb');
+    try {
+        while (($line = fgets($fp)) !== false) {
+            $line = rtrim($line, "\n");
+            if ($line !== '') {
+                yield $line;
+            }
+        }
+    } finally {
+        fclose($fp);
+    }
+}
+
 /** Complete JSON lines of a file */
 function readLines(string $file): array
 {
     $lines = [];
-    if (!is_file($file)) {
-        return $lines;
-    }
-    foreach (explode("\n", (string)file_get_contents($file)) as $line) {
-        if ($line !== '' && ($data = json_decode($line, true)) !== null) {
+    foreach (eachLine($file) as $line) {
+        if (($data = json_decode($line, true)) !== null) {
             $lines[] = $data;
         }
     }
@@ -211,14 +230,17 @@ function replayJournal(string $file): array
     $records = [];
     $nextId = 0;
     $nextSeq = 0;
-    foreach (readLines($file) as $line) {
+    foreach (eachLine($file) as $text) {
+        if (($line = json_decode($text, true)) === null) {
+            continue;
+        }
         if ($line['t'] === 'S') {
             // the state the verifier proved and wrote in place of the lines before it (compactJournal())
             $records = $line['records'];
             $nextId = $line['nextId'];
             $nextSeq = $line['nextSeq'];
         } elseif ($line['t'] === 'B') {
-            $ops[$line['seq']] = $line;
+            $ops[$line['seq']] = $text; // decoded again when it is applied: the text is a fraction of the arrays
         } elseif ($line['t'] === 'A') {
             $done[$line['seq']] = 'applied';
         } elseif ($line['t'] === 'F') {
@@ -231,7 +253,8 @@ function replayJournal(string $file): array
     ksort($ops);
     $unknown = [];
     $pending = [];
-    foreach ($ops as $seq => $op) {
+    foreach ($ops as $seq => $text) {
+        $op = json_decode($text, true);
         $nextSeq = $seq + 1;
         foreach ($op['ids'] as $id) {
             $nextId = max($nextId, $id + 1);
@@ -502,14 +525,17 @@ function replayTxJournal(string $file): array
     $counter = 0;
     $nextId = 1;
     $nextSeq = 0;
-    foreach (readLines($file) as $line) {
+    foreach (eachLine($file) as $text) {
+        if (($line = json_decode($text, true)) === null) {
+            continue;
+        }
         if ($line['t'] === 'S') {
             $records = ['a' => $line['a'], 'b' => $line['b']];
             $counter = $line['counter'];
             $nextId = $line['nextId'];
             $nextSeq = $line['nextSeq'];
         } elseif ($line['t'] === 'B') {
-            $ops[$line['seq']] = $line;
+            $ops[$line['seq']] = $text; // as in replayJournal()
         } elseif ($line['t'] === 'A') {
             $done[$line['seq']] = 'applied';
         } elseif ($line['t'] === 'F') {
@@ -521,7 +547,8 @@ function replayTxJournal(string $file): array
     ksort($ops);
     $unknown = ['a' => [], 'b' => []];
     $pending = [];
-    foreach ($ops as $seq => $op) {
+    foreach ($ops as $seq => $text) {
+        $op = json_decode($text, true);
         $nextSeq = $seq + 1;
         $state = $done[$seq] ?? null;
         foreach ($op['writes'] as $write) {
@@ -557,6 +584,99 @@ function compactTxJournal(string $file): void
         'nextId' => $state['nextId'], 'nextSeq' => $state['nextSeq']], JSON_UNESCAPED_SLASHES);
     file_put_contents("$file.new", $line . "\n");
     rename("$file.new", $file);
+}
+
+/**
+ * A transaction writer's journal of about $bytes, in the lines txWriterMain() writes (P at a start, B, then A or F; the
+ * last transaction left open), and the state it proves, kept here as the lines are written (never by replaying them):
+ * what replayTxJournal() has to give back. In the shape stateDigest() gives it.
+ */
+function longTxJournal(string $file, int $bytes): array
+{
+    $fp = fopen($file, 'wb');
+    $records = ['a' => [], 'b' => []];
+    $unknown = ['a' => [], 'b' => []];
+    $counter = 0;
+    $nextId = 1;
+    $seq = 0;
+    $written = 0;
+    $value = function () {
+        return bin2hex(random_bytes(mt_rand(4, 40)));
+    };
+    $put = function (array $line) use ($fp, &$written) {
+        $text = json_encode($line, JSON_UNESCAPED_SLASHES) . "\n";
+        fwrite($fp, $text);
+        $written += strlen($text);
+    };
+    while (true) {
+        if ($seq % 50 === 0) {
+            $put(['t' => 'P', 'phase' => 'start', 'pid' => 1000 + $seq]);
+        }
+        $writes = [];
+        $used = ['a' => [], 'b' => []];
+        for ($i = mt_rand(1, 6); $i > 0; $i--) {
+            $db = mt_rand(0, 1) === 0 ? 'a' : 'b';
+            $free = array_keys(array_diff_key($records[$db], $used[$db]));
+            if (count($records[$db]) < 1500 && (mt_rand(1, 3) === 1 || $free === [])) {
+                $ids = range($nextId, $nextId + mt_rand(1, 7) - 1);
+                $nextId += count($ids);
+                $writes[] = ['db' => $db, 'kind' => 'insert', 'ids' => $ids, 'values' => array_map($value, $ids)];
+            } elseif ($free !== []) {
+                shuffle($free);
+                $ids = array_slice($free, 0, mt_rand(1, 3));
+                $kind = mt_rand(1, 4) === 1 ? 'delete' : 'update';
+                $writes[] = ['db' => $db, 'kind' => $kind, 'ids' => $ids, 'values' => $kind === 'delete' ? array_fill(0, count($ids), null) : array_map($value, $ids)];
+            } else {
+                continue;
+            }
+            foreach (end($writes)['ids'] as $id) {
+                $used[$db][$id] = true;
+            }
+        }
+        if ($writes === []) {
+            continue;
+        }
+        $delta = mt_rand(-5, 5);
+        $put(['t' => 'B', 'seq' => $seq, 'writes' => $writes, 'delta' => $delta]);
+        if ($written >= $bytes) {
+            // the last one open: its records are not known, the counter not raised
+            foreach ($writes as $write) {
+                foreach ($write['ids'] as $id) {
+                    $unknown[$write['db']][$id] = true;
+                    unset($records[$write['db']][$id]);
+                }
+            }
+            fclose($fp);
+            return stateDigest(['records' => $records, 'counter' => $counter, 'unknown' => $unknown, 'nextId' => $nextId, 'nextSeq' => $seq + 1, 'pending' => [$seq => true]]);
+        }
+        if (mt_rand(1, 10) === 1) {
+            $put(['t' => 'F', 'seq' => $seq, 'code' => 3312]);
+        } else {
+            $put(['t' => 'A', 'seq' => $seq]);
+            foreach ($writes as $write) {
+                foreach ($write['ids'] as $n => $id) {
+                    if ($write['kind'] === 'delete') {
+                        unset($records[$write['db']][$id]);
+                    } else {
+                        $records[$write['db']][$id] = $write['values'][$n];
+                    }
+                }
+            }
+            $counter += $delta;
+        }
+        $seq++;
+    }
+}
+
+/** A transaction journal's state, short: the records and the unknown ids by their hash, the pending transactions by seq */
+function stateDigest(array $state): array
+{
+    foreach (['a', 'b'] as $db) {
+        ksort($state['records'][$db]);
+        ksort($state['unknown'][$db]);
+    }
+    return ['records' => md5(json_encode($state['records'])), 'unknown' => md5(json_encode($state['unknown'])), 'counter' => $state['counter'],
+        'nextId' => $state['nextId'], 'nextSeq' => $state['nextSeq'], 'pending' => array_keys($state['pending'])];
 }
 
 /**
@@ -1597,6 +1717,14 @@ function selfCheck(array $settings): int
             $results['transaction writer (not run: the library has no transaction())'] = ['pass' => true];
         }
     }
+    // a long journal, replayed in a process of the run's memory limit: a fast machine writes some megabytes a minute to
+    // a transaction writer's journal, which is compacted only at a verification (every --verify-minutes)
+    $long = "$work/journal.long.jsonl";
+    $model = longTxJournal($long, 32 * 1024 * 1024);
+    $replayed = runChildSync($settings, 'replay', ['file' => $long]);
+    $results['a journal of 32 MiB is replayed within the memory limit'] = ['pass' => !empty($replayed['ok']) && $replayed['state'] === $model,
+        'bytes' => filesize($long), 'peak' => $replayed['peak'] ?? null, 'errors' => $replayed['errors'] ?? []];
+    @unlink($long);
     foreach (FIXTURES as $fixture) {
         $migration = runChildSync($settings, 'migration', ['tool' => root() . '/noneDB-migrate.php', 'fixture' => $fixture, 'kill' => true]);
         $results["migration $fixture"] = ['pass' => !empty($migration['ok'])] + $migration;
@@ -1674,6 +1802,10 @@ if ($mode === 'child') {
             break;
         case 'migration':
             file_put_contents("$work/result.migration.json", json_encode(migrationCycle($roleArgs['tool'], $roleArgs['fixture'], !empty($roleArgs['kill']))));
+            break;
+        case 'replay':
+            $state = stateDigest(replayTxJournal($roleArgs['file']));
+            file_put_contents("$work/result.replay.json", json_encode(['ok' => true, 'state' => $state, 'peak' => memory_get_peak_usage()]));
             break;
     }
     exit(0);

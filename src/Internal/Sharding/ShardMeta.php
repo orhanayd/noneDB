@@ -4,7 +4,8 @@
 
 namespace noneDB\Internal\Sharding;
 
-use function clearstatcache, count, fclose, fgets, fopen, is_array, is_file, is_int, max, sort, strlen, substr;
+use function clearstatcache, count, fclose, fgets, file_get_contents, fopen, is_array, is_file, is_int, json_decode, max,
+sort, strlen, substr;
 
 /**
  * @internal
@@ -42,11 +43,12 @@ final class ShardMeta
      */
     public function bind(): void
     {
+        $rt = $this->rt;
         $this->metaCache = &$this->k->metaCache;
-        $this->cacheGrew = &$this->rt->cacheGrew;
-        $this->cacheTick = &$this->rt->cacheTick;
-        $this->cacheTouch = &$this->rt->cacheTouch;
-        $this->noWrites = &$this->rt->noWrites;
+        $this->cacheGrew = &$rt->cacheGrew;
+        $this->cacheTick = &$rt->cacheTick;
+        $this->cacheTouch = &$rt->cacheTouch;
+        $this->noWrites = &$rt->noWrites;
     }
 
     /**
@@ -83,13 +85,15 @@ final class ShardMeta
     }
 
     /**
-     * Read shard metadata
+     * Read shard metadata: shards.json of a database Segments has found sharded (the file was looked for,
+     * Segments::isSharded()), so the read is the look, and a read writes nothing (no FileIO). A file that is gone, empty
+     * or not JSON, or a directory in its place, is no metadata
      * @param string $dbname
      * @return array|null
      */
     public function readMeta($dbname)
     {
-        $meta = $this->io->atomicRead($this->getMetaPath($dbname), null);
+        $meta = json_decode((string)@file_get_contents($this->getMetaPath($dbname)), true);
         return is_array($meta) && ($meta['kind'] ?? null) === 'shards' && ($meta['v'] ?? null) === 1
             && is_int($meta['shardSize'] ?? null) && is_int($meta['nextKey'] ?? null)
             && isset($meta['shards']) && is_array($meta['shards']) ? $meta : null;

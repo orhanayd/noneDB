@@ -55,8 +55,9 @@ final class Rules
      */
     public function bind(): void
     {
-        $this->autoCreateDB = &$this->k->autoCreateDB;
-        $this->metaCache = &$this->k->metaCache;
+        $k = $this->k;
+        $this->autoCreateDB = &$k->autoCreateDB;
+        $this->metaCache = &$k->metaCache;
     }
 
     /**

@@ -1360,7 +1360,7 @@ class SpecSpatialTest extends RegressionTestCase
      */
     public function geometriesAreValidatedWhenTheTreeTakesThemNotOnWrite(): void
     {
-        [$idx, $scan] = $this->pair(['shardingEnabled' => false]);
+        [$idx, $scan] = $this->pair(['shardingEnabled' => false, 'cacheMemoryLimit' => 0]); // room for its caches whatever the runner holds
         $idx->createSpatialIndex('vc', self::LOC);
         $idx->withinBBox('vc', self::LOC, 0, 0, 1, 1); // the (empty) tree is loaded
         $polygons = [];

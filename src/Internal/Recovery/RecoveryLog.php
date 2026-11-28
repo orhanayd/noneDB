@@ -40,10 +40,11 @@ final class RecoveryLog
      */
     public function bind(): void
     {
-        $this->lockRegistry = &$this->rt->lockRegistry;
-        $this->metrics = &$this->rt->metrics;
-        $this->noWrites = &$this->rt->noWrites;
-        $this->pendingRecoveryEvents = &$this->rt->pendingRecoveryEvents;
+        $rt = $this->rt;
+        $this->lockRegistry = &$rt->lockRegistry;
+        $this->metrics = &$rt->metrics;
+        $this->noWrites = &$rt->noWrites;
+        $this->pendingRecoveryEvents = &$rt->pendingRecoveryEvents;
     }
 
     /**

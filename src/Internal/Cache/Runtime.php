@@ -23,7 +23,6 @@ final class Runtime
     public $configData = null;
     public $configFilePath = null;    // Path of the loaded config file (null = none / dev mode)
     public $configFileDir = null;     // Directory relative dbDir paths in the file resolve against
-    public $scriptDirs = [];          // SCRIPT_FILENAME + cwd -> resolved entry script directory
 
     // Placeholder keys shipped in the docs/templates; never accepted as a real secret
     public $placeholderKeys = [
@@ -48,11 +47,10 @@ final class Runtime
     public $pendingRecoveryEvents = []; // lock path -> event id -> event found by a reader, logged by the next writer
     public $uncheckpointed = [];        // lock path -> segments loaded without a checkpoint, written by the next writer
     public $decodeDue = [];             // lock path -> key index paths decoded at the start of the database's next operation
-    public $indexStats = ['loads' => 0, 'replayedLines' => 0, 'checkpoints' => 0, 'pointLookups' => 0, 'pagesRead' => 0, 'bodiesRead' => 0, 'evictionsBetween' => 0, 'bodiesBuilt' => 0, 'filtersBuilt' => 0, 'bodiesDecoded' => 0, 'keyDecodes' => 0, 'bodyLookups' => 0, 'dataHeld' => 0, 'heldReads' => 0, 'liveReads' => 0, 'liveTries' => 0, 'tailLines' => 0, 'tailRows' => 0, 'databaseDrops' => 0, 'shardListScans' => 0, 'fileLooks' => 0]; // tests count the work // @test
+    public $indexStats = ['loads' => 0, 'replayedLines' => 0, 'checkpoints' => 0, 'pointLookups' => 0, 'pagesRead' => 0, 'bodiesRead' => 0, 'evictionsBetween' => 0, 'bodiesBuilt' => 0, 'filtersBuilt' => 0, 'bodiesDecoded' => 0, 'keyDecodes' => 0, 'bodyLookups' => 0, 'dataHeld' => 0, 'heldReads' => 0, 'liveReads' => 0, 'liveTries' => 0, 'tailLines' => 0, 'tailRows' => 0, 'databaseDrops' => 0, 'shardListScans' => 0, 'fileLooks' => 0, 'bucketMoves' => 0, 'linesPastCuts' => 0, 'pastCutBytes' => 0]; // tests count the work // @test
     public $staticGenerationFiles = [];
     public $staticMetaCache = [];
     public $staticHashCache = [];
-    public $staticFileExistsCache = [];
     public $staticSanitizeCache = [];
     public $staticFieldIndexCache = [];
     public $staticSpatialIndexCache = [];

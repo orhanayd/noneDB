@@ -1,6 +1,6 @@
 # noneDB 4 Performance
 
-**Engine:** noneDB 4.0.0 · **Measured with:** PHP 8.2.0 (CLI)
+**Engine:** noneDB 4.0.0 (§1–§8) and 4.1.0 against 4.0.0 (§9) · **Measured with:** PHP 8.2.0 (CLI); §9 PHP 8.4.17
 
 This document covers what is measured and against what, with the results and the limits found. The numbers
 come from the scripts of §8, except the costs of the exact map in §4 and §7, which come from one-off measurements.
@@ -24,6 +24,10 @@ faster, with no verified regression.
   queries need 68–244 MiB where 3.3-dev ran out of 512 MiB. All seven targets of the specification are met.
 - **noneDB and SQLite** (§5): SQLite is faster everywhere, as a C library should be. noneDB needs no extension, and
   its files are lines of JSON.
+- **4.1.0 against 4.0.0** (§9): 42 verified improvements and 21 workloads without a verified change; no time
+  regression. One finding of 0.3–0.5%, and two memory verdicts that come from a 64 KiB step of PHP's own memory (the
+  operations hold 592 and 1,040 bytes more). In durable mode a `bulkWrite()` or `transaction()` of many entries takes 3
+  syncs: 1,200 updates in 17 ms instead of 289 ms.
 
 ## 2. The performance gate
 
@@ -357,6 +361,160 @@ php tests/Performance/performance_benchmark.php 100,1000,10000
 # The cost of durable mode (Linux only)
 php tests/Performance/durability_cost.php
 
+# 4.1.0 against 4.0.0 (§9): the gate with the released 4.0.0 as baseline
+git show v4.0.0:noneDB.php > noneDB-4.0.0.php
+php tests/Performance/perf_gate.php run --baseline=noneDB-4.0.0.php --candidate=noneDB.php --out=run1.json --md=run1.md
+
+# bulkWrite() and transaction(): medians and syncs per call (durable mode on Linux only)
+php tests/Performance/transaction_benchmark.php --modes=performance,durable
+
 # Soak: hours of work by several processes under random SIGKILL, checked by a process of its own
 php tools/soak.php run --out=DIR --hours=N
 ```
+
+## 9. 4.1.0 against 4.0.0
+
+4.1.0 is measured against the released 4.0.0 (`git show v4.0.0:noneDB.php`) with the gate of §2: the same
+workloads, method, statistics and rule.
+
+**Result** (2026-11-28, 2 × 24 minutes, Apple M2, macOS 15, PHP 8.4.17, nothing else running):
+- 42 workloads are verified improvements and 21 show no verified change.
+- 1 is a finding: `find_all_10k`, +0.3% / +0.5%.
+- 2 have a memory verdict, both from the same 64 KiB step of PHP's own memory (below), not from memory the
+  operations hold.
+- No time regression. Cold operations, the shard matrix and the concurrent workloads are as fast as in 4.0.0 or faster.
+
+| Workload | 4.0.0 median per run | Ratio run 1 [99% CI] | Ratio run 2 [99% CI] | p95 ratio (1 / 2) | Memory ratio (1) | Verdict |
+|---|---|---|---|---|---|---|
+| `find_key_warm` | 79.443 ms | 0.941 [0.932, 0.948] | 0.944 [0.940, 0.947] | 0.929 / 0.953 | 0.966 | improvement |
+| `insert_one_100_warm` | 14.034 ms | 0.965 [0.947, 0.980] | 0.970 [0.958, 0.978] | 0.964 / 0.977 | 2.892 | memory verdict: the 64 KiB step (below) |
+| `insert_one_10k_warm` | 3.717 ms | 0.981 [0.949, 1.006] | 0.955 [0.929, 0.985] | 0.981 / 0.969 | 1.000 | no verified change |
+| `update_one_10k_warm` | 4.696 ms | 0.992 [0.961, 1.020] | 0.993 [0.982, 1.011] | 0.956 / 0.989 | 0.975 | no verified change |
+| `delete_one_10k_warm` | 10.552 ms | 0.978 [0.969, 0.985] | 0.984 [0.969, 0.995] | 0.970 / 0.951 | 0.855 | improvement |
+| `insert_one_indexed_warm` | 3.929 ms | 0.913 [0.891, 0.949] | 0.902 [0.884, 0.920] | 0.919 / 0.946 | 1.000 | improvement |
+| `update_indexed_10k_warm` | 44.998 ms | 0.960 [0.950, 0.970] | 0.953 [0.945, 0.964] | 0.960 / 0.966 | 0.986 | improvement |
+| `range_indexed_warm` | 73.722 ms | 0.961 [0.959, 0.963] | 0.961 [0.960, 0.963] | 0.964 / 0.963 | 0.999 | improvement |
+| `find_indexed_eq_warm` | 40.087 ms | 0.977 [0.975, 0.979] | 0.979 [0.977, 0.981] | 0.979 / 0.988 | 0.997 | improvement |
+| `count_filter_warm` | 160.663 ms | 0.968 [0.966, 0.970] | 0.968 [0.966, 0.970] | 0.962 / 0.969 | 1.000 | improvement |
+| `sort_limit_warm` | 176.504 ms | 0.994 [0.991, 0.998] | 0.995 [0.991, 0.998] | 1.001 / 1.004 | 1.000 | improvement |
+| `within_bbox_warm` | 44.778 ms | 0.983 [0.980, 0.988] | 0.982 [0.979, 0.985] | 0.984 / 0.986 | 0.998 | improvement |
+| `within_distance_warm` | 37.751 ms | 0.982 [0.980, 0.984] | 0.983 [0.981, 0.986] | 0.977 / 0.987 | 0.997 | improvement |
+| `nearest_warm` | 155.778 ms | 0.986 [0.984, 0.988] | 0.987 [0.985, 0.989] | 0.988 / 0.990 | 1.006 | improvement |
+| `sharded_find_key_warm` | 90.570 ms | 0.946 [0.944, 0.951] | 0.946 [0.944, 0.949] | 0.953 / 0.955 | 0.997 | improvement |
+| `sharded_find_indexed_warm` | 44.474 ms | 0.983 [0.980, 0.986] | 0.984 [0.981, 0.987] | 0.991 / 0.985 | 0.996 | improvement |
+| `sharded_insert_one_warm` | 36.276 ms | 0.973 [0.958, 0.985] | 0.974 [0.954, 0.989] | 0.964 / 0.975 | 1.005 | improvement |
+| `find_missing_db_warm` | 39.353 ms | 0.996 [0.994, 0.999] | 0.997 [0.995, 0.999] | 1.014 / 1.001 | 0.988 | improvement |
+| `find_key_after_epoch_change` | 24.434 ms | 0.995 [0.993, 0.997] | 0.995 [0.993, 0.997] | 0.992 / 0.992 | 0.961 | improvement |
+| `find_key_cold` | 1.027 ms | 0.977 [0.969, 0.984] | 0.974 [0.966, 0.983] | - | 0.980 | improvement |
+| `insert_one_cold` | 1.168 ms | 0.968 [0.959, 0.976] | 0.962 [0.957, 0.970] | - | 0.989 | improvement |
+| `find_indexed_cold` | 2.076 ms | 0.982 [0.978, 0.989] | 0.984 [0.979, 0.991] | - | 0.995 | improvement |
+| `within_bbox_cold` | 8.006 ms | 0.996 [0.993, 0.999] | 0.994 [0.991, 0.997] | - | 0.999 | improvement |
+| `sharded_find_indexed_cold` | 3.659 ms | 0.991 [0.986, 0.994] | 0.990 [0.986, 0.995] | - | 1.104 | improvement |
+| `bulk_insert_1k` | 8.058 ms | 0.993 [0.988, 0.999] | 0.996 [0.990, 0.999] | - | 1.000 | improvement |
+| `bulk_insert_10k` | 78.948 ms | 0.994 [0.990, 0.998] | 0.995 [0.989, 1.001] | - | 1.000 | no verified change |
+| `bulk_insert_100k` | 873.126 ms | 0.996 [0.990, 1.002] | 0.995 [0.990, 1.001] | - | 1.000 | no verified change |
+| `sharded_bulk_insert_10k` | 210.798 ms | 0.998 [0.993, 1.002] | 0.999 [0.995, 1.001] | - | 1.000 | no verified change |
+| `find_all_10k` | 111.368 ms | 1.003 [1.001, 1.006] | 1.005 [1.002, 1.007] | 1.006 / 1.005 | 1.000 | finding |
+| `filter_unindexed_10k` | 122.320 ms | 0.970 [0.968, 0.974] | 0.973 [0.970, 0.976] | 0.971 / 0.970 | 1.000 | improvement |
+| `bulk_update_10k` | 57.316 ms | 0.983 [0.975, 0.986] | 0.981 [0.979, 0.984] | - | 1.000 | improvement |
+| `bulk_delete_10k` | 48.535 ms | 0.984 [0.980, 0.989] | 0.983 [0.980, 0.987] | - | 1.000 | improvement |
+| `buffer_insert_flush` | 84.905 ms | 0.953 [0.948, 0.958] | 0.953 [0.949, 0.956] | - | 1.034 | improvement |
+| `compact_10k` | 66.719 ms | 0.999 [0.996, 1.003] | 1.001 [0.998, 1.004] | - | 1.000 | no verified change |
+| `sharded_compact_10k` | 73.878 ms | 0.998 [0.989, 1.005] | 1.001 [0.990, 1.009] | - | 1.058 | memory verdict: the 64 KiB step (below) |
+| `delete_autocompact_10k` | 142.079 ms | 0.986 [0.983, 0.989] | 0.986 [0.983, 0.988] | - | 1.000 | improvement |
+| `create_field_index_10k` | 48.049 ms | 0.996 [0.994, 0.998] | 0.997 [0.995, 1.000] | - | 1.000 | no verified change |
+| `rebuild_index_10k` | 45.428 ms | 1.000 [0.997, 1.002] | 1.000 [0.997, 1.003] | - | 1.000 | no verified change |
+| `conc_writers_4` | 68.346 ms | 0.980 [0.964, 1.034] | 0.993 [0.961, 1.032] | - | 1.000 | no verified change |
+| `conc_writers_8` | 126.254 ms | 0.993 [0.981, 1.014] | 1.003 [0.985, 1.019] | - | 1.000 | no verified change |
+| `conc_readers_4` | 95.987 ms | 1.003 [0.949, 1.032] | 0.982 [0.921, 1.013] | - | 1.000 | no verified change |
+| `conc_mixed_8` | 158.468 ms | 0.911 [0.871, 0.972] | 0.971 [0.872, 1.044] | - | 1.000 | no verified change |
+| `m1_lookup_hit_warm` | 9.535 ms | 0.980 [0.975, 0.984] | 0.977 [0.973, 0.983] | 0.983 / 0.981 | 0.921 | improvement |
+| `m1_lookup_miss_warm` | 4.003 ms | 0.949 [0.947, 0.952] | 0.950 [0.948, 0.952] | 0.949 / 0.953 | 0.946 | improvement |
+| `m1_g_lookup_warm` | 11.792 ms | 0.949 [0.947, 0.953] | 0.950 [0.948, 0.953] | 0.948 / 0.949 | 0.981 | improvement |
+| `m1_lookup_hit_cold` | 1.071 ms | 0.981 [0.976, 0.985] | 0.985 [0.975, 0.994] | - | 1.660 | improvement |
+| `m1_lookup_miss_cold` | 0.768 ms | 0.982 [0.972, 0.989] | 0.976 [0.963, 0.986] | - | 0.974 | improvement |
+| `m1_insert_warm` | 8.785 ms | 0.968 [0.943, 0.987] | 0.973 [0.954, 1.000] | 0.973 / 1.000 | 1.005 | improvement |
+| `m10_lookup_hit_warm` | 13.157 ms | 0.989 [0.983, 0.994] | 0.988 [0.981, 0.994] | 0.986 / 0.987 | 0.998 | improvement |
+| `m10_lookup_miss_warm` | 4.035 ms | 0.945 [0.943, 0.948] | 0.942 [0.940, 0.946] | 0.947 / 0.941 | 0.946 | improvement |
+| `m10_g_lookup_warm` | 32.511 ms | 0.970 [0.966, 0.976] | 0.972 [0.968, 0.975] | 0.972 / 0.976 | 0.976 | improvement |
+| `m10_lookup_hit_cold` | 1.156 ms | 0.990 [0.984, 0.999] | 0.983 [0.976, 0.991] | - | 1.433 | improvement |
+| `m10_lookup_miss_cold` | 0.865 ms | 0.984 [0.974, 0.993] | 0.978 [0.966, 0.987] | - | 0.981 | improvement |
+| `m10_insert_warm` | 9.143 ms | 0.966 [0.944, 0.988] | 0.999 [0.976, 1.022] | 0.961 / 1.073 | 1.002 | no verified change |
+| `m100_lookup_hit_warm` | 46.630 ms | 0.995 [0.993, 0.998] | 0.998 [0.995, 1.000] | 0.996 / 0.998 | 0.999 | no verified change |
+| `m100_lookup_miss_warm` | 4.089 ms | 0.941 [0.937, 0.945] | 0.943 [0.938, 0.947] | 0.929 / 0.948 | 0.946 | improvement |
+| `m100_g_lookup_warm` | 91.528 ms | 0.989 [0.985, 0.994] | 0.984 [0.980, 0.990] | 0.994 / 0.983 | 0.998 | improvement |
+| `m100_lookup_hit_cold` | 1.743 ms | 0.992 [0.985, 1.001] | 0.991 [0.983, 1.000] | - | 1.237 | no verified change |
+| `m100_lookup_miss_cold` | 1.432 ms | 0.986 [0.981, 0.993] | 0.988 [0.977, 0.994] | - | 0.989 | improvement |
+| `m100_insert_warm` | 11.650 ms | 0.980 [0.956, 1.001] | 0.960 [0.935, 0.986] | 0.986 / 0.895 | 1.000 | no verified change |
+| `m1000_lookup_hit_warm` | 113.391 ms | 1.001 [0.998, 1.004] | 1.002 [1.000, 1.005] | 1.006 / 1.011 | 0.999 | no verified change |
+| `m1000_lookup_miss_warm` | 4.094 ms | 0.948 [0.944, 0.954] | 0.947 [0.943, 0.951] | 0.950 / 0.963 | 0.946 | improvement |
+| `m1000_g_lookup_warm` | 465.301 ms | 0.995 [0.993, 0.997] | 0.997 [0.995, 1.001] | 0.995 / 0.996 | 1.000 | no verified change |
+| `m1000_lookup_hit_cold` | 7.430 ms | 0.998 [0.993, 1.003] | 0.998 [0.993, 1.004] | - | 1.025 | no verified change |
+| `m1000_lookup_miss_cold` | 6.983 ms | 0.999 [0.993, 1.002] | 0.999 [0.994, 1.005] | - | 0.999 | no verified change |
+| `m1000_insert_warm` | 38.885 ms | 0.991 [0.983, 0.998] | 0.995 [0.986, 1.008] | 0.989 / 1.046 | 1.000 | no verified change |
+
+**The two memory verdicts.** PHP gives each function a cache for its run time at its first call, from an area it
+grows 64 KiB at a time. Whether a workload's first calls need one more 64 KiB depends on how full that area is when
+the workload starts, so on everything compiled before. This was measured with the gate's own child process and
+0–480 small functions compiled before the library, each count giving another fill:
+- `insert_one_100_warm`: 4.0.0 holds 34,944 bytes at every count. 4.1.0 holds 35,536 (+592) at 29 of 31 counts, and
+  one step more (101,072) at 2 of them, the gate's own among them.
+- `sharded_compact_10k`: both libraries take the step at some counts (4.0.0 at 6 of 31, 4.1.0 at 5). Without it they
+  hold 1,143,440 and 1,144,480 bytes (+1,040, 0.09%).
+
+The gate's rule (more than 5% and more than 64 KiB) counts the step whenever it falls at the gate's own count. What
+the operations hold differs by 592 and 1,040 bytes.
+
+**The finding.** `find_all_10k` (every record of 10,000, three times) is 0.3–0.5 ms slower on 111 ms. It executes
+0.03% fewer PHP instructions than 4.0.0 (counted with `phpdbg`).
+
+**What the default settings pay for the features of 4.1.0.** The PHP instructions one operation executes (`phpdbg`,
+the gate's own child process, a database of 10,000 records). The numbers don't depend on the machine or its load:
+
+| Operation | 4.0.0 | 4.1.0 |
+|---|---|---|
+| Find by key | 885.0 | 800.0 |
+| Insert one record | 1721.3 | 1566.3 |
+| Update one record by key | 2061.3 | 2014.3 |
+| Delete one record by key | 1886.0 | 1748.6 |
+
+**`bulkWrite()` and `transaction()`** (`transaction_benchmark.php`, a database of 2,400 records in one file, PHP 8.4
+on Linux in a Docker container, medians of 30 calls, 3 for the rows of 1,200; macOS has no sync that reaches the
+drive, §6):
+
+| Case | performance | durable | Syncs in durable mode (files + directories) |
+|---|---|---|---|
+| One update | 0.026 ms | 0.220 ms | 1 + 0 |
+| `bulkWrite()` of 1 update | 0.030 ms | 0.490 ms | 3 + 0 |
+| `transaction()` of 1 update | 0.038 ms | 0.500 ms | 3 + 0 |
+| 100 single updates | 2.37 ms | 24.9 ms | 100 + 0 |
+| `bulkWrite()` of 100 updates | 1.40 ms | 2.12 ms | 3 + 0 |
+| `transaction()` of 100 updates | 1.49 ms | 2.20 ms | 3 + 0 |
+| 1,200 single updates | 28.3 ms | 289 ms | 1,200 + 0 |
+| `bulkWrite()` of 1,200 updates | 16.1 ms | 17.2 ms | 3 + 0 |
+| `transaction()` of 1,200 updates | 17.5 ms | 18.7 ms | 3 + 0 |
+| `transaction()` over two databases (2 updates, 1 insert) | 0.107 ms | 1.46 ms | 7 + 1 |
+| `transaction()` that only reads (one find by key) | 0.016 ms | 0.017 ms | 0 + 0 |
+
+- In performance mode the journal of a crash-atomic call costs a few microseconds: 4 µs for a `bulkWrite()` of one
+  entry, 12 µs for a `transaction()`, against the single update. Many entries in one call are faster than single
+  calls: they share one lock.
+- In durable mode one database takes `2F + 1` syncs (F: the data files written), several take `N + 2F + 2`
+  (DURABILITY.md §3.1), whatever the number of entries. In one data file a call syncs 3 times: one entry costs 3
+  syncs where the single call costs 1, and from 4 entries on one call syncs less than single calls.
+- In the sharded layout each insert or delete in the call also replaces `shards.json` durably (DURABILITY.md §3.1): a
+  `bulkWrite()` of 100 inserts took 55 ms (103 + 100 syncs) where one `insert()` of the same 100 records took 1.0 ms.
+- Against the first build with transactions, the same benchmark on macOS (two runs of each, alternating): every case
+  within −4% and +2%, except a find by key in shards, one of whose runs was slower (0.051 against 0.038 ms; the other
+  0.038).
+
+**`writerPriority`** (§7): one process alone, a database of 10,000 records in one file, the setting off and on in
+turns, 4 rounds (macOS, PHP 8.4, medians of 20,000 finds and 2,000 updates per process):
+
+| Operation | off | on |
+|---|---|---|
+| Find by key | 33.5 µs | 40.8 µs (+7.3 µs, +22%) |
+| Update by key | 40.1 µs | 47.6 µs (+7.5 µs, +19%) |
+
+The turnstile costs the same few microseconds for every operation, so the share is smaller for operations that do
+more. Off (the default) nothing of it runs.

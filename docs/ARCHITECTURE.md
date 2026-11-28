@@ -53,7 +53,7 @@ special opcodes, as in global code, with no namespace fallback at run time.
 A service is a class with one responsibility. It has the kernel in its constructor.
 
 - **Creation:** the kernel creates a service on first use (`Kernel::__get`). A simple operation builds only the services it needs.
-- **Binding values:** when created, a service binds the kernel's and the runtime's values it uses **by reference** (`bind()`). It then reads and writes them as `$this->name`, with the same semantics as one shared object.
+- **Binding values:** when created, a service binds the kernel's and the runtime's values it uses **by reference** (`bind()`). It then reads and writes them as `$this->name`, with the same semantics as one shared object. A `bind()` that binds two values or more of the kernel or of the runtime takes it into a local first (`$k = $this->k;`, `tests/Unit/SourceRulesTest.php`): each `$this->k->name` of a function is one more executed fetch and one more slot (24 bytes) of the run-time cache PHP gives the function at its first call, and a process's first operation makes a dozen services.
 - **Handles to other services:** these are bound on first use (the service's `__get`).
 - **When the `noneDB` instance is destroyed:**
   - `Kernel::release()` drops all handles between the services and the kernel.
@@ -159,7 +159,8 @@ process over its limit would read the shard list again for every segment. They g
 the limit that knows 128 databases (or twice as many as it kept the last time) forgets, when its last lock is
 released, every database it holds no index of and whose LOCK file it no longer keeps open (`LockManager` keeps the
 64 used last), as if it had never seen it (`CacheManager::forgetIdleDatabases()`): whatever it keeps by a path of
-that database goes. What a reader found and the next writer logs (a recovery event) is no part of that and stays. A
+that database goes, but the note that its name was asked while it had no database and its open turnstile ("Caches"
+below). What a reader found and the next writer logs (a recovery event) is no part of that and stays. A
 worker that goes through databases without end stays within the limit.
 
 - A database a process looks at **for the first time** costs nothing of what the process holds of the others: there
@@ -177,13 +178,24 @@ worker that goes through databases without end stays within the limit.
   so nothing the process holds is wrong. A write that fails or is
   refused after it wrote, and whose undo finished, forgets what it touched: the segments it appended to (their key
   indexes, field and spatial indexes, the data held, sizes, epochs, parsed tails), and everything of the database
-  that is not of one segment (the shard list, the global indexes and their exact maps, the buffers, what was looked
-  for); in the sharded layout only those shards are counted again. (A shard whose keys a failed insert reserved
+  that is not of one segment (the shard list, the global indexes and their exact maps, what was looked for) but the
+  buffers' sizes and counts (a write that appended to a buffer or flushed one forgets it all, below); in the sharded
+  layout only those shards are counted again. (A shard whose keys a failed insert reserved
   before it came to append there keeps its `j` flag, and the next session counts every shard:
   `Recovery::recoverPendingIndexes()`. A refused insert reserves nothing: its rules are checked first.) The other
   segments' entries stay: their files are what they were, since a write changes a data file only by appends to the
   files it marked, and a derived file of a segment it did not append to describes committed lines
-  (`CacheManager::invalidateWrittenSegments()`, `tests/Integration/RollbackCostTest.php`). A write that appended to
+  (`CacheManager::invalidateWrittenSegments()`, `tests/Integration/RollbackCostTest.php`). The key index of a
+  segment it appended to stays when the checkpoint on disk is the one the index was made from (the bytes it covers,
+  `s`: within a lock epoch the bytes of a segment before them never change, §6.4) and ends at or before the cut: the index is then what a load makes of that checkpoint and the lines
+  after it up to the cut, without the load (`Checkpoints::dropUndone()`). A body stays and those lines are replayed
+  on it. Decoded arrays have no body: the undo reads the lines past the cut before it cuts them
+  (`linesPastCuts()`), gives their keys back the entries of the lines between the checkpoint and the cut, else of the
+  checkpoint's blocks they are in (read and checked one by one, `KeyIndex::entriesAt()`; a sparse body is searched,
+  so it is dropped; so is one over a line only a replay decides about), and takes back from the counters what the lines past the cut added (`replaySegment()`'s rules);
+  for decoded arrays at most 1 MiB of lines past the cuts of all the files together (`Checkpoints::CHECKPOINT_BYTES`:
+  an undo of a write over many shards needs no more memory than before) and at most 1 MiB between a checkpoint and its
+  cut, else the index is dropped; a failure of that read drops the indexes and never stops the undo. A write that appended to
   a buffer, a write in which work that replaces files ran (a buffer flush, a compaction, the switch to shards:
   `runIndependent()`), an undo that did not finish and an unknown outcome forget it all
   (`RollbackScope::rollbackScope()`; an undo that did not finish leaves the database pending, and the recovery of
@@ -192,7 +204,7 @@ worker that goes through databases without end stays within the limit.
   (`Buffer::flushPendingBuffersLocked()`); a flush that succeeds moves it with its first write of the state record,
   as every write does.
 - Of a **dropped database** a process keeps nothing but what belongs to its LOCK file, which stays; of a **shard that
-  a compaction removed**, only that its data file is gone (`CacheManager::forgetShards()`).
+  a compaction removed**, nothing (`CacheManager::forgetShards()`).
 - Of a database **another process wrote to** (its files only grew) a process keeps its key indexes, and with each
   what it had noted of it: when it was used last (the order in which the limit drops entries), that a writer of
   this process compared it with its data file, and that its segment waits for the checkpoint this process's next
@@ -262,7 +274,10 @@ index is checkpointed again) are read from the data, and each of them is taken i
   lines it adds. Everyone who follows the data asks from where they stopped, so the range only has to hold the newest
   lines: after every 32 calls the rows before the lowest start asked for in them are dropped. A caller that comes back
   for dropped lines decodes them again, once.
-- **Looked at once by each structure that follows them.** An index held whole replays them into its buckets. A lookup
+- **Looked at once by each structure that follows them.** An index held whole replays them into its buckets: a key that
+  leaves a bucket of several keys is noted, and when the replay ends each list loses its noted keys in one pass
+  (`FieldIndex::fieldIndexApply()`, `dropKeys()`), so k keys out of a bucket of n cost n + k, not k × n (a delete of
+  many records of one value, a TTL purge of records that expire together: `FieldIndexBucketRemovalTest`). A lookup
   by pages keeps the newest bucket of each key in the lines after its file, and the keys of each bucket
   (`FieldIndex::pointKeys()`). A lookup in a global field index keeps, per field, the set of bucket ids in a shard's
   lines after its entry (`SecondaryFiles::tailHolds()`): "may these lines hold the value" is one lookup in it. A set
@@ -279,6 +294,55 @@ it tests each row of a shard's tail against its box, though it decodes none twic
 field index and to the read. **Whole segments:** a read of every record of a segment without garbage or tombstones splits the
 lines at once (`RecordIO::liveLines()`) and checks each key and offset against the key index; anything unexpected falls
 back to the read by position.
+
+## Caches
+
+Every cache of the engine is in one registry, `tests/Support/CacheRegistry.php` (`CacheRegistry::CACHES`). A cache is
+a value the engine derived from a file, a name or a setting and believes later without deriving it again, or what it
+notes of such a value (that a key index covers its data file, when an entry was used last, what waits for the next
+session of a database). For each the registry says:
+
+- **its owner:** the Runtime (process-wide), a Kernel (one instance's), or both: an instance's view linked to the
+  process-wide map while the static cache is on (`Kernel::linkCaches()`, the instance's `linked`);
+- **what its keys are:** a path of one segment's files (data, `.kix`, `.fx`, `.rx`, with what an entry adds after `#`),
+  a path of a generation that is no segment's (the directory, `shards.json`, `rules`, `indexes.json`, a global index, a
+  buffer), the database's `LOCK` file, the database's name, nothing of a database (a field, dbDir, a setting), or
+  open files;
+- **what each function that drops caches does with it:** keeps it, drops it all, drops the entries of the database
+  it names, or less (below).
+
+Everything else the Runtime and a Kernel hold is in `CacheRegistry::NOT_CACHES`, with what it is (a setting, a counter,
+a hook of the test build, the state of what is running, a report). The registry is part of the tests only: the
+functions are written out, and `tests/Integration/CacheRegistryTest.php` holds them to it.
+
+| Function | When it runs | What goes |
+|---|---|---|
+| `CacheManager::invalidateDbCaches()` | a new epoch of the database (another process replaced a file, an undo that did not finish, a generation switch, a creation, a drop, a restore), with `forgetDatabaseLayout()` | everything the process keeps by a path of the database: its indexes, the records of its generation, what was looked for and checked, sizes, segment epochs, parsed lines, buffer counts, the times of last use and the marks, what waits for its next session. What belongs to its `LOCK` file stays: the state the caches were checked against, the state record as parsed, the open files, the note that the name was asked while it had no database |
+| `CacheManager::refreshDbCaches()` | another process wrote within the epoch: the files only grew | what describes a file that may have been written again or a number that grew: the pages of field indexes, the global indexes and their exact maps, the index list, the shard list and the rules, what was looked for, sizes, buffer counts, the shards a lookup checks, the files this process wrote. The key indexes stay (their mark that they cover the data file goes: they are checked again), and so do the field indexes and R-trees held whole, the data bytes held, segment epochs, checks, parsed lines, the times of last use, the marks of writers, what waits for the next session |
+| `CacheManager::invalidateWrittenSegments()` | the undo of a write, when it finished | what `invalidateDbCaches()` drops, but the entries of the files of every segment the write did not touch stay, and so do the key indexes due for decoding, the buffers' sizes and counts (a write that appended to a buffer or flushed one forgets it all), the shards a lookup checks and the files this process wrote (the undo's cuts are writes: they move the sequence those are checked against) |
+| `CacheManager::forgetShards()` | a compaction removed shards | their key indexes with their marks, their field indexes and the data bytes held, the times of last use of their files, that this process wrote them (the removal's other steps take the rest: the new epoch, each removed file) |
+| `Layout::forgetDatabaseLayout()` | with every new epoch, a creation, a drop | the active generation, the FORMAT record, the paths of the generation |
+| `LockManager::bumpEpoch()` | this process takes a new epoch before it replaces a data file | segment epochs, checks, parsed lines, the shards a lookup checks, the files this process wrote; the state its caches were checked against becomes the new one |
+| `CacheManager::evictCaches()` | the process is over its cache limit | the indexes (key, field, spatial, global spatial, their pages, exact maps, the index lists, the data bytes held) and the parsed lines, least recently used first, each with its marks and its time of last use |
+| `CacheManager::forgetIdleDatabases()` | a process over its limit that knows 128 databases, when its last lock is released | of each database it holds no index of and whose `LOCK` file it does not keep open: everything kept by a path of it, and the paths each instance worked out from its name. The note that the name was asked while it had no database stays, and so do the open turnstiles |
+| `noneDB::clearStaticCache()` | tests, key maintenance, the end of the process | every process-wide cache (open `LOCK` files and turnstiles are closed). Not an instance's own values (its paths of names, its key's fingerprint, the caches of an instance with caches of its own), what is worked out from a field name, the configuration (`clearConfigCache()`) |
+
+`refreshDbCaches()` keeps the time of last use of an entry it drops (the pages of a field index, a global index, an
+exact map, the index list) until the entry is loaded again or the database's caches go: an order of use, which says
+nothing of a file.
+
+**Adding a cache:**
+
+1. The property goes into the Runtime (process-wide) or the Kernel (per instance; one that instances share is linked
+   in `Kernel::linkCaches()`, and named in its `linked`).
+2. It goes into `CacheRegistry::CACHES`: its keys, and what each function above does with it. `CacheRegistryTest`
+   fails for a value of the Runtime or the Kernel that is in neither `CACHES` nor `NOT_CACHES`.
+3. Each function the registry names for it gets its line. `CacheRegistryTest` puts an entry of every cache in place
+   for two databases, four segments and two generations, runs each function once and looks for every entry.
+4. It gets a rule in the cache coherence check (`tests/Support/CacheCoherence.php`, `CacheCoherence::RULES`, the
+   check names it) or the reason it has none (`CacheCoherence::NO_RULE`).
+5. `tests/Integration/ProcessStateTest.php` looks at what a process keeps of a database after real operations,
+   whatever it is called.
 
 ## Rules, checked by `tests/Unit/ArchitectureTest.php`
 
@@ -314,6 +378,7 @@ back to the read by position.
 | `setFaultHook()` | The fault points |
 | `get()` / `set()` | Process-wide values: hooks such as `syncFn`, `flushFn`, `writeFn`, `renameFn`, `mbstringFn`, `osFamily`; counters such as `directoryListings`, `indexStats` |
 | `getOf()` / `setOf()` | Values of one instance (settings, caches) |
+| `values()` | The names of one instance's values (everything but its services) |
 | `call()` / `callStatic()` | Internal methods of any visibility |
 | `engine()` | An object standing for the whole engine of an instance, to bind a test closure to |
 | `service()` | The service owning a method |

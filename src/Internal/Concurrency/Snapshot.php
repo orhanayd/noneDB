@@ -42,8 +42,9 @@ final class Snapshot
      */
     public function bind(): void
     {
-        $this->lockRetryDelay = &$this->k->lockRetryDelay;
-        $this->lockTimeout = &$this->k->lockTimeout;
+        $k = $this->k;
+        $this->lockRetryDelay = &$k->lockRetryDelay;
+        $this->lockTimeout = &$k->lockTimeout;
         $this->faultHook = &$this->rt->faultHook; // @test
         $this->multiLock = &$this->rt->multiLock;
     }

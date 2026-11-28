@@ -113,6 +113,31 @@ class GenerationFilesTest extends RegressionTestCase
     }
 
     /**
+     * @test A read of these small databases has no derived file to write (no checkpoint past its threshold, no global
+     * index to stamp again), so it makes no service that writes files (FileIO: every write to a database file goes
+     * through it, ARCHITECTURE.md "Concurrency, rollback, recovery"): in a new instance after clearStaticCache(), finds
+     * by field and by key and a count, with an index and without, on a single and on a sharded database (whose
+     * shards.json the reads read)
+     * @dataProvider layouts
+     */
+    public function aReadMakesNoServiceThatWritesFiles(array $config): void
+    {
+        foreach (['indexed' => true, 'plain' => false] as $name => $indexed) {
+            $db = $this->db($config);
+            $this->fill($db, $name, 12);
+            if ($indexed) {
+                $this->assertTrue($db->createFieldIndex($name, 'v')['success']);
+            }
+            \noneDB::clearStaticCache();
+            $db = $this->db($config);
+            $this->assertSame([7], array_column($db->find($name, ['v' => 'v7']), 'key'), $name);
+            $this->assertSame([3], array_column($db->find($name, ['key' => 3]), 'key'), $name);
+            $this->assertSame(12, $db->count($name), $name);
+            $this->assertNotContains('io', Testing::services($db), "$name: a read made the service that writes files");
+        }
+    }
+
+    /**
      * @test The index list is a file (STORAGE_FORMAT.md §5.1: absent = no indexes): a directory in its place is no
      * list, as 4.0.0 reads it, and the finds answer from the records
      * @dataProvider layouts

@@ -4,7 +4,7 @@
 
 namespace noneDB\Internal\Storage;
 
-use function array_keys, basename, bin2hex, clearstatcache, count, crc32, end, fclose, file_exists, filesize, fopen,
+use function array_keys, basename, bin2hex, clearstatcache, count, crc32, end, explode, fclose, file_exists, file_get_contents, filesize, fopen,
 fread, fseek, hash, in_array, intdiv, is_array, is_file, is_int, is_string, json_decode, max, min, random_bytes,
 range, sprintf, strlen, strpos, strrpos, substr, time;
 
@@ -68,26 +68,28 @@ final class Checkpoints
      */
     public function bind(): void
     {
-        $this->currentGenerations = &$this->k->currentGenerations;
-        $this->dataEpochs = &$this->k->dataEpochs;
-        $this->fieldIndexCache = &$this->k->fieldIndexCache;
-        $this->genPaths = &$this->k->genPaths;
-        $this->indexCache = &$this->k->indexCache;
-        $this->lockPaths = &$this->k->lockPaths;
-        $this->spatialIndexCache = &$this->k->spatialIndexCache;
-        $this->verifiedIndexes = &$this->k->verifiedIndexes;
-        $this->writableIndexes = &$this->k->writableIndexes;
-        $this->cacheGrew = &$this->rt->cacheGrew;
-        $this->sessionCounter = &$this->rt->sessionCounter;
-        $this->cacheTick = &$this->rt->cacheTick;
-        $this->cacheTouch = &$this->rt->cacheTouch;
-        $this->faultHook = &$this->rt->faultHook; // @test
-        $this->indexStats = &$this->rt->indexStats; // @test
-        $this->lockRegistry = &$this->rt->lockRegistry;
-        $this->metrics = &$this->rt->metrics;
-        $this->noWrites = &$this->rt->noWrites;
-        $this->uncheckpointed = &$this->rt->uncheckpointed;
-        $this->decodeDue = &$this->rt->decodeDue;
+        $k = $this->k;
+        $rt = $this->rt;
+        $this->currentGenerations = &$k->currentGenerations;
+        $this->dataEpochs = &$k->dataEpochs;
+        $this->fieldIndexCache = &$k->fieldIndexCache;
+        $this->genPaths = &$k->genPaths;
+        $this->indexCache = &$k->indexCache;
+        $this->lockPaths = &$k->lockPaths;
+        $this->spatialIndexCache = &$k->spatialIndexCache;
+        $this->verifiedIndexes = &$k->verifiedIndexes;
+        $this->writableIndexes = &$k->writableIndexes;
+        $this->cacheGrew = &$rt->cacheGrew;
+        $this->sessionCounter = &$rt->sessionCounter;
+        $this->cacheTick = &$rt->cacheTick;
+        $this->cacheTouch = &$rt->cacheTouch;
+        $this->faultHook = &$rt->faultHook; // @test
+        $this->indexStats = &$rt->indexStats; // @test
+        $this->lockRegistry = &$rt->lockRegistry;
+        $this->metrics = &$rt->metrics;
+        $this->noWrites = &$rt->noWrites;
+        $this->uncheckpointed = &$rt->uncheckpointed;
+        $this->decodeDue = &$rt->decodeDue;
     }
 
     /**
@@ -225,7 +227,6 @@ final class Checkpoints
             if (file_exists($dataPath)) {
                 throw new \RuntimeException("noneDB: data file of database '{$dbname}' is not a regular file: " . basename($dataPath));
             }
-            $this->cache->markFileNotExists($dataPath);
             return null;
         }
         $size = (int)filesize($dataPath);
@@ -443,6 +444,165 @@ final class Checkpoints
         if ($this->faultHook !== null) { // @test
             $this->recovery->fault('index:written', ['db' => $dbname, 'shard' => $shardId]); // @test
         } // @test
+    }
+
+    /**
+     * Before an undo cuts back the data files of $marks ([data path => [size, dev, ino]], RollbackScope): the lines past
+     * each cut (linesIn()), read while they are there, of every file whose key index this process holds decoded and
+     * verified ([index path => lines]): what dropUndone() takes back from the decoded arrays
+     */
+    public function linesPastCuts($dbname, array $marks)
+    {
+        // What only saves a load never stands in the undo's way: at most CHECKPOINT_BYTES of lines of all the files
+        // together (a file past that keeps none: its key index goes, as before), and on any failure none at all
+        $found = [];
+        $budget = self::CHECKPOINT_BYTES;
+        try {
+            foreach ($marks as $dataPath => [$cut]) {
+                $path = self::ckptPath($dataPath);
+                $index = $this->indexCache[$path] ?? null;
+                if ($this->faultHook !== null) { // @test
+                    $this->recovery->fault('undo:pastCuts', ['path' => $dataPath]); // @test
+                } // @test
+                if ($index === null || $index['kb'] !== '' || !isset($this->verifiedIndexes[$path])
+                    || (int)$index['s'] - $cut > $budget) {
+                    continue;
+                }
+                $lines = $this->linesIn($dbname, $dataPath, $cut, (int)$index['s']);
+                if ($lines !== null) {
+                    $budget -= (int)$index['s'] - $cut;
+                    $this->indexStats['linesPastCuts'] += count($lines); // @test
+                    $this->indexStats['pastCutBytes'] += (int)$index['s'] - $cut; // @test
+                    $found[$path] = $lines;
+                }
+            }
+        } catch (\Throwable $e) {
+            return [];
+        }
+        return $found;
+    }
+
+    /**
+     * After an undo cut back the data files of $marks: what this process holds of the segments the write touched goes
+     * (CacheManager::invalidateWrittenSegments()), but for the key indexes it can keep. One whose checkpoint on disk is
+     * the one it was made from (the bytes it covers: within a lock epoch a segment's bytes before them never change,
+     * §6.4) and ends at or before the cut is what a load makes of that checkpoint and the lines after it up to the cut
+     * (an undo whose outcome is uncertain ends its session forgetting the database, LockManager): a body stays and
+     * those lines are replayed on it; decoded arrays get back the entries of the keys of the lines past the cut
+     * ($pastCuts, linesPastCuts()) from the lines before the cut and the blocks of the body they are in (a dense one),
+     * and their counters lose what the lines past the cut added (replaySegment()'s rules): nothing is decoded again.
+     * @param array|null $written The segments the write touched; null: everything else goes
+     */
+    public function dropUndone($dbname, ?array $written, array $marks, array $pastCuts)
+    {
+        if ($written === null) {
+            // An uncertain undo, or work that replaced files: everything goes, and nothing comes back
+            $this->cache->invalidateWrittenSegments($dbname, null);
+            return;
+        }
+        $kept = [];
+        foreach ($marks as $dataPath => [$cut]) {
+            $path = self::ckptPath($dataPath);
+            $index = $this->indexCache[$path] ?? null;
+            $header = $index === null ? null : KeyIndex::readHeader($path);
+            if ($header === null || $header['s'] > $cut || $header['s'] !== $index['ck']) {
+                continue;
+            }
+            [$shardId, $base] = $this->rangeOf($dbname, $dataPath);
+            if ($index['kb'] !== '') {
+                $fresh = KeyIndex::fromFile($header, $index['kb']);
+                $fresh['ckh'] = $header['h'];
+                $this->replaySegment($dbname, $shardId, $fresh, $cut);
+                $kept[$path] = $fresh + $index; // (and the members a load adds)
+                continue;
+            }
+            $between = isset($pastCuts[$path]) ? $this->linesIn($dbname, $dataPath, $header['s'], $cut) : null;
+            if ($between === null) {
+                continue;
+            }
+            $this->indexStats['replayedLines'] += count($between); // @test
+            // The entry of each key at the cut: its last line between the checkpoint and the cut, else the body's
+            $at = [];
+            $n = $header['n'];
+            foreach ($between as [$entry, $offset]) {
+                $n = max($n, $entry[1] - $base + 1);
+                $at[$entry[1]] = $entry[0] === 't' ? null : [$offset + $entry[2], $entry[3]];
+            }
+            $keys = [];
+            foreach ($pastCuts[$path] as [$entry]) {
+                $keys[$entry[1]] = true;
+            }
+            $body = KeyIndex::entriesAt($path, $header, array_keys($keys));
+            if ($body === null) {
+                continue;
+            }
+            unset($this->indexCache[$path]); // sole owner: the arrays change in place
+            $at += $body;
+            $live = [];
+            foreach ($keys as $key => $unused) {
+                $live[$key] = isset($at[$key]);
+                if ($live[$key]) {
+                    $index['p'][$key] = $at[$key][0];
+                    $index['l'][$key] = $at[$key][1];
+                } else {
+                    unset($index['p'][$key], $index['l'][$key]);
+                }
+            }
+            foreach ($pastCuts[$path] as [$entry]) {
+                $index['d'] -= $live[$entry[1]] ? 1 : 0;
+                $index['t'] -= $entry[0] === 't' ? 1 : 0;
+                $live[$entry[1]] = $entry[0] !== 't';
+            }
+            $index['n'] = $n;
+            $index['s'] = $cut;
+            $index['live'] = count($index['p']);
+            $index['tl'] = count($between);
+            $kept[$path] = $index;
+        }
+        $this->cache->invalidateWrittenSegments($dbname, $written);
+        foreach ($kept as $path => $index) {
+            $this->indexCache[$path] = $index;
+            $this->verifiedIndexes[$path] = true;
+            $this->cacheTouch[$path] = ++$this->cacheTick;
+        }
+    }
+
+    /** The shard of a segment's data file (null: main), the first key of its range and the key after it (null: none) */
+    private function rangeOf($dbname, $dataPath)
+    {
+        $name = basename($dataPath);
+        if ($name === 'main.jsonl') {
+            return [null, 0, null];
+        }
+        $shardId = (int)substr($name, 1, -6);
+        $size = $this->segments->shardSizeOf($dbname);
+        return [$shardId, $shardId * $size, ($shardId + 1) * $size];
+    }
+
+    /**
+     * The complete lines of bytes [$from, $to) of a segment's data file, as [classifyLine() entry, offset] pairs; null
+     * when they are more than CHECKPOINT_BYTES, are not all there, or one is no record or tombstone of the segment
+     */
+    private function linesIn($dbname, $dataPath, $from, $to)
+    {
+        if ($to - $from > self::CHECKPOINT_BYTES) {
+            return null;
+        }
+        $bytes = (string)@file_get_contents($dataPath, false, null, $from, $to - $from);
+        if (strlen($bytes) !== $to - $from) {
+            return null;
+        }
+        [, $base, $limit] = $this->rangeOf($dbname, $dataPath);
+        $lines = [];
+        foreach ($bytes === '' ? [] : explode("\n", substr($bytes, 0, -1)) as $json) {
+            $entry = $this->classifyLine($json, $base, $limit);
+            if ($entry === null) {
+                return null;
+            }
+            $lines[] = [$entry, $from];
+            $from += strlen($json) + 1;
+        }
+        return $lines;
     }
 
     /**

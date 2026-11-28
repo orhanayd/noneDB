@@ -405,7 +405,10 @@ class TransactionConcurrencyTest extends RegressionTestCase
         $this->assertGreaterThanOrEqual(40, $killed);
 
         // (read a thousand records at a time: how many batches were applied in the time of the kills depends on
-        // the machine, and all their records at once are more than a process of PHP's default memory_limit holds)
+        // the machine, and all their records at once are more than a process of PHP's default memory_limit holds.
+        // checkIntegrity() of one segment holds about 250 bytes per record, as 4.0.0 does: a fast machine writes
+        // 300 000 records to the single file in that time, and their check alone takes 70 MB)
+        ini_set('memory_limit', '512M');
         $db = $this->db($config);
         $counter = null;
         $batches = [];

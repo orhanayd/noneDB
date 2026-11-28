@@ -1402,7 +1402,7 @@ class SpecIndexTest extends RegressionTestCase
     /**
      * CHANGES.md: "A new checkpoint is written once at least 64 KiB of data ... is new, by a process
      * that uses the index: a reader that loaded it". 65535 new bytes: no checkpoint; 65536: the reader
-     * writes one, without moving the lock generation (CLAUDE.md: derived write); explain(),
+     * writes one, without moving the lock generation (docs/DURABILITY.md §3: a derived write); explain(),
      * checkIntegrity() and a join (snapshot) never write one.
      */
     public function testReaderCheckpointsStartAt64KiBOfNewData(): void
@@ -1488,7 +1488,7 @@ class SpecIndexTest extends RegressionTestCase
      */
     public function testAWriterThatHasTheIndexLoadedCheckpointsItAndItsGlobalEntry(): void
     {
-        $config = ['shardSize' => 100];
+        $config = ['shardSize' => 100, 'cacheMemoryLimit' => 0]; // room for its caches whatever the runner holds
         $db = $this->db($config);
         $db->insert('wl', array_map(function ($n) {
             return ['c' => 'c' . ($n % 5)];
@@ -1836,7 +1836,7 @@ class SpecIndexTest extends RegressionTestCase
         $this->assertSame(['c', 'd'], $db->getFieldIndexes('il')['fields']);
     }
 
-    /** The documented bucket id of a value (CLAUDE.md "typed buckets"): n, t, f, i<int>, d<hex of the double>, s<string>; null for arrays */
+    /** The documented bucket id of a value (docs/STORAGE_FORMAT.md §6.5.1 "typed buckets"): n, t, f, i<int>, d<hex of the double>, s<string>; null for arrays */
     private static function typedId($v): ?string
     {
         if ($v === null) {

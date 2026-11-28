@@ -55,10 +55,11 @@ final class Integrity
      */
     public function bind(): void
     {
-        $this->integrityChecks = &$this->rt->integrityChecks;
-        $this->lastIntegrity = &$this->rt->lastIntegrity;
-        $this->lockRegistry = &$this->rt->lockRegistry;
-        $this->noWrites = &$this->rt->noWrites;
+        $rt = $this->rt;
+        $this->integrityChecks = &$rt->integrityChecks;
+        $this->lastIntegrity = &$rt->lastIntegrity;
+        $this->lockRegistry = &$rt->lockRegistry;
+        $this->noWrites = &$rt->noWrites;
     }
 
     /**

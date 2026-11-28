@@ -56,16 +56,18 @@ final class RTree
      */
     public function bind(): void
     {
-        $this->globalSpatialIndexCache = &$this->k->globalSpatialIndexCache;
-        $this->rtreeNodeSize = &$this->k->rtreeNodeSize;
-        $this->spatialIndexCache = &$this->k->spatialIndexCache;
-        $this->cacheGrew = &$this->rt->cacheGrew;
-        $this->cacheTick = &$this->rt->cacheTick;
-        $this->cacheTouch = &$this->rt->cacheTouch;
-        $this->lockRegistry = &$this->rt->lockRegistry;
-        $this->metrics = &$this->rt->metrics;
-        $this->multiLock = &$this->rt->multiLock;
-        $this->noWrites = &$this->rt->noWrites;
+        $k = $this->k;
+        $rt = $this->rt;
+        $this->globalSpatialIndexCache = &$k->globalSpatialIndexCache;
+        $this->rtreeNodeSize = &$k->rtreeNodeSize;
+        $this->spatialIndexCache = &$k->spatialIndexCache;
+        $this->cacheGrew = &$rt->cacheGrew;
+        $this->cacheTick = &$rt->cacheTick;
+        $this->cacheTouch = &$rt->cacheTouch;
+        $this->lockRegistry = &$rt->lockRegistry;
+        $this->metrics = &$rt->metrics;
+        $this->multiLock = &$rt->multiLock;
+        $this->noWrites = &$rt->noWrites;
     }
 
     /**

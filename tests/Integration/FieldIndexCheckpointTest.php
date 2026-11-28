@@ -124,7 +124,7 @@ class FieldIndexCheckpointTest extends RegressionTestCase
     /** @test */
     public function aLongTailIsCheckpointed(): void
     {
-        $db = $this->db(['shardingEnabled' => false]);
+        $db = $this->db(['shardingEnabled' => false, 'cacheMemoryLimit' => 0]); // room for its caches whatever the runner holds
         $db->createFieldIndex('lt', 'c');
         $db->insert('lt', ['c' => 'first']);
         $before = $this->header($this->fx('lt', 'c'))['s'];
@@ -160,7 +160,7 @@ class FieldIndexCheckpointTest extends RegressionTestCase
     public function aLongTailOfAnRTreeIsCheckpointedByTheWriterThatHoldsIt(): void
     {
         \noneDB::clearStaticCache();
-        $db = $this->db(['shardingEnabled' => false]);
+        $db = $this->db(['shardingEnabled' => false, 'cacheMemoryLimit' => 0]); // room for its caches whatever the runner holds
         $db->insert('rt', ['loc' => ['type' => 'Point', 'coordinates' => [1, 1]]]);
         $db->createSpatialIndex('rt', 'loc');
         $this->assertCount(1, $db->withinBBox('rt', 'loc', 0, 0, 2, 2), 'the process holds the tree');

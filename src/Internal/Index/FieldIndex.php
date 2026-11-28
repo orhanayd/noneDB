@@ -7,7 +7,7 @@ namespace noneDB\Internal\Index;
 use noneDB\Internal\Storage\Segments;
 
 use function abs, array_fill_keys, array_flip, array_intersect, array_intersect_key, array_key_exists, array_keys,
-array_map, array_merge, array_multisort, array_search, array_slice, array_sum, array_unique, array_values, bin2hex,
+array_map, array_merge, array_multisort, array_slice, array_sum, array_unique, array_values, bin2hex,
 clearstatcache, count, fclose, fgets, file_exists, file_get_contents, filesize, fopen, fread, fseek, fstat, hex2bin,
 in_array, intdiv, is_array, is_float, is_int, is_nan, is_null, is_numeric, is_scalar, is_string, json_decode,
 ksort, max, random_bytes, sort, strcmp, strlen, strpos, substr, time, unpack;
@@ -60,18 +60,20 @@ final class FieldIndex
      */
     public function bind(): void
     {
-        $this->fieldIndexCache = &$this->k->fieldIndexCache;
-        $this->fieldIndexEnabled = &$this->k->fieldIndexEnabled;
-        $this->indexCache = &$this->k->indexCache;
-        $this->verifiedIndexes = &$this->k->verifiedIndexes;
-        $this->cacheGrew = &$this->rt->cacheGrew;
-        $this->sessionCounter = &$this->rt->sessionCounter;
-        $this->cacheTick = &$this->rt->cacheTick;
-        $this->cacheTouch = &$this->rt->cacheTouch;
-        $this->indexStats = &$this->rt->indexStats; // @test
-        $this->metrics = &$this->rt->metrics;
-        $this->multiLock = &$this->rt->multiLock;
-        $this->noWrites = &$this->rt->noWrites;
+        $k = $this->k;
+        $rt = $this->rt;
+        $this->fieldIndexCache = &$k->fieldIndexCache;
+        $this->fieldIndexEnabled = &$k->fieldIndexEnabled;
+        $this->indexCache = &$k->indexCache;
+        $this->verifiedIndexes = &$k->verifiedIndexes;
+        $this->cacheGrew = &$rt->cacheGrew;
+        $this->sessionCounter = &$rt->sessionCounter;
+        $this->cacheTick = &$rt->cacheTick;
+        $this->cacheTouch = &$rt->cacheTouch;
+        $this->indexStats = &$rt->indexStats; // @test
+        $this->metrics = &$rt->metrics;
+        $this->multiLock = &$rt->multiLock;
+        $this->noWrites = &$rt->noWrites;
     }
 
     /**
@@ -281,9 +283,12 @@ final class FieldIndex
     }
 
     /**
-     * Apply one data line to a field index: the key now holds $record (null: deleted)
+     * Apply one data line to a field index: the key now holds $record (null: deleted). A key leaving a bucket list
+     * is noted in $drop (bucket => key => true) and stays in the list until dropKeys() (the end of the replay)
+     * takes the noted keys out of each list at once: k keys out of a list of n cost n + k, not k × n. Until then
+     * a list only grows, so a noted key that comes back to its bucket is still there.
      */
-    private function fieldIndexApply(array &$index, $key, $record)
+    private function fieldIndexApply(array &$index, $key, $record, array &$drop)
     {
         $field = $index['field'];
         $value = $record === null ? null : \noneDB\Internal\Query\Values::fieldValue($record, $field, $has);
@@ -320,26 +325,46 @@ final class FieldIndex
                 $index['views'] = null;
                 $index['idsAt'] = null;
             } else {
-                $at = array_search($key, $keys, true);
-                if ($at !== false) {
-                    unset($keys[$at]);
-                }
-                $keys = array_values($keys);
-                if (count($keys) === 1) {
-                    $index['b'][$old] = $keys[0];
-                } elseif (empty($keys)) {
-                    unset($index['b'][$old]);
-                    $index['views'] = null;
-                    $index['idsAt'] = null;
-                } else {
-                    $index['b'][$old] = $keys;
+                $drop[$old][$key] = true;
+                if (count($drop[$old]) === count($keys)) {
+                    $index['idsAt'] = null; // every key of the list is gone: the bucket ids changed on the way
                 }
             }
             unset($index['rev'][$key]);
         }
         if ($new !== null) {
-            $this->fieldIndexAdd($index, $new, $key);
+            if (isset($drop[$new][$key])) {
+                unset($drop[$new][$key]); // back in the list it never left
+            } else {
+                $this->fieldIndexAdd($index, $new, $key);
+            }
             $index['rev'][$key] = $new;
+        }
+    }
+
+    /**
+     * Take the keys a replay noted (fieldIndexApply()) out of their bucket lists, each list once: a bucket of one key
+     * is the key itself, an empty one goes
+     */
+    private function dropKeys(array &$index, array $drop)
+    {
+        foreach ($drop as $bucket => $gone) {
+            $this->indexStats['bucketMoves'] += count($index['b'][$bucket]); // @test
+            $keys = []; // a loop: array_flip() would hold about five times the list's memory for a moment
+            foreach ($index['b'][$bucket] as $key) {
+                if (!isset($gone[$key])) {
+                    $keys[] = $key;
+                }
+            }
+            if (count($keys) > 1) {
+                $index['b'][$bucket] = $keys;
+            } elseif ($keys !== []) {
+                $index['b'][$bucket] = $keys[0];
+            } else {
+                unset($index['b'][$bucket]);
+                $index['views'] = null;
+                $index['idsAt'] = null;
+            }
         }
     }
 
@@ -433,10 +458,12 @@ final class FieldIndex
 
     public function replayFieldIndex($dbname, $shardId, array &$index, $to)
     {
+        $drop = [];
         foreach ($this->secondary->segmentTail($dbname, $shardId, $index['s'], $to) as [$k, $record]) {
             $this->indexStats['tailRows']++; // @test
-            $this->fieldIndexApply($index, $k, $record);
+            $this->fieldIndexApply($index, $k, $record, $drop);
         }
+        $this->dropKeys($index, $drop);
         $index['s'] = $to;
     }
 

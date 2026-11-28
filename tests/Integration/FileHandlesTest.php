@@ -48,7 +48,8 @@ class FileHandlesTest extends RegressionTestCase
     /** @test a shard's filter goes into the global file: the old file, which its rows are copied from, is closed by then */
     public function aGlobalFileIsNotOpenWhenItIsReplaced(): void
     {
-        $config = ['shardSize' => 100, 'autoCompactThreshold' => 1000]; // no compaction: it would replace the shard's data
+        // no compaction: it would replace the shard's data; room for its caches whatever the runner holds
+        $config = ['shardSize' => 100, 'autoCompactThreshold' => 1000, 'cacheMemoryLimit' => 0];
         $db = $this->db($config);
         $db->insert('gf', $this->records(300));
         $this->assertTrue($db->createFieldIndex('gf', 'g')['success']);
@@ -65,7 +66,7 @@ class FileHandlesTest extends RegressionTestCase
     /** @test the same when a row of the old file is damaged and the file is made again */
     public function aGlobalFileWithADamagedRowIsNotOpenWhenItIsMadeAgain(): void
     {
-        $config = ['shardSize' => 100, 'autoCompactThreshold' => 1000];
+        $config = ['shardSize' => 100, 'autoCompactThreshold' => 1000, 'cacheMemoryLimit' => 0]; // room for its caches whatever the runner holds
         $db = $this->db($config);
         $db->insert('gd', $this->records(300));
         $this->assertTrue($db->createFieldIndex('gd', 'g')['success']);

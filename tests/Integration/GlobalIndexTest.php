@@ -251,7 +251,7 @@ class GlobalIndexTest extends RegressionTestCase
      */
     public function aDroppedSpatialIndexLeavesNothingInTheProcess(): void
     {
-        $db = $this->db5();
+        $db = $this->db5(['cacheMemoryLimit' => 0]); // room for its caches whatever the runner holds
         $this->fill($db, 'gd');
         $this->assertCount(50, $db->withinBBox('gd', 'loc', -0.5, 0, 4.5, 2));
         $this->assertCount(50, $db->withinBBox('gd', 'loc', 9.5, 0, 14.5, 2));

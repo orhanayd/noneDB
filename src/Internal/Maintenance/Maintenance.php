@@ -52,12 +52,13 @@ final class Maintenance
      */
     public function bind(): void
     {
-        $this->bufferCountLimit = &$this->k->bufferCountLimit;
-        $this->bufferEnabled = &$this->k->bufferEnabled;
-        $this->bufferFlushInterval = &$this->k->bufferFlushInterval;
-        $this->bufferSizeLimit = &$this->k->bufferSizeLimit;
-        $this->shardSize = &$this->k->shardSize;
-        $this->shardingEnabled = &$this->k->shardingEnabled;
+        $k = $this->k;
+        $this->bufferCountLimit = &$k->bufferCountLimit;
+        $this->bufferEnabled = &$k->bufferEnabled;
+        $this->bufferFlushInterval = &$k->bufferFlushInterval;
+        $this->bufferSizeLimit = &$k->bufferSizeLimit;
+        $this->shardSize = &$k->shardSize;
+        $this->shardingEnabled = &$k->shardingEnabled;
         $this->lockRegistry = &$this->rt->lockRegistry;
     }
 
@@ -328,11 +329,8 @@ final class Maintenance
             $this->io->fsUnlink(\noneDB\Internal\Storage\Checkpoints::ckptPath($dataPath));
             $this->io->fsUnlink($dataPath);
         }
-        // Nothing of them stays in this process, but that their data files are not there
+        // Nothing of them stays in this process
         $this->cache->forgetShards($dbname, $removed);
-        foreach ($removed as $shardId) {
-            $this->cache->markFileNotExists($this->segments->getShardPath($dbname, $shardId));
-        }
         // The shard list no longer names them: their removal only frees space. A power loss may bring them
         // back as files no shard entry names (set aside when a shard with that number is created again).
         foreach ($manifest['fields'] as $field) {
@@ -367,7 +365,9 @@ final class Maintenance
         if ($this->segments->isSharded($dbname)) {
             return array("success" => true, "status" => "converted");
         }
-        if (!$this->cache->cachedFileExists($this->segments->getDataPath($dbname))) {
+        $dataPath = $this->segments->getDataPath($dbname);
+        clearstatcache(true, $dataPath);
+        if (!file_exists($dataPath)) {
             return array("success" => false, "status" => "database_not_found");
         }
         if ($this->layoutSwitch->convertToSharded($dbname)) {

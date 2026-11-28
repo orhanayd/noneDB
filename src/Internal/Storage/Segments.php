@@ -40,12 +40,13 @@ final class Segments
      */
     public function bind(): void
     {
-        $this->currentGenerations = &$this->k->currentGenerations;
-        $this->formatRecords = &$this->k->formatRecords;
-        $this->genPaths = &$this->k->genPaths;
-        $this->generationFiles = &$this->k->generationFiles;
-        $this->lockPaths = &$this->k->lockPaths;
-        $this->shardSize = &$this->k->shardSize;
+        $k = $this->k;
+        $this->currentGenerations = &$k->currentGenerations;
+        $this->formatRecords = &$k->formatRecords;
+        $this->genPaths = &$k->genPaths;
+        $this->generationFiles = &$k->generationFiles;
+        $this->lockPaths = &$k->lockPaths;
+        $this->shardSize = &$k->shardSize;
         $this->directoryListings = &$this->rt->directoryListings; // @test
     }
 

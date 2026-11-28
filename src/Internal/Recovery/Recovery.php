@@ -46,10 +46,11 @@ final class Recovery
      */
     public function bind(): void
     {
+        $rt = $this->rt;
         $this->durable = &$this->k->durable;
-        $this->faultHook = &$this->rt->faultHook; // @test
-        $this->lockRegistry = &$this->rt->lockRegistry;
-        $this->noWrites = &$this->rt->noWrites;
+        $this->faultHook = &$rt->faultHook; // @test
+        $this->lockRegistry = &$rt->lockRegistry;
+        $this->noWrites = &$rt->noWrites;
     }
 
     /**

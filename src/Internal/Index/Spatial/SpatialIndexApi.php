@@ -41,9 +41,10 @@ final class SpatialIndexApi
      */
     public function bind(): void
     {
-        $this->autoCreateDB = &$this->k->autoCreateDB;
-        $this->spatialIndexCache = &$this->k->spatialIndexCache;
-        $this->spatialIndexEnabled = &$this->k->spatialIndexEnabled;
+        $k = $this->k;
+        $this->autoCreateDB = &$k->autoCreateDB;
+        $this->spatialIndexCache = &$k->spatialIndexCache;
+        $this->spatialIndexEnabled = &$k->spatialIndexEnabled;
     }
 
     /**

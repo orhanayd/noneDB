@@ -5,7 +5,7 @@
 
 namespace noneDB\Tests\Support;
 
-use function array_filter, array_keys, array_values, count, get_class, get_object_vars, method_exists, property_exists;
+use function array_diff, array_filter, array_keys, array_values, count, get_class, get_object_vars, method_exists, property_exists;
 
 use noneDB\Internal\Cache\Runtime;
 use noneDB\Internal\Core\Kernel;
@@ -75,6 +75,12 @@ final class Testing
         return array_values(array_filter(array_keys(Kernel::SERVICES), function ($name) use ($kernel) {
             return isset($kernel->$name);
         }));
+    }
+
+    /** The names of an instance's values: everything its kernel holds but its services (made or not) */
+    public static function values(\noneDB $db): array
+    {
+        return array_values(array_diff(array_keys(get_object_vars(Kernel::of($db))), array_keys(Kernel::SERVICES)));
     }
 
     /**

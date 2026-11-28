@@ -547,12 +547,11 @@ class ProcessStateTest extends RegressionTestCase
         clearstatcache();
         $this->assertFileDoesNotExist($data);
         $mentions = array_merge(self::mentions($gen . 'segments/s1.'), self::mentions($gen . 'indexes/s1.'), self::mentions($gen . 'spatial/s1.'));
-        // Two things stay. The paths an instance worked out from the names (strings: they say nothing of a file), and,
-        // on purpose, that the data file is not there (a question a lookup may ask again)
+        // One thing stays: the paths an instance worked out from the names (strings: they say nothing of a file)
         $mentions = array_values(array_filter($mentions, function ($mention) {
             return preg_match('/^instance \d+: genPaths = /', $mention) !== 1;
         }));
-        $this->assertSame(['staticFileExistsCache: …/jsonl'], $mentions);
+        $this->assertSame([], $mentions);
         // ... and the shards whose number starts with the same digit are all there
         foreach ([10, 11, 12, 13, 14, 15, 16, 17] as $shard) {
             $this->assertNotSame([], self::mentions($gen . "segments/s$shard."), "shard $shard");
@@ -1039,7 +1038,7 @@ class ProcessStateTest extends RegressionTestCase
         }
         $entries = ['staticIndexCache', 'staticFieldIndexCache', 'staticSpatialIndexCache', 'staticGlobalSpatialIndexCache'];
         $expected = array_merge($entries, ['lockHandles', 'parsedLockStates', 'staticGenerations', 'staticCurrentGenerations',
-            'staticFormatRecords', 'staticMetaCache', 'staticGenerationFiles', 'staticFileExistsCache', 'staticShardFilesUpTo',
+            'staticFormatRecords', 'staticMetaCache', 'staticGenerationFiles', 'staticShardFilesUpTo',
             'staticVerifiedIndexes', 'staticWritableIndexes', 'staticDataSizes', 'staticDataEpochs', 'secondaryChecked', 'tailCache',
             'staticGlobalSkip', 'staticSegWrites', 'bufferCounts', 'bufferEnds', 'cacheTouch', 'uncheckpointed', 'decodeDue']);
         sort($expected);
@@ -1066,7 +1065,7 @@ class ProcessStateTest extends RegressionTestCase
             Testing::set($name, $map);
         }
         Testing::set('cacheTick', $tick);
-        $this->assertCount(21, $planted);
+        $this->assertCount(20, $planted);
         $othersBefore = count(self::mentions($this->dbPath('r1', 'home')));
 
         // The limit asks for a little: the oldest entry goes, the key index of z, and with it z

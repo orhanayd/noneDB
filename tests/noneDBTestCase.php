@@ -128,6 +128,18 @@ abstract class noneDBTestCase extends TestCase
         }
 
         parent::tearDown();
+        // PHPUnit keeps every test object until the end of the run, and the engine counts the runner's memory (the
+        // automatic cache limit is half of memory_limit): what a test class keeps in its properties goes with its
+        // test, and so do the cycles its closures and instances leave behind
+        $own = array_diff_key((fn () => get_object_vars($this))->call($this), get_class_vars(TestCase::class));
+        $names = array_keys($own);
+        $own = null;
+        (function () use ($names): void {
+            foreach ($names as $name) {
+                unset($this->$name);
+            }
+        })->call($this);
+        gc_collect_cycles();
     }
 
     /** For a test of durable mode under another platform's name: no directory can be synced on Windows */

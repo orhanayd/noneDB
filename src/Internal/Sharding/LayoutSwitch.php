@@ -18,7 +18,6 @@ final class LayoutSwitch
     private $rt;
 
     private $buffer;
-    private $cache;
     private $checkpoints;
     private $fieldIndex;
     private $io;
@@ -33,7 +32,7 @@ final class LayoutSwitch
     {
         $this->k = $k;
         $this->rt = $k->rt;
-        unset($this->buffer, $this->cache, $this->checkpoints, $this->fieldIndex, $this->io, $this->layout, $this->locks, $this->records, $this->recovery, $this->scope, $this->segments);
+        unset($this->buffer, $this->checkpoints, $this->fieldIndex, $this->io, $this->layout, $this->locks, $this->records, $this->recovery, $this->scope, $this->segments);
     }
 
     /**
@@ -58,7 +57,6 @@ final class LayoutSwitch
     public function unbind(): void
     {
         $this->buffer = null;
-        $this->cache = null;
         $this->checkpoints = null;
         $this->fieldIndex = null;
         $this->io = null;
@@ -86,10 +84,7 @@ final class LayoutSwitch
             if ($this->segments->isSharded($dbname)) {
                 return true;
             }
-            $singlePath = $this->segments->getDataPath($dbname);
-            if (!$this->cache->cachedFileExists($singlePath)) {
-                return false;
-            }
+            $singlePath = $this->segments->getDataPath($dbname); // (there: the caller looked, or an insert just wrote it)
             $this->scope->refuseUncommittedFile($singlePath, 'The switch to shards');
             $this->buffer->flushPendingBuffers($dbname);
 

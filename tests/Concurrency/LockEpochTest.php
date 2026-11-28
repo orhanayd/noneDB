@@ -213,7 +213,7 @@ class LockEpochTest extends RegressionTestCase
      */
     public function cachesAreRefreshedOnAnotherGenerationAndDroppedOnAnotherEpoch(): void
     {
-        $config = ['shardingEnabled' => false];
+        $config = ['shardingEnabled' => false, 'cacheMemoryLimit' => 0]; // room for its caches whatever the runner holds
         $db = $this->db($config);
         $db->createSpatialIndex('xp', 'loc');
         $db->insert('xp', [['n' => 1, 'loc' => ['type' => 'Point', 'coordinates' => [1, 1]]], ['n' => 2]]);

@@ -31,7 +31,6 @@ final class RecordIO
     private $lockRegistry;
     private $segmentReads; // @test
     private $indexStats; // @test
-    private $cache;
     private $checkpoints;
     private $io;
     private $locks;
@@ -41,7 +40,7 @@ final class RecordIO
     {
         $this->k = $k;
         $this->rt = $k->rt;
-        unset($this->cache, $this->checkpoints, $this->io, $this->locks, $this->segments);
+        unset($this->checkpoints, $this->io, $this->locks, $this->segments);
     }
 
     /**
@@ -50,18 +49,20 @@ final class RecordIO
      */
     public function bind(): void
     {
-        $this->appendMismatch = &$this->k->appendMismatch;
-        $this->indexCache = &$this->k->indexCache;
-        $this->fieldIndexCache = &$this->k->fieldIndexCache;
-        $this->cacheTouch = &$this->rt->cacheTouch;
-        $this->sessionLimit = &$this->rt->sessionLimit;
-        $this->cacheTick = &$this->rt->cacheTick;
-        $this->cacheGrew = &$this->rt->cacheGrew;
-        $this->verifiedIndexes = &$this->k->verifiedIndexes;
-        $this->writableIndexes = &$this->k->writableIndexes;
-        $this->lockRegistry = &$this->rt->lockRegistry;
-        $this->segmentReads = &$this->rt->segmentReads; // @test
-        $this->indexStats = &$this->rt->indexStats; // @test
+        $k = $this->k;
+        $rt = $this->rt;
+        $this->appendMismatch = &$k->appendMismatch;
+        $this->indexCache = &$k->indexCache;
+        $this->fieldIndexCache = &$k->fieldIndexCache;
+        $this->cacheTouch = &$rt->cacheTouch;
+        $this->sessionLimit = &$rt->sessionLimit;
+        $this->cacheTick = &$rt->cacheTick;
+        $this->cacheGrew = &$rt->cacheGrew;
+        $this->verifiedIndexes = &$k->verifiedIndexes;
+        $this->writableIndexes = &$k->writableIndexes;
+        $this->lockRegistry = &$rt->lockRegistry;
+        $this->segmentReads = &$rt->segmentReads; // @test
+        $this->indexStats = &$rt->indexStats; // @test
     }
 
     /**
@@ -77,7 +78,6 @@ final class RecordIO
      */
     public function unbind(): void
     {
-        $this->cache = null;
         $this->checkpoints = null;
         $this->io = null;
         $this->locks = null;
@@ -436,7 +436,6 @@ final class RecordIO
             $this->failedAppend($dbname, $shardId);
         }
         $index['s'] = $offset + strlen($buffer);
-        $this->cache->markFileExists($dataPath);
         $index['d'] += KeyIndex::setLines($index, $lines, $offset); // a replaced key's old line is garbage now
         $index['tl'] = (int)$index['tl'] + count($lines);
     }
@@ -492,7 +491,6 @@ final class RecordIO
         if (!file_exists($path) && !$this->io->fsTouch($path)) {
             throw new \RuntimeException("noneDB: cannot create data file of database '{$dbname}'");
         }
-        $this->cache->markFileExists($path);
         $index = $this->checkpoints->newJsonlIndex();
         $index['e'] = bin2hex(random_bytes(4));
         $this->indexCache[\noneDB\Internal\Storage\Checkpoints::ckptPath($path)] = $index;

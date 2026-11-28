@@ -6,7 +6,7 @@ namespace noneDB\Internal\Storage;
 
 use function array_combine, array_fill, array_filter, array_intersect_key, array_key_last, array_keys,
 array_replace, array_slice, array_values, count, crc32, in_array, intdiv, is_array, is_int, is_string,
-fclose, fopen, fread, fstat, json_decode, json_encode, ksort, max, min, pack, range, rtrim, str_pad, strlen, strrpos, substr, time, unpack;
+fclose, fopen, fread, fseek, fstat, json_decode, json_encode, ksort, max, min, pack, range, rtrim, str_pad, strlen, strrpos, substr, time, unpack;
 
 use const JSON_UNESCAPED_SLASHES, PHP_INT_MAX, PHP_INT_MIN;
 
@@ -489,6 +489,46 @@ final class KeyIndex
                 return null;
             }
             return self::bodyFits($body) ? [$header, $body] : null;
+        } finally {
+            fclose($fp);
+        }
+    }
+
+    /**
+     * The entries [key => [offset, length]] the body of the checkpoint at $path (whose header is $header) holds for
+     * $keys, reading and checking only the blocks they are in: null when one of them doesn't check, and for a sparse
+     * body (its blocks are searched, not addressed by the key)
+     */
+    public static function entriesAt(string $path, array $header, array $keys): ?array
+    {
+        $fp = $header['layout'] === 'dense' ? @fopen($path, 'rb') : false;
+        if ($fp === false) {
+            return null;
+        }
+        try {
+            $found = [];
+            $blocks = [];
+            foreach ($keys as $key) {
+                $local = $key - $header['base'];
+                if ($local < 0 || $local >= $header['slots']) {
+                    continue;
+                }
+                $block = intdiv($local, self::DENSE_SLOTS);
+                if (!isset($blocks[$block])) {
+                    fseek($fp, self::HEADER + $block * self::BLOCK);
+                    $blocks[$block] = (string)fread($fp, self::BLOCK);
+                    if (crc32($blocks[$block]) !== self::CRC_RESIDUE) {
+                        return null;
+                    }
+                }
+                // The block as a body of its own
+                $entry = self::baseGet(['kb' => $blocks[$block], 'kl' => 'dense', 'kbase' => $header['base'] + $block * self::DENSE_SLOTS,
+                    'kslots' => min(self::DENSE_SLOTS, $header['slots'] - $block * self::DENSE_SLOTS)], $key);
+                if ($entry !== null) {
+                    $found[$key] = $entry;
+                }
+            }
+            return $found;
         } finally {
             fclose($fp);
         }

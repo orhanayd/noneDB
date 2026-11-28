@@ -9,7 +9,7 @@ use noneDB\Tests\RegressionTestCase;
  * operations, checkIntegrity(), getRecoveryLog(), getDurability() and migrateKey().
  *
  * Every expected value comes from docs/STORAGE_FORMAT.md, docs/DURABILITY.md, docs/CONFIGURATION.md,
- * docs/API.md, CHANGES.md or CLAUDE.md, or is derived by hand / by an independent model inside the test;
+ * docs/API.md, CHANGES.md or docs/ARCHITECTURE.md, or is derived by hand / by an independent model inside the test;
  * the source is named next to it.
  */
 class SpecOperationsTest extends RegressionTestCase
@@ -55,11 +55,11 @@ class SpecOperationsTest extends RegressionTestCase
             $this->setStatic($name, null);
         }
         \noneDB::clearConfigCache();
-        parent::tearDown();
-        foreach ($this->scratchDirs as $dir) {
+        $scratchDirs = $this->scratchDirs;
+        parent::tearDown(); // drops the properties
+        foreach ($scratchDirs as $dir) {
             $this->removeDirectoryTree($dir);
         }
-        $this->scratchDirs = [];
     }
 
     // ==========================================
@@ -380,7 +380,7 @@ class SpecOperationsTest extends RegressionTestCase
     }
 
     /**
-     * @test every placeholder key shown in the documentation is rejected (CLAUDE.md "placeholders like
+     * @test every placeholder key shown in the documentation is rejected (docs/CONFIGURATION.md: "placeholders like
      * 'your_key' are rejected"; .nonedb.example, README.md, docs/CONFIGURATION.md lines 33 and 681)
      */
     public function documentedPlaceholderKeysAreRejected(): void
@@ -829,7 +829,7 @@ class SpecOperationsTest extends RegressionTestCase
     }
 
     /**
-     * @test CLAUDE.md "Joins: withSnapshot() (shared locks of all databases ...), SNAPSHOT_RETRY instead of
+     * @test docs/QUERY.md join() and docs/ARCHITECTURE.md "Joins: withSnapshot() (shared locks of all databases ...), SNAPSHOT_RETRY instead of
      * waiting for an exclusive lock": work that needs an exclusive lock while the snapshot is held makes the
      * snapshot start again; the join result is the consistent one; the retries end at lockTimeout (LOCK_FAILED)
      */
@@ -1256,7 +1256,7 @@ class SpecOperationsTest extends RegressionTestCase
         $db = $this->db(['shardSize' => 3]);
         $this->assertSame(['success' => false, 'freedSlots' => 0, 'status' => 'database_not_found'], $db->compact('none'));
 
-        // Non-sharded (automatic compaction off): 4 records, one updated twice and one deleted. CLAUDE.md "d":
+        // Non-sharded (automatic compaction off): 4 records, one updated twice and one deleted. docs/STORAGE_FORMAT.md §6.1 "d":
         // garbage lines = superseded and deleted record lines = 2 + 1, which compaction removes
         $plain = $this->db(['shardingEnabled' => false, 'autoCompactThreshold' => 1000]);
         $plain->insert('cp', [['n' => 1], ['n' => 2], ['n' => 3], ['n' => 4]]);

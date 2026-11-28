@@ -241,6 +241,7 @@ class RulesTest extends RegressionTestCase
     public function aRefusedWriteKeepsTheCaches(): void
     {
         foreach (['single' => ['shardingEnabled' => false], 'sharded' => ['shardSize' => 50]] as $layout => $config) {
+            $config += ['cacheMemoryLimit' => 0]; // room for its caches whatever the runner holds
             $this->cleanTestDirectory();
             \noneDB::clearStaticCache();
             $db = $this->db($config);
@@ -338,6 +339,7 @@ class RulesTest extends RegressionTestCase
     public function anUpdateOfAUniqueValueLoadsNoIndex(): void
     {
         foreach (['single' => ['shardingEnabled' => false], 'sharded' => ['shardSize' => 50]] as $layout => $config) {
+            $config += ['cacheMemoryLimit' => 0]; // room for its caches whatever the runner holds
             $this->cleanTestDirectory();
             \noneDB::clearStaticCache();
             $db = $this->db($config);

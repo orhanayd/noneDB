@@ -333,7 +333,7 @@ class FaultMatrixTest extends RegressionTestCase
 
     /**
      * Run $body in a child process after $hooks, with the operation's config plus $config. Started without a
-     * shell (CLAUDE.md): a child that kills itself is reported by nobody, its output is what it printed.
+     * shell (tests/RegressionTestCase.php, runChild()): a child that kills itself is reported by nobody, its output is what it printed.
      */
     private function child(array $op, string $hooks, string $body, array $config = []): string
     {

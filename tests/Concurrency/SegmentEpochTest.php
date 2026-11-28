@@ -34,7 +34,7 @@ class SegmentEpochTest extends RegressionTestCase
         $cases = [];
         foreach (self::WAYS as $way) {
             foreach (['shards' => true, 'one file' => false] as $layout => $sharded) {
-                $cases["$layout: $way; seen by a process that keeps what it loads"] = [$way, $sharded, []];
+                $cases["$layout: $way; seen by a process that keeps what it loads"] = [$way, $sharded, ['cacheMemoryLimit' => 0]];
                 $cases["$layout: $way; seen by a process that keeps nothing it does not use"] = [$way, $sharded, ['cacheMemoryLimit' => 1]];
             }
         }

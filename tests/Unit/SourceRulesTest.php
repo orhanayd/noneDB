@@ -804,6 +804,84 @@ class SourceRulesTest extends TestCase
         $this->assertSame([], self::handleFindings(['src/Internal/Planted/Other.php' => str_replace(['class Planted', 'unset($this->segments);'], ['class Other', ''], $code), 'src/Internal/Core/Kernel.php' => $kernel]));
     }
 
+    /**
+     * bind() and Kernel::linkCaches() (docs/ARCHITECTURE.md "Services", binding values): a body that reaches through
+     * $this->k or $this->rt more than once takes it into a local first. Every "$this->k->name" of a function is one
+     * more executed fetch and one more run-time cache slot of 24 bytes, which PHP gives the function at its first call:
+     * a process's first operation makes a dozen services and binds a few hundred values (ledger "Cold lookups, second
+     * look"). In the production form of the sources.
+     * @return string[] findings
+     */
+    private static function bindFindings(array $sources): array
+    {
+        $found = [];
+        foreach ($sources as $path => $code) {
+            $tokens = self::tokens(self::form($code, false));
+            $class = (string)self::classOf($tokens);
+            $short = substr($class, (int)strrpos($class, '\\') + 1);
+            $in = null;
+            $inDepth = null;
+            $depth = 0;
+            $reach = [];
+            foreach ($tokens as $i => [$id, $text, $line]) {
+                if ($text === '{' || $id === T_CURLY_OPEN || $id === T_DOLLAR_OPEN_CURLY_BRACES) {
+                    $depth++;
+                    continue;
+                }
+                if ($text === '}') {
+                    if (--$depth === $inDepth) {
+                        foreach ($reach as $name => $n) {
+                            if ($n > 1) {
+                                $found[] = "$path:{$in[1]} $short::{$in[0]}() reaches through \$this->$name $n times";
+                            }
+                        }
+                        $in = null;
+                        $inDepth = null;
+                        $reach = [];
+                    }
+                    continue;
+                }
+                if ($id === T_FUNCTION && $in === null && in_array($tokens[$i + 1][1] ?? '', ['bind', 'linkCaches'], true)) {
+                    $in = [$tokens[$i + 1][1], $line];
+                    $inDepth = $depth;
+                    continue;
+                }
+                if ($in !== null && $text === '$this' && ($tokens[$i + 1][0] ?? null) === T_OBJECT_OPERATOR
+                    && in_array($tokens[$i + 2][1] ?? '', ['k', 'rt'], true) && ($tokens[$i + 3][0] ?? null) === T_OBJECT_OPERATOR) {
+                    $reach[$tokens[$i + 2][1]] = ($reach[$tokens[$i + 2][1]] ?? 0) + 1;
+                }
+            }
+        }
+        return $found;
+    }
+
+    /** @test bind() and linkCaches() take the kernel and the runtime into a local before they bind two values of one */
+    public function bindingsReachThroughTheKernelOnce(): void
+    {
+        $this->assertSame([], self::bindFindings(self::sources('src/Internal')));
+    }
+
+    /** @test the rule finds a bind() that reaches through the kernel twice, and counts a test-only line in neither build */
+    public function theBindRuleFindsPlantedViolations(): void
+    {
+        $path = 'src/Internal/Planted/Planted.php';
+        $code = "<?php\nnamespace noneDB\\Internal\\Planted;\nfinal class Planted\n{\n"
+            . "    public function bind(): void\n    {\n        \$k = \$this->k;\n        \$this->a = &\$k->a;\n        \$this->b = &\$k->b;\n"
+            . "        \$this->c = &\$this->rt->c;\n        \$this->d = &\$this->rt->d; // @test\n    }\n"
+            . "    public function run()\n    {\n        return \$this->k->a + \$this->k->b;\n    }\n}\n";
+        $this->assertSame([], self::bindFindings([$path => $code]));
+        $this->assertSame(
+            ["$path:5 Planted::bind() reaches through \$this->k 2 times"],
+            self::bindFindings([$path => str_replace("        \$this->b = &\$k->b;\n", "        \$this->b = &\$this->k->b;\n        \$this->e = &\$this->k->e;\n", $code)])
+        );
+        $this->assertSame(
+            ["$path:5 Planted::bind() reaches through \$this->rt 2 times"],
+            self::bindFindings([$path => str_replace(' // @test', '', $code)])
+        );
+        $linked = str_replace('function bind()', 'function linkCaches()', str_replace(' // @test', '', $code));
+        $this->assertSame(["$path:5 Planted::linkCaches() reaches through \$this->rt 2 times"], self::bindFindings([$path => $linked]));
+    }
+
     // ------------------------------------------------------------------ error suppression
 
     /**

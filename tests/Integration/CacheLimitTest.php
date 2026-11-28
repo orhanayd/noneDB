@@ -109,7 +109,7 @@ class CacheLimitTest extends RegressionTestCase
 
     /**
      * @test The end of a write session leaves a touched segment whose key index the cache dropped to the next
-     * reader that loads it (docs/STORAGE_FORMAT.md §6.4, CLAUDE.md "Memory"): one write over many segments loads
+     * reader that loads it (docs/STORAGE_FORMAT.md §6.4, docs/ARCHITECTURE.md "Memory"): one write over many segments loads
      * each segment's key index once, the session's end loads none again. Answers stay exact.
      */
     public function aWriteSessionLeavesTheSegmentsTheCacheDroppedToTheirNextReader(): void

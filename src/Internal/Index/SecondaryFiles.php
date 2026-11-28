@@ -61,22 +61,24 @@ final class SecondaryFiles
      */
     public function bind(): void
     {
-        $this->currentGenerations = &$this->k->currentGenerations;
-        $this->fieldIndexCache = &$this->k->fieldIndexCache;
-        $this->genPaths = &$this->k->genPaths;
-        $this->indexCache = &$this->k->indexCache;
-        $this->lockPaths = &$this->k->lockPaths;
-        $this->spatialIndexCache = &$this->k->spatialIndexCache;
-        $this->verifiedIndexes = &$this->k->verifiedIndexes;
-        $this->cacheTick = &$this->rt->cacheTick;
-        $this->indexTokens = &$this->rt->indexTokens;
-        $this->lockRegistry = &$this->rt->lockRegistry;
-        $this->metrics = &$this->rt->metrics;
-        $this->multiLock = &$this->rt->multiLock;
-        $this->noWrites = &$this->rt->noWrites;
-        $this->secondaryChecked = &$this->rt->secondaryChecked;
-        $this->tailCache = &$this->rt->tailCache;
-        $this->indexStats = &$this->rt->indexStats; // @test
+        $k = $this->k;
+        $rt = $this->rt;
+        $this->currentGenerations = &$k->currentGenerations;
+        $this->fieldIndexCache = &$k->fieldIndexCache;
+        $this->genPaths = &$k->genPaths;
+        $this->indexCache = &$k->indexCache;
+        $this->lockPaths = &$k->lockPaths;
+        $this->spatialIndexCache = &$k->spatialIndexCache;
+        $this->verifiedIndexes = &$k->verifiedIndexes;
+        $this->cacheTick = &$rt->cacheTick;
+        $this->indexTokens = &$rt->indexTokens;
+        $this->lockRegistry = &$rt->lockRegistry;
+        $this->metrics = &$rt->metrics;
+        $this->multiLock = &$rt->multiLock;
+        $this->noWrites = &$rt->noWrites;
+        $this->secondaryChecked = &$rt->secondaryChecked;
+        $this->tailCache = &$rt->tailCache;
+        $this->indexStats = &$rt->indexStats; // @test
     }
 
     /**

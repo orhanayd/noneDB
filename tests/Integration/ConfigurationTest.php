@@ -339,6 +339,27 @@ class ConfigurationTest extends TestCase
     }
 
     /**
+     * @test docs/CONFIGURATION.md: in an array a relative dbDir is relative to the entry script's directory, "the
+     * working directory when there is none, as for `php -r`" (whose SCRIPT_FILENAME is empty)
+     */
+    public function relativeDbDirWithoutAnEntryScriptIsResolvedInTheWorkingDirectory(): void
+    {
+        $dir = $this->scratch('noscript');
+        $_SERVER['SCRIPT_FILENAME'] = '';
+        \noneDB::clearConfigCache();
+        $cwd = getcwd();
+        chdir($dir);
+        try {
+            $db = new \noneDB(['secretKey' => 'no_script_test', 'dbDir' => './test_db/', 'autoCreateDB' => true]);
+            $this->assertSame(self::resolvedDir($dir . '/test_db/'), $db->__debugInfo()['dbDir']);
+            $this->assertSame(['n' => 1, 'keys' => [0]], $db->insert('no-script', ['data' => 'test']));
+        } finally {
+            chdir($cwd);
+        }
+        $this->assertFileExists($this->dataFile($dir . '/test_db/', 'no-script', 'no_script_test'));
+    }
+
+    /**
      * @test
      */
     public function dbDirWithoutTrailingSlashGetsSlashAdded(): void

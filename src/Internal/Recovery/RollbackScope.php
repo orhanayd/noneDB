@@ -23,6 +23,7 @@ final class RollbackScope
     private $txn;
     private $pendingRecoveryEvents;
     private $cache;
+    private $checkpoints;
     private $io;
     private $locks;
     private $recovery;
@@ -36,7 +37,7 @@ final class RollbackScope
     {
         $this->k = $k;
         $this->rt = $k->rt;
-        unset($this->cache, $this->io, $this->locks, $this->recovery, $this->recoveryLog, $this->segments, $this->shardMeta, $this->sync, $this->txnJournal);
+        unset($this->cache, $this->checkpoints, $this->io, $this->locks, $this->recovery, $this->recoveryLog, $this->segments, $this->shardMeta, $this->sync, $this->txnJournal);
     }
 
     /**
@@ -45,12 +46,13 @@ final class RollbackScope
      */
     public function bind(): void
     {
+        $rt = $this->rt;
         $this->durable = &$this->k->durable;
-        $this->faultHook = &$this->rt->faultHook; // @test
-        $this->lockRegistry = &$this->rt->lockRegistry;
-        $this->noWrites = &$this->rt->noWrites;
-        $this->txn = &$this->rt->txn;
-        $this->pendingRecoveryEvents = &$this->rt->pendingRecoveryEvents;
+        $this->faultHook = &$rt->faultHook; // @test
+        $this->lockRegistry = &$rt->lockRegistry;
+        $this->noWrites = &$rt->noWrites;
+        $this->txn = &$rt->txn;
+        $this->pendingRecoveryEvents = &$rt->pendingRecoveryEvents;
     }
 
     /**
@@ -67,6 +69,7 @@ final class RollbackScope
     public function unbind(): void
     {
         $this->cache = null;
+        $this->checkpoints = null;
         $this->io = null;
         $this->locks = null;
         $this->recovery = null;
@@ -215,6 +218,7 @@ final class RollbackScope
         $refused = !$this->lockRegistry[$path]['wrote'];
         $this->lockRegistry[$path][$refused ? 'refused' : 'rolledBack'] = true;
         $failed = [];
+        $pastCuts = $this->checkpoints->linesPastCuts($dbname, $marks); // read while they are there
         // What was derived from the appends while they were there (noteDerivedFile()) describes lines that are about
         // to go: removed, and made again from the data at its next use. Before the first cut: a process that dies in
         // between must not leave a file that describes lines which are gone (bytes written there later could make
@@ -246,7 +250,7 @@ final class RollbackScope
         // when work that replaces files ran in the scope (runIndependent(): it marks nothing it replaced)
         $written = !$ran && empty($failed) && $e->getCode() !== \noneDB::OUTCOME_UNKNOWN ? $this->cache->segmentsOf($dbname, array_keys($marks)) : null;
         if (!$refused) {
-            $this->cache->invalidateWrittenSegments($dbname, $written);
+            $this->checkpoints->dropUndone($dbname, $written, $marks, $pastCuts);
             if ($written !== null) {
                 $this->lockRegistry[$path]['undone'] = true; // the end of the session keeps what is left (LockManager)
             }
@@ -307,6 +311,7 @@ final class RollbackScope
                 throw new \RuntimeException("noneDB: the commit of a write to database '{$dbname}' failed and its state record could not be written again: the outcome is unknown, read the state again", \noneDB::OUTCOME_UNKNOWN, $e);
             }
         }
+        $pastCuts = $this->checkpoints->linesPastCuts($dbname, $scope['marks']); // read while they are there
         $done = true;
         try {
             foreach ($scope['derived'] as $file => $unused) {
@@ -325,7 +330,7 @@ final class RollbackScope
         // What the process holds of the segments the write touched may describe what was cut back (all of it, when the
         // undo did not finish: the database is pending, and when work that replaces files ran in the scope)
         $written = $done && !isset($scope['ran']) ? $this->cache->segmentsOf($dbname, array_keys($scope['marks'])) : null;
-        $this->cache->invalidateWrittenSegments($dbname, $written);
+        $this->checkpoints->dropUndone($dbname, $written, $scope['marks'], $pastCuts);
         $this->locks->dropElsewhere($dbname, $path); // ... and other instances of the process may hold what was cut back
         if ($done) {
             try {

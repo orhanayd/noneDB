@@ -328,8 +328,8 @@ class CacheCoherenceTest extends RegressionTestCase
         $this->assertSame([], CacheCoherence::check($lock));
     }
 
-    /** @test The small things a process remembers about files: a size, whether a file exists */
-    public function aCachedSizeOrFileCheckThatIsWrongIsFound(): void
+    /** @test The small things a process remembers about files: a size */
+    public function aCachedSizeThatIsWrongIsFound(): void
     {
         $db = $this->populated(['shardingEnabled' => true, 'shardSize' => 3]);
         $lock = $this->dbPath('t', 'lock');
@@ -339,13 +339,6 @@ class CacheCoherenceTest extends RegressionTestCase
         Testing::set('staticDataSizes', [$data => 1] + $sizes);
         $this->assertFinding('the cached size of s0.jsonl is 1, the file has ' . filesize($data) . ' bytes', CacheCoherence::check($lock));
         Testing::set('staticDataSizes', $sizes);
-        $exists = Testing::get('staticFileExistsCache');
-        Testing::set('staticFileExistsCache', [$data => false] + $exists);
-        $this->assertFinding(
-            'the cached answer for ' . substr($data, strlen($this->dbPath('t', 'home'))) . ' is missing, the opposite of the disk',
-            CacheCoherence::check($lock)
-        );
-        Testing::set('staticFileExistsCache', $exists);
         $this->assertSame([], CacheCoherence::check($lock));
     }
 
@@ -723,7 +716,7 @@ class CacheCoherenceTest extends RegressionTestCase
                 }
                 $held = [];
                 foreach (['staticIndexCache', 'staticVerifiedIndexes', 'staticFieldIndexCache', 'staticMetaCache', 'staticGenerationFiles',
-                          'staticDataSizes', 'staticDataEpochs', 'staticFileExistsCache', 'staticGlobalSkip', 'staticSegWrites', 'staticGenerations',
+                          'staticDataSizes', 'staticDataEpochs', 'staticGlobalSkip', 'staticSegWrites', 'staticGenerations',
                           'secondaryChecked', 'tailCache', 'cacheTouch', 'cacheTick', 'metrics', 'lockRegistry', 'sessionCounter'] as $name) {
                     $held[$name] = Testing::get($name);
                 }

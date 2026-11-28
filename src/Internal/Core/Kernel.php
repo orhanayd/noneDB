@@ -284,25 +284,26 @@ final class Kernel
      */
     private function linkCaches(): void
     {
+        $rt = $this->rt;
         // Link instance caches to static caches for cross-instance sharing
-        if ($this->rt->staticCacheEnabled) {
-            $this->indexCache = &$this->rt->staticIndexCache;
-            $this->verifiedIndexes = &$this->rt->staticVerifiedIndexes;
-            $this->generationFiles = &$this->rt->staticGenerationFiles;
-            $this->metaCache = &$this->rt->staticMetaCache;
-            $this->hashCache = &$this->rt->staticHashCache;
-            $this->fieldIndexCache = &$this->rt->staticFieldIndexCache;
-            $this->spatialIndexCache = &$this->rt->staticSpatialIndexCache;
-            $this->globalSpatialIndexCache = &$this->rt->staticGlobalSpatialIndexCache;
-            $this->generations = &$this->rt->staticGenerations;
-            $this->writableIndexes = &$this->rt->staticWritableIndexes;
-            $this->dataSizes = &$this->rt->staticDataSizes;
-            $this->globalSkip = &$this->rt->staticGlobalSkip;
-            $this->segWrites = &$this->rt->staticSegWrites;
-            $this->dataEpochs = &$this->rt->staticDataEpochs;
-            $this->shardFilesUpTo = &$this->rt->staticShardFilesUpTo;
-            $this->currentGenerations = &$this->rt->staticCurrentGenerations;
-            $this->formatRecords = &$this->rt->staticFormatRecords;
+        if ($rt->staticCacheEnabled) {
+            $this->indexCache = &$rt->staticIndexCache;
+            $this->verifiedIndexes = &$rt->staticVerifiedIndexes;
+            $this->generationFiles = &$rt->staticGenerationFiles;
+            $this->metaCache = &$rt->staticMetaCache;
+            $this->hashCache = &$rt->staticHashCache;
+            $this->fieldIndexCache = &$rt->staticFieldIndexCache;
+            $this->spatialIndexCache = &$rt->staticSpatialIndexCache;
+            $this->globalSpatialIndexCache = &$rt->staticGlobalSpatialIndexCache;
+            $this->generations = &$rt->staticGenerations;
+            $this->writableIndexes = &$rt->staticWritableIndexes;
+            $this->dataSizes = &$rt->staticDataSizes;
+            $this->globalSkip = &$rt->staticGlobalSkip;
+            $this->segWrites = &$rt->staticSegWrites;
+            $this->dataEpochs = &$rt->staticDataEpochs;
+            $this->shardFilesUpTo = &$rt->staticShardFilesUpTo;
+            $this->currentGenerations = &$rt->staticCurrentGenerations;
+            $this->formatRecords = &$rt->staticFormatRecords;
             $this->linked = array_fill_keys(['indexCache', 'verifiedIndexes', 'generationFiles', 'metaCache', 'hashCache', 'fieldIndexCache', 'spatialIndexCache', 'globalSpatialIndexCache', 'generations', 'writableIndexes', 'dataSizes', 'globalSkip', 'segWrites', 'dataEpochs', 'shardFilesUpTo', 'currentGenerations', 'formatRecords'], true);
         }
     }

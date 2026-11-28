@@ -51,8 +51,9 @@ final class Crud
      */
     public function bind(): void
     {
-        $this->autoCreateDB = &$this->k->autoCreateDB;
-        $this->bufferEnabled = &$this->k->bufferEnabled;
+        $k = $this->k;
+        $this->autoCreateDB = &$k->autoCreateDB;
+        $this->bufferEnabled = &$k->bufferEnabled;
         $this->txn = &$this->rt->txn;
     }
 

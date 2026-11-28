@@ -43,8 +43,9 @@ final class Writer
      */
     public function bind(): void
     {
-        $this->autoCreateDB = &$this->k->autoCreateDB;
-        $this->shardingEnabled = &$this->k->shardingEnabled;
+        $k = $this->k;
+        $this->autoCreateDB = &$k->autoCreateDB;
+        $this->shardingEnabled = &$k->shardingEnabled;
     }
 
     /**

@@ -239,8 +239,8 @@ guards the database.
   directory) is harmless at any time (on Windows a file a process keeps open can't be removed: stop the processes
   first): a process that finds its handle's inode gone opens the new file; until then
   it and the others don't order each other, which costs fairness, never correctness.
-- A process without `writerPriority`, and noneDB 4.0.0, never looks at the directory: every process of a store
-  should use the same setting (CONFIGURATION.md).
+- A process without `writerPriority`, and noneDB 4.0.0, never looks at the directory: the order holds only among the
+  processes that have the setting, so every process that opens the store must have it (CONFIGURATION.md).
 
 ### 4.3 CURRENT
 

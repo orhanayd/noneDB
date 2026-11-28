@@ -6,7 +6,7 @@ use noneDB\Tests\RegressionTestCase;
 
 /**
  * Storage and durability checked against the specification: docs/STORAGE_FORMAT.md (data files 6.1,
- * compaction 6.2, checkpoints 6.4, recovery files 7), docs/DURABILITY.md, CLAUDE.md ("Rollback scope"),
+ * compaction 6.2, checkpoints 6.4, recovery files 7), docs/DURABILITY.md (§2, one rollback scope per outermost write),
  * docs/API.md (CRUD, compact(), convertToSharded(), getRecoveryLog()) and docs/CONFIGURATION.md ("Durability",
  * "Recovery log and quarantine", "Compaction Settings", "Write Buffer").
  *
@@ -747,7 +747,8 @@ class SpecStorageTest extends RegressionTestCase
      */
     public function linesThatAreNeitherRecordsNorTombstonesAreNeverApplied(): void
     {
-        $db = $this->db(['shardingEnabled' => false]);
+        // room for its caches whatever the runner holds (a key index loaded again replays and logs the lines again)
+        $db = $this->db(['shardingEnabled' => false, 'cacheMemoryLimit' => 0]);
         $db->insert('nl', [['v' => 'zero'], ['v' => 'one']]);
         $bad = [
             '{"v":"no key"}',
@@ -760,7 +761,7 @@ class SpecStorageTest extends RegressionTestCase
         ];
         file_put_contents($this->dataFile('nl'), implode("\n", $bad) . "\n", FILE_APPEND);
         \noneDB::clearStaticCache();
-        $db = $this->db(['shardingEnabled' => false]);
+        $db = $this->db(['shardingEnabled' => false, 'cacheMemoryLimit' => 0]);
         $this->assertSame([['v' => 'zero', 'key' => 0], ['v' => 'one', 'key' => 1]], $db->find('nl', 0));
         $index = $this->memIndex($db, 'nl');
         $this->assertSame(count($bad), $index['d'], 'each damaged line is garbage');
@@ -775,13 +776,13 @@ class SpecStorageTest extends RegressionTestCase
         );
 
         // Shards: a line whose key belongs to another shard (key K lives in shard intdiv(K, shardSize))
-        $db = $this->db(['shardSize' => 5]);
+        $db = $this->db(['shardSize' => 5, 'cacheMemoryLimit' => 0]);
         $db->insert('nls', array_map(function ($n) {
             return ['n' => $n];
         }, range(0, 6)));
         file_put_contents($this->dataFile('nls', 1), '{"n":"intruder","key":2}' . "\n", FILE_APPEND);
         \noneDB::clearStaticCache();
-        $db = $this->db(['shardSize' => 5]);
+        $db = $this->db(['shardSize' => 5, 'cacheMemoryLimit' => 0]);
         $this->assertSame([['n' => 2, 'key' => 2]], $db->find('nls', ['key' => 2]));
         $this->assertSame(range(0, 6), array_column($db->find('nls', 0), 'n'));
         $this->assertSame(1, $this->memIndex($db, 'nls', 1)['d']);

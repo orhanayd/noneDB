@@ -44,8 +44,9 @@ final class Planner
      */
     public function bind(): void
     {
-        $this->autoCreateDB = &$this->k->autoCreateDB;
-        $this->fieldIndexEnabled = &$this->k->fieldIndexEnabled;
+        $k = $this->k;
+        $this->autoCreateDB = &$k->autoCreateDB;
+        $this->fieldIndexEnabled = &$k->fieldIndexEnabled;
         $this->noWrites = &$this->rt->noWrites;
     }
 

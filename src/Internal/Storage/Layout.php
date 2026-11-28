@@ -54,19 +54,21 @@ final class Layout
      */
     public function bind(): void
     {
-        $this->currentGenerations = &$this->k->currentGenerations;
-        $this->dbDir = &$this->k->dbDir;
-        $this->dbHomes = &$this->k->dbHomes;
-        $this->durable = &$this->k->durable;
-        $this->formatRecords = &$this->k->formatRecords;
-        $this->genPaths = &$this->k->genPaths;
-        $this->lockPaths = &$this->k->lockPaths;
-        $this->shardSize = &$this->k->shardSize;
-        $this->directoryListings = &$this->rt->directoryListings; // @test
-        $this->lockRegistry = &$this->rt->lockRegistry;
-        $this->noWrites = &$this->rt->noWrites;
-        $this->staticCacheEnabled = &$this->rt->staticCacheEnabled;
-        $this->staticSanitizeCache = &$this->rt->staticSanitizeCache;
+        $k = $this->k;
+        $rt = $this->rt;
+        $this->currentGenerations = &$k->currentGenerations;
+        $this->dbDir = &$k->dbDir;
+        $this->dbHomes = &$k->dbHomes;
+        $this->durable = &$k->durable;
+        $this->formatRecords = &$k->formatRecords;
+        $this->genPaths = &$k->genPaths;
+        $this->lockPaths = &$k->lockPaths;
+        $this->shardSize = &$k->shardSize;
+        $this->directoryListings = &$rt->directoryListings; // @test
+        $this->lockRegistry = &$rt->lockRegistry;
+        $this->noWrites = &$rt->noWrites;
+        $this->staticCacheEnabled = &$rt->staticCacheEnabled;
+        $this->staticSanitizeCache = &$rt->staticSanitizeCache;
     }
 
     /**

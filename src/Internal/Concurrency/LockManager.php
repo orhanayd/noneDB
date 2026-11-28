@@ -83,54 +83,56 @@ final class LockManager
      */
     public function bind(): void
     {
-        $this->dataEpochs = &$this->k->dataEpochs;
-        $this->dataSizes = &$this->k->dataSizes;
-        $this->dbDir = &$this->k->dbDir;
-        $this->fieldIndexCache = &$this->k->fieldIndexCache;
-        $this->formatRecords = &$this->k->formatRecords;
-        $this->durable = &$this->k->durable;
-        $this->generations = &$this->k->generations;
-        if (empty($this->k->linked)) {
+        $k = $this->k;
+        $rt = $this->rt;
+        $this->dataEpochs = &$k->dataEpochs;
+        $this->dataSizes = &$k->dataSizes;
+        $this->dbDir = &$k->dbDir;
+        $this->fieldIndexCache = &$k->fieldIndexCache;
+        $this->formatRecords = &$k->formatRecords;
+        $this->durable = &$k->durable;
+        $this->generations = &$k->generations;
+        if (empty($k->linked)) {
             $this->ownCaches = true; // made while the static cache was off: nothing is shared
-            $this->rt->ownCacheLocks++;
+            $rt->ownCacheLocks++;
         } else {
             // Shares the process's caches: it compares when it enters a session only while an instance with caches of
             // its own lives (their number)
-            $this->ownCaches = &$this->rt->ownCacheLocks;
+            $this->ownCaches = &$rt->ownCacheLocks;
         }
-        $this->globalSkip = &$this->k->globalSkip;
-        $this->globalSpatialIndexCache = &$this->k->globalSpatialIndexCache;
-        $this->lockPaths = &$this->k->lockPaths;
-        $this->lockRetryDelay = &$this->k->lockRetryDelay;
-        $this->lockTimeout = &$this->k->lockTimeout;
-        $this->segWrites = &$this->k->segWrites;
-        $this->cacheGrew = &$this->rt->cacheGrew;
-        $this->decodeDue = &$this->rt->decodeDue;
-        $this->lockHandles = &$this->rt->lockHandles;
-        $this->writerPriority = &$this->k->writerPriority;
+        $this->globalSkip = &$k->globalSkip;
+        $this->globalSpatialIndexCache = &$k->globalSpatialIndexCache;
+        $this->lockPaths = &$k->lockPaths;
+        $this->lockRetryDelay = &$k->lockRetryDelay;
+        $this->lockTimeout = &$k->lockTimeout;
+        $this->segWrites = &$k->segWrites;
+        $this->cacheGrew = &$rt->cacheGrew;
+        $this->decodeDue = &$rt->decodeDue;
+        $this->lockHandles = &$rt->lockHandles;
+        $this->writerPriority = &$k->writerPriority;
         if ($this->writerPriority) {
             // lockFile() finds no kept handle where it looks first: it takes the turnstile with every LOCK (§4.2.2)
             $this->keptHandles = [];
-            $this->turnstiles = &$this->rt->turnstiles;
+            $this->turnstiles = &$rt->turnstiles;
         } else {
-            $this->keptHandles = &$this->rt->lockHandles;
+            $this->keptHandles = &$rt->lockHandles;
         }
-        $this->lockRegistry = &$this->rt->lockRegistry;
-        $this->maintenanceDepth = &$this->rt->maintenanceDepth;
-        $this->metrics = &$this->rt->metrics;
-        $this->multiLock = &$this->rt->multiLock;
-        $this->txn = &$this->rt->txn;
-        $this->noWrites = &$this->rt->noWrites;
-        $this->parsedLockStates = &$this->rt->parsedLockStates;
-        $this->secondaryChecked = &$this->rt->secondaryChecked;
-        $this->sessionCounter = &$this->rt->sessionCounter;
-        $this->sessionLimit = &$this->rt->sessionLimit;
-        $this->sessionNear = &$this->rt->sessionNear;
-        $this->staticCacheEnabled = &$this->rt->staticCacheEnabled;
-        $this->storeLocks = &$this->rt->storeLocks;
-        $this->storeState = &$this->rt->storeState;
-        $this->unlockedLooks = &$this->rt->unlockedLooks;
-        $this->tailCache = &$this->rt->tailCache;
+        $this->lockRegistry = &$rt->lockRegistry;
+        $this->maintenanceDepth = &$rt->maintenanceDepth;
+        $this->metrics = &$rt->metrics;
+        $this->multiLock = &$rt->multiLock;
+        $this->txn = &$rt->txn;
+        $this->noWrites = &$rt->noWrites;
+        $this->parsedLockStates = &$rt->parsedLockStates;
+        $this->secondaryChecked = &$rt->secondaryChecked;
+        $this->sessionCounter = &$rt->sessionCounter;
+        $this->sessionLimit = &$rt->sessionLimit;
+        $this->sessionNear = &$rt->sessionNear;
+        $this->staticCacheEnabled = &$rt->staticCacheEnabled;
+        $this->storeLocks = &$rt->storeLocks;
+        $this->storeState = &$rt->storeState;
+        $this->unlockedLooks = &$rt->unlockedLooks;
+        $this->tailCache = &$rt->tailCache;
     }
 
     /**

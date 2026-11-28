@@ -4,12 +4,12 @@
 
 namespace noneDB\Internal\Durability;
 
-use function array_reverse, basename, bin2hex, chmod, clearstatcache, dirname, fclose, fflush, file_exists, file_get_contents,
-file_put_contents, fopen, fseek, ftell, ftruncate, fwrite, ini_get, ini_set, is_dir, is_file, is_link, is_string,
-json_decode, json_encode, json_last_error, json_last_error_msg, mkdir, random_bytes, rmdir, rtrim, strlen,
+use function array_reverse, basename, bin2hex, chmod, clearstatcache, dirname, fclose, fflush, file_exists,
+file_put_contents, fopen, fseek, ftell, ftruncate, fwrite, ini_get, ini_set, is_dir, is_link, is_string,
+json_encode, json_last_error_msg, mkdir, random_bytes, rmdir, rtrim, strlen,
 microtime, substr, touch, unlink;
 
-use const JSON_ERROR_NONE, JSON_PRESERVE_ZERO_FRACTION, JSON_PRETTY_PRINT, JSON_THROW_ON_ERROR,
+use const JSON_PRESERVE_ZERO_FRACTION, JSON_PRETTY_PRINT, JSON_THROW_ON_ERROR,
 JSON_UNESCAPED_SLASHES, JSON_UNESCAPED_UNICODE, SEEK_END;
 
 /**
@@ -50,15 +50,17 @@ final class FileIO
      */
     public function bind(): void
     {
-        $this->appendMismatch = &$this->k->appendMismatch;
-        $this->directoryPermissions = &$this->k->directoryPermissions;
-        $this->durable = &$this->k->durable;
-        $this->filePermissions = &$this->k->filePermissions;
-        $this->exactFloats = &$this->rt->exactFloats;
-        $this->metrics = &$this->rt->metrics;
-        $this->faultHook = &$this->rt->faultHook; // @test
-        $this->flushFn = &$this->rt->flushFn; // @test
-        $this->writeFn = &$this->rt->writeFn; // @test
+        $k = $this->k;
+        $rt = $this->rt;
+        $this->appendMismatch = &$k->appendMismatch;
+        $this->directoryPermissions = &$k->directoryPermissions;
+        $this->durable = &$k->durable;
+        $this->filePermissions = &$k->filePermissions;
+        $this->exactFloats = &$rt->exactFloats;
+        $this->metrics = &$rt->metrics;
+        $this->faultHook = &$rt->faultHook; // @test
+        $this->flushFn = &$rt->flushFn; // @test
+        $this->writeFn = &$rt->writeFn; // @test
     }
 
     /**
@@ -510,30 +512,6 @@ final class FileIO
         if ($cause !== null) {
             throw $cause;
         }
-    }
-
-    /**
-     * Read and decode a JSON file
-     *
-     * @param string $path File path
-     * @param mixed $default Value returned when the file doesn't exist or is empty
-     * @return mixed Decoded data, $default, or null when the file is corrupt
-     */
-    public function atomicRead($path, $default = null)
-    {
-        clearstatcache(true, $path);
-        if (!is_file($path)) {
-            return $default;
-        }
-        $content = @file_get_contents($path);
-        if ($content === false || $content === '') {
-            return $default;
-        }
-        $data = json_decode($content, true);
-        if ($data === null && json_last_error() !== JSON_ERROR_NONE) {
-            return null; // corrupted
-        }
-        return $data !== null ? $data : $default;
     }
 
     /**

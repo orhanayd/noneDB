@@ -50,14 +50,16 @@ final class StoreRecord
      */
     public function bind(): void
     {
-        $this->dbDir = &$this->k->dbDir;
-        $this->hashCache = &$this->k->hashCache;
-        $this->directoryListings = &$this->rt->directoryListings; // @test
-        $this->maintenanceDepth = &$this->rt->maintenanceDepth;
-        $this->metrics = &$this->rt->metrics;
-        $this->noWrites = &$this->rt->noWrites;
-        $this->storeLocks = &$this->rt->storeLocks;
-        $this->storeState = &$this->rt->storeState;
+        $k = $this->k;
+        $rt = $this->rt;
+        $this->dbDir = &$k->dbDir;
+        $this->hashCache = &$k->hashCache;
+        $this->directoryListings = &$rt->directoryListings; // @test
+        $this->maintenanceDepth = &$rt->maintenanceDepth;
+        $this->metrics = &$rt->metrics;
+        $this->noWrites = &$rt->noWrites;
+        $this->storeLocks = &$rt->storeLocks;
+        $this->storeState = &$rt->storeState;
     }
 
     /**

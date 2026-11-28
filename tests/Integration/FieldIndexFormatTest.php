@@ -431,7 +431,8 @@ class FieldIndexFormatTest extends RegressionTestCase
      */
     public function anUpdateThatMeetsADamagedRowMakesTheFileAgain(): void
     {
-        $config = ['shardSize' => 100, 'autoCompactThreshold' => 1000]; // no compaction: it would replace shard 1's data
+        // no compaction: it would replace shard 1's data; room for its caches whatever the runner holds
+        $config = ['shardSize' => 100, 'autoCompactThreshold' => 1000, 'cacheMemoryLimit' => 0];
         $db = $this->db($config);
         $db->insert('ud', array_map(function ($n) {
             return ['g' => 'g' . ($n % 7)];
@@ -468,7 +469,8 @@ class FieldIndexFormatTest extends RegressionTestCase
     {
         foreach (['1-byte rows' => [3, 8], '2-byte rows' => [12, 16], '4-byte rows' => [20, 32]] as $label => [$shards, $width]) {
             $this->cleanTestDirectory();
-            $config = ['shardSize' => 100, 'autoCompactThreshold' => 1000]; // no compaction: it would replace shard 1's data
+            // no compaction: it would replace shard 1's data; room for its caches whatever the runner holds
+            $config = ['shardSize' => 100, 'autoCompactThreshold' => 1000, 'cacheMemoryLimit' => 0];
             $db = $this->db($config);
             $db->insert('uc', array_map(function ($n) {
                 return ['g' => 'g' . ($n % 7) . '-' . intdiv($n, 100)];
@@ -517,7 +519,8 @@ class FieldIndexFormatTest extends RegressionTestCase
         $this->withoutCacheCheck('puts a field index with a value no record has in place, to see that its body is not taken for the process\'s own');
         foreach (['single layout' => ['shardingEnabled' => false], 'sharded' => ['shardSize' => 500]] as $label => $config) {
             $this->cleanTestDirectory();
-            $config += ['autoCompactThreshold' => 1000]; // no compaction: it would make every index again
+            // no compaction: it would make every index again; room for its caches whatever the runner holds
+            $config += ['autoCompactThreshold' => 1000, 'cacheMemoryLimit' => 0];
             $sharded = isset($config['shardSize']);
             $db = $this->db($config);
             $db->insert('cb', array_map(function ($n) {

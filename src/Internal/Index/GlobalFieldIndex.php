@@ -65,26 +65,28 @@ final class GlobalFieldIndex
      */
     public function bind(): void
     {
-        $this->dataEpochs = &$this->k->dataEpochs;
-        $this->dataSizes = &$this->k->dataSizes;
-        $this->fieldIndexCache = &$this->k->fieldIndexCache;
-        $this->fieldIndexEnabled = &$this->k->fieldIndexEnabled;
-        $this->globalSkip = &$this->k->globalSkip;
-        $this->globalSpatialIndexCache = &$this->k->globalSpatialIndexCache;
-        $this->indexCache = &$this->k->indexCache;
-        $this->segWrites = &$this->k->segWrites;
-        $this->verifiedIndexes = &$this->k->verifiedIndexes;
-        $this->cacheGrew = &$this->rt->cacheGrew;
-        $this->sessionCounter = &$this->rt->sessionCounter;
-        $this->cacheTick = &$this->rt->cacheTick;
-        $this->cacheTouch = &$this->rt->cacheTouch;
-        $this->indexStats = &$this->rt->indexStats; // @test
-        $this->indexTokens = &$this->rt->indexTokens;
-        $this->lockRegistry = &$this->rt->lockRegistry;
-        $this->metrics = &$this->rt->metrics;
-        $this->multiLock = &$this->rt->multiLock;
-        $this->noWrites = &$this->rt->noWrites;
-        $this->secondaryChecked = &$this->rt->secondaryChecked;
+        $k = $this->k;
+        $rt = $this->rt;
+        $this->dataEpochs = &$k->dataEpochs;
+        $this->dataSizes = &$k->dataSizes;
+        $this->fieldIndexCache = &$k->fieldIndexCache;
+        $this->fieldIndexEnabled = &$k->fieldIndexEnabled;
+        $this->globalSkip = &$k->globalSkip;
+        $this->globalSpatialIndexCache = &$k->globalSpatialIndexCache;
+        $this->indexCache = &$k->indexCache;
+        $this->segWrites = &$k->segWrites;
+        $this->verifiedIndexes = &$k->verifiedIndexes;
+        $this->cacheGrew = &$rt->cacheGrew;
+        $this->sessionCounter = &$rt->sessionCounter;
+        $this->cacheTick = &$rt->cacheTick;
+        $this->cacheTouch = &$rt->cacheTouch;
+        $this->indexStats = &$rt->indexStats; // @test
+        $this->indexTokens = &$rt->indexTokens;
+        $this->lockRegistry = &$rt->lockRegistry;
+        $this->metrics = &$rt->metrics;
+        $this->multiLock = &$rt->multiLock;
+        $this->noWrites = &$rt->noWrites;
+        $this->secondaryChecked = &$rt->secondaryChecked;
     }
 
     /**

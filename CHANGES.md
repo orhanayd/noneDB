@@ -152,8 +152,21 @@ take turns on the same files in `tests/Differential/Release40CompatibilityTest.p
   nonstop readers of 3 000 records in 30 shards, 15 seconds: 1 write committed and 11 timed out without it, 1 778
   committed and none timed out with it.
   A turnstile per database, an empty file in `.nonedb-maintenance/turnstile/` (STORAGE_FORMAT.md §4.2.2), costs two
-  more `flock()` calls per operation while the setting is on; off, nothing of it runs. Every process of a store should
-  use the same value (CONFIGURATION.md "Writer priority"). noneDB 4.0.0 never looks at the files.
+  more `flock()` calls per operation while the setting is on (about 7 µs: a warm read of one record by key 20–30 %
+  slower); off, nothing of it runs. **Every process that opens the store must use the same value** (web workers, CLI
+  scripts, cron and queue workers): readers without it pass a waiting writer, and writers starve again (4 writers with
+  it, 8 readers without it: 5 writes committed in 11 seconds, 8 timed out). noneDB 4.0.0 never looks at the files.
+
+### Performance (docs/PERFORMANCE.md §9)
+
+- Measured against the released 4.0.0 with the statistical performance gate, two runs of its 66 workloads on a quiet
+  machine: 42 verified improvements, 21 without a verified change, no time regression. One finding: reading every record
+  of 10,000 is 0.3–0.5 % slower. Two memory verdicts come from a 64 KiB step of PHP's own memory at the gate's starting
+  point; the operations hold 592 and 1,040 bytes more.
+- The default settings execute fewer PHP instructions per operation than 4.0.0: 10 % fewer for a find by key, 9 % for
+  an insert, 7 % for a delete, 2 % for an update.
+- In durable mode a `bulkWrite()` or `transaction()` syncs `2F + 1` times for one database however many entries it has:
+  1,200 updates in one call took 17 ms where 1,200 single updates took 289 ms (Linux, a container's virtual disk).
 
 ### Fixes
 
@@ -179,12 +192,29 @@ take turns on the same files in `tests/Differential/Release40CompatibilityTest.p
   field indexes of the other shards stay. With 10 shards (`tests/Integration/RollbackCostTest.php`), the key indexes
   the undo and the reads after it looked at (a transaction) or loaded again (the others): a transaction that changed
   one record and threw 10 before, 1 now;
-  a `bulkWrite()` refused after its first entry 12 before, 1 now; an update refused at its second shard 20 before, 2
-  at most now; a transaction whose insert made a new shard 13 before, 1 at most now. An undo of one changed record
+  a `bulkWrite()` refused after its first entry 12 before, 1 then and none now that the written shard's key index is
+  kept too (the next entry); an update refused at its second shard 20 before, 2 at most now; a transaction whose
+  insert made a new shard 13 before, 1 at most now. An undo of one changed record
   with 200 shards of 100 records took 47–61 ms before and 5 ms now, with 800 shards 232–252 ms before and 11 ms now,
   on a machine busy with other work, where a commit took about 1 ms (`build/evidence/V4.1/rollback-cost/`). A write
   that wrote to the buffer, or in which a flush, a compaction or the switch to shards ran, still forgets everything
   when it fails.
+- **A rollback in the single layout cost more the larger the database.** The undo of a transaction or of a write
+  refused after it wrote dropped the key index of the segment it wrote, in the single layout the database's only one
+  (in the sharded layout the shards it wrote), and the next reads loaded it again and decoded it. The undo now keeps that index when the checkpoint on disk is the
+  one it was made from (the bytes it covers) and ends at or before the cut, as a checkpoint of committed lines does: a
+  body stays and the lines after the checkpoint are replayed on it; decoded arrays get back the entries of the keys
+  the write touched, from the lines between the checkpoint and the cut and from the blocks of the checkpoint they are
+  in (each block's crc checked), and are not decoded again. With 80 000 records
+  (`build/evidence/V4.1/rollback-single/`, a machine busy with other work): the undo of a transaction 0.9–1.1 ms, the
+  first read after it 0.6 ms and the next 0.1 ms, against 1.0–1.1, 5.5–6.3 and 71–79 ms before (a read after another
+  process changed one record: 0.4 ms); a commit runs none of the new code (0.4–0.7 ms in both). A key index held as a
+  body is always kept that way (its lines are replayed). A decoded one is still dropped and loaded again when the lines
+  past the cuts of all the files the undo cuts are more than 1 MiB together (the undo reads no more, so an undo of a
+  write over many shards needs no more memory than before), when the lines between its checkpoint and the cut are
+  more than 1 MiB or one of them is damaged, when the checkpoint has the sparse layout (most keys deleted) or a block of
+  it doesn't check, and in every case when the checkpoint is not there or not the index's (another process wrote one
+  since). Whatever goes wrong while the undo reads those lines, it drops the indexes and undoes the write all the same.
 - **A rolled-back write could leave an index of its lines behind.** A write of several steps (`bulkWrite()`, a
   write by filter over several shards) that built an index or wrote a checkpoint after its first append, and was
   then rolled back, left that file in place. A global field index made that way went on being used: a lookup
@@ -303,6 +333,13 @@ take turns on the same files in `tests/Differential/Release40CompatibilityTest.p
   `memory_limit` of at least `12M`** without opcache, the small query included; with opcache, the process that
   compiles the file needs `20M` (was `22M`). OPERATIONS.md §10. The public classes keep their doc comments; the
   test build and `src/` keep every comment, and `noneDB-migrate.php` is built the same way.
+- **Deleting many records that share one value of an indexed field was slow** (in 4.0.0 too). An index that follows
+  the data took each removed key out of its bucket's list by a search and a copy of the whole list, so k keys out of
+  a bucket of n cost k × n: a delete of 10 000 of 60 000 records with one value took 6.3 s (4.0.0: 27–31 s on a
+  busier machine), against 0.1 s when the values differ. Updates that move keys out of a bucket and a TTL purge of
+  records that expire together paid the same. The replay now notes the keys that leave a bucket and takes them out of
+  each list once when it ends (n + k): the same delete takes 0.1–0.5 s, no more than when the values differ in the
+  same runs (`build/evidence/V4.1/bucket-delete/`). The index files are the same (ARCHITECTURE.md "Tails").
 ### Storage format and durability
 
 - A switch to shards writes each shard's checkpoint with the counters of the shard's own lines (`n` was the shard
@@ -328,14 +365,11 @@ take turns on the same files in `tests/Differential/Release40CompatibilityTest.p
 
 ### Known issues
 
-- **A rollback in the single layout costs more the larger the database.** The undo of a transaction or of a write
-  refused after it wrote drops the key index of the one data file, and the next reads load it again and decode it:
-  52–66 ms with 80 000 records, against an undo of 1.2 ms, on a busy machine
-  (`build/evidence/V4.1/rollback-cost/bench.txt`). In the sharded layout only the shards the write touched are
-  loaded again, but the undo still goes through the shard list once; a plain write (not a transaction or a
-  `bulkWrite()`) that fails with an I/O error leaves its shards to the next session, which counts every shard again.
-- **Deleting many records that share one value of an indexed field is slow** (in 4.0.0 too): 10 000 of 60 000
-  records with the same value take about 13 s, against 0.2 s when the values differ.
+- **A rollback still loads some indexes again.** After the undo of a write that wrote, the field and spatial indexes
+  of the segments it appended to are loaded again at their next use, and so is the key index in the cases named in
+  Fixes ("A rollback in the single layout cost more the larger the database"). In the sharded layout the undo still
+  goes through the shard list once; a plain write (not a transaction or a `bulkWrite()`) that fails with an I/O error
+  leaves its shards to the next session, which counts every shard again.
 
 ### Not in this release
 

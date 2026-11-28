@@ -4,9 +4,8 @@
 
 namespace noneDB\Internal\Cache;
 
-use function array_fill_keys, array_keys, clearstatcache, count, fclose, file_exists, gc_mem_caches, hash_hmac, ini_get,
-intdiv, is_array, max, memory_get_peak_usage, memory_get_usage, min, preg_match, strlen, strncmp, strrpos,
-strtolower, substr, trim, usort;
+use function array_fill_keys, array_keys, count, fclose, gc_mem_caches, hash_hmac, ini_get, intdiv, is_array, max,
+memory_get_peak_usage, memory_get_usage, min, preg_match, strlen, strncmp, strrpos, strtolower, substr, trim, usort;
 
 use const PHP_INT_MAX;
 
@@ -47,7 +46,6 @@ final class CacheManager
     private $metrics;
     private $secondaryChecked;
     private $staticCacheEnabled;
-    private $staticFileExistsCache;
     private $staticVerifiedIndexes;
     private $staticWritableIndexes;
     private $tailCache;
@@ -68,37 +66,38 @@ final class CacheManager
      */
     public function bind(): void
     {
-        $this->dataEpochs = &$this->k->dataEpochs;
-        $this->dataSizes = &$this->k->dataSizes;
-        $this->fieldIndexCache = &$this->k->fieldIndexCache;
-        $this->globalSkip = &$this->k->globalSkip;
-        $this->generationFiles = &$this->k->generationFiles;
-        $this->globalSpatialIndexCache = &$this->k->globalSpatialIndexCache;
-        $this->indexCache = &$this->k->indexCache;
-        $this->keyFingerprint = &$this->k->keyFingerprint;
-        $this->metaCache = &$this->k->metaCache;
-        $this->segWrites = &$this->k->segWrites;
-        $this->shardFilesUpTo = &$this->k->shardFilesUpTo;
-        $this->spatialIndexCache = &$this->k->spatialIndexCache;
-        $this->verifiedIndexes = &$this->k->verifiedIndexes;
-        $this->bufferCounts = &$this->rt->bufferCounts;
-        $this->bufferEnds = &$this->rt->bufferEnds;
-        $this->cacheGrew = &$this->rt->cacheGrew;
-        $this->cacheTouch = &$this->rt->cacheTouch;
-        $this->decodeDue = &$this->rt->decodeDue;
-        $this->uncheckpointed = &$this->rt->uncheckpointed;
-        $this->writableIndexes = &$this->k->writableIndexes;
-        $this->sessionLimit = &$this->rt->sessionLimit;
-        $this->sessionNear = &$this->rt->sessionNear;
-        $this->indexStats = &$this->rt->indexStats; // @test
-        $this->lockRegistry = &$this->rt->lockRegistry;
-        $this->metrics = &$this->rt->metrics;
-        $this->secondaryChecked = &$this->rt->secondaryChecked;
-        $this->staticCacheEnabled = &$this->rt->staticCacheEnabled;
-        $this->staticFileExistsCache = &$this->rt->staticFileExistsCache;
-        $this->staticVerifiedIndexes = &$this->rt->staticVerifiedIndexes;
-        $this->staticWritableIndexes = &$this->rt->staticWritableIndexes;
-        $this->tailCache = &$this->rt->tailCache;
+        $k = $this->k;
+        $rt = $this->rt;
+        $this->dataEpochs = &$k->dataEpochs;
+        $this->dataSizes = &$k->dataSizes;
+        $this->fieldIndexCache = &$k->fieldIndexCache;
+        $this->globalSkip = &$k->globalSkip;
+        $this->generationFiles = &$k->generationFiles;
+        $this->globalSpatialIndexCache = &$k->globalSpatialIndexCache;
+        $this->indexCache = &$k->indexCache;
+        $this->keyFingerprint = &$k->keyFingerprint;
+        $this->metaCache = &$k->metaCache;
+        $this->segWrites = &$k->segWrites;
+        $this->shardFilesUpTo = &$k->shardFilesUpTo;
+        $this->spatialIndexCache = &$k->spatialIndexCache;
+        $this->verifiedIndexes = &$k->verifiedIndexes;
+        $this->bufferCounts = &$rt->bufferCounts;
+        $this->bufferEnds = &$rt->bufferEnds;
+        $this->cacheGrew = &$rt->cacheGrew;
+        $this->cacheTouch = &$rt->cacheTouch;
+        $this->decodeDue = &$rt->decodeDue;
+        $this->uncheckpointed = &$rt->uncheckpointed;
+        $this->writableIndexes = &$k->writableIndexes;
+        $this->sessionLimit = &$rt->sessionLimit;
+        $this->sessionNear = &$rt->sessionNear;
+        $this->indexStats = &$rt->indexStats; // @test
+        $this->lockRegistry = &$rt->lockRegistry;
+        $this->metrics = &$rt->metrics;
+        $this->secondaryChecked = &$rt->secondaryChecked;
+        $this->staticCacheEnabled = &$rt->staticCacheEnabled;
+        $this->staticVerifiedIndexes = &$rt->staticVerifiedIndexes;
+        $this->staticWritableIndexes = &$rt->staticWritableIndexes;
+        $this->tailCache = &$rt->tailCache;
     }
 
     /**
@@ -145,7 +144,6 @@ final class CacheManager
         \noneDB\Internal\Cache\Runtime::get()->staticGenerationFiles = [];
         \noneDB\Internal\Cache\Runtime::get()->staticMetaCache = [];
         \noneDB\Internal\Cache\Runtime::get()->staticHashCache = [];
-        \noneDB\Internal\Cache\Runtime::get()->staticFileExistsCache = [];
         \noneDB\Internal\Cache\Runtime::get()->staticSanitizeCache = [];
         \noneDB\Internal\Cache\Runtime::get()->staticFieldIndexCache = [];
         \noneDB\Internal\Cache\Runtime::get()->staticSpatialIndexCache = [];
@@ -194,50 +192,6 @@ final class CacheManager
     public static function enableStaticCache()
     {
         \noneDB\Internal\Cache\Runtime::get()->staticCacheEnabled = true;
-    }
-
-    /**
-     * Cached file_exists check. Entries are dropped whenever another process writes the database
-     * (see withLock), so the cache can't go stale across processes.
-     *
-     * @param string $path File path to check
-     * @return bool True if file exists
-     */
-    public function cachedFileExists($path)
-    {
-        if (!$this->staticCacheEnabled) {
-            clearstatcache(true, $path);
-            return file_exists($path);
-        }
-        if (isset($this->staticFileExistsCache[$path])) {
-            return $this->staticFileExistsCache[$path];
-        }
-        clearstatcache(true, $path);
-        $exists = file_exists($path);
-        $this->staticFileExistsCache[$path] = $exists;
-        return $exists;
-    }
-
-    /**
-     * Mark file as existing in cache (call after creating file)
-     * @param string $path File path
-     */
-    public function markFileExists($path)
-    {
-        if ($this->staticCacheEnabled) {
-            $this->staticFileExistsCache[$path] = true;
-        }
-    }
-
-    /**
-     * Mark file as not existing in cache (call after deleting file)
-     * @param string $path File path
-     */
-    public function markFileNotExists($path)
-    {
-        if ($this->staticCacheEnabled) {
-            $this->staticFileExistsCache[$path] = false;
-        }
     }
 
     /**
@@ -347,7 +301,7 @@ final class CacheManager
      */
     private const OF_A_DATABASE = [
         'parsedLockStates', 'staticGenerations', 'staticCurrentGenerations', 'staticFormatRecords', 'staticMetaCache',
-        'staticGenerationFiles', 'staticFileExistsCache', 'staticShardFilesUpTo', 'staticVerifiedIndexes',
+        'staticGenerationFiles', 'staticShardFilesUpTo', 'staticVerifiedIndexes',
         'staticWritableIndexes', 'staticDataSizes', 'staticDataEpochs', 'secondaryChecked', 'tailCache',
         'staticGlobalSkip', 'staticSegWrites', 'bufferCounts', 'bufferEnds', 'cacheTouch', 'uncheckpointed', 'decodeDue',
     ];
@@ -512,11 +466,6 @@ final class CacheManager
             }
             unset($cache, $this->decodeDue[$prefix . 'LOCK'], $this->uncheckpointed[$prefix . 'LOCK']);
         }
-        foreach (array_keys($this->staticFileExistsCache) as $key) {
-            if (strncmp((string)$key, $prefix, $len) === 0) {
-                unset($this->staticFileExistsCache[$key]);
-            }
-        }
         $lockPath = $this->locks->getLockPath($dbname);
         unset($this->globalSkip[$lockPath], $this->segWrites[$lockPath]);
         // (a buffer this process flushed has an end, 0, and no count)
@@ -552,7 +501,10 @@ final class CacheManager
      * sizes, epochs, checks, parsed tails, times of last use): those files are what they were, since a write changes
      * a data file only by appends to the files it marked, a derived file of a segment it did not append to describes
      * committed lines, and work that replaces a data file never runs inside it. Everything that is not of one
-     * segment goes (the shard list, the global indexes and their exact maps, the buffers, what was looked for).
+     * segment goes (the shard list, the global indexes and their exact maps, what was looked for), but for the buffers'
+     * sizes and counts (a write that appended to a buffer, segmentsOf(), or flushed one, runIndependent(), comes with
+     * null) and the shards a lookup in a global index checks with the files this process wrote: the undo's cuts are
+     * writes (noteWrite()), which move the sequence those are checked against.
      * @param array|null $written The segments the write touched ('s3' => true); null: everything goes
      */
     public function invalidateWrittenSegments($dbname, ?array $written)
@@ -569,7 +521,7 @@ final class CacheManager
             &$this->indexCache, &$this->verifiedIndexes, &$this->generationFiles, &$this->metaCache,
             &$this->fieldIndexCache, &$this->spatialIndexCache,
             &$this->globalSpatialIndexCache, &$this->dataSizes, &$this->dataEpochs, &$this->shardFilesUpTo,
-            &$this->secondaryChecked, &$this->tailCache, &$this->cacheTouch, &$this->writableIndexes, &$this->staticFileExistsCache,
+            &$this->secondaryChecked, &$this->tailCache, &$this->cacheTouch, &$this->writableIndexes,
         ];
         foreach ($caches as &$cache) {
             foreach (array_keys($cache) as $key) {
@@ -589,12 +541,6 @@ final class CacheManager
         foreach ($this->uncheckpointed[$lockPath] ?? [] as $name => $shardId) {
             if (isset($written[\noneDB\Internal\Storage\Layout::segmentName($shardId)])) {
                 unset($this->uncheckpointed[$lockPath][$name]);
-            }
-        }
-        unset($this->globalSkip[$lockPath], $this->segWrites[$lockPath]);
-        foreach (array_keys($this->bufferCounts + $this->bufferEnds) as $key) {
-            if (strncmp((string)$key, $prefix, $len) === 0) {
-                unset($this->bufferCounts[$key], $this->bufferEnds[$key]);
             }
         }
     }
@@ -631,9 +577,9 @@ final class CacheManager
     }
 
     /**
-     * Caches of a database after another process wrote it without replacing a data file (same epoch):
-     * everything is dropped but the key indexes, which are checked again (the data only grew: the new lines
-     * are replayed on the next read)
+     * Caches of a database after another process wrote it without replacing a data file (same epoch): what describes a
+     * file that may have been written again goes; the key indexes stay and are checked again (the data only grew: new
+     * lines are replayed on the next read), and so does what describes data bytes (docs/ARCHITECTURE.md "Caches")
      */
     public function refreshDbCaches($dbname)
     {

@@ -48,10 +48,11 @@ final class DatabaseOps
      */
     public function bind(): void
     {
-        $this->autoCreateDB = &$this->k->autoCreateDB;
-        $this->dbDir = &$this->k->dbDir;
-        $this->indexCache = &$this->k->indexCache;
-        $this->verifiedIndexes = &$this->k->verifiedIndexes;
+        $k = $this->k;
+        $this->autoCreateDB = &$k->autoCreateDB;
+        $this->dbDir = &$k->dbDir;
+        $this->indexCache = &$k->indexCache;
+        $this->verifiedIndexes = &$k->verifiedIndexes;
         $this->directoryListings = &$this->rt->directoryListings; // @test
     }
 
@@ -219,7 +220,6 @@ final class DatabaseOps
         }
         $this->layout->createDatabaseFiles($dbname);
         $dataPath = $this->segments->getDataPath($dbname);
-        $this->cache->markFileExists($dataPath);
         $index = $this->checkpoints->newJsonlIndex();
         $index['e'] = bin2hex(random_bytes(4));
         $this->indexCache[\noneDB\Internal\Storage\Checkpoints::ckptPath($dataPath)] = $index;

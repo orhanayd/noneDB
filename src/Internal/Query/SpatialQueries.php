@@ -46,8 +46,9 @@ final class SpatialQueries
      */
     public function bind(): void
     {
-        $this->indexedCandidates = &$this->k->indexedCandidates;
-        $this->spatialIndexEnabled = &$this->k->spatialIndexEnabled;
+        $k = $this->k;
+        $this->indexedCandidates = &$k->indexedCandidates;
+        $this->spatialIndexEnabled = &$k->spatialIndexEnabled;
     }
 
     /**

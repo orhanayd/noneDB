@@ -42,15 +42,17 @@ final class Sync
      */
     public function bind(): void
     {
-        $this->dbDir = &$this->k->dbDir;
-        $this->durable = &$this->k->durable;
-        $this->lockTimeout = &$this->k->lockTimeout;
-        $this->lastOperation = &$this->rt->lastOperation;
-        $this->lastSyncError = &$this->rt->lastSyncError;
-        $this->lockRegistry = &$this->rt->lockRegistry;
-        $this->renameFn = &$this->rt->renameFn; // @test
-        $this->syncFn = &$this->rt->syncFn; // @test
-        $this->syncStats = &$this->rt->syncStats;
+        $k = $this->k;
+        $rt = $this->rt;
+        $this->dbDir = &$k->dbDir;
+        $this->durable = &$k->durable;
+        $this->lockTimeout = &$k->lockTimeout;
+        $this->lastOperation = &$rt->lastOperation;
+        $this->lastSyncError = &$rt->lastSyncError;
+        $this->lockRegistry = &$rt->lockRegistry;
+        $this->renameFn = &$rt->renameFn; // @test
+        $this->syncFn = &$rt->syncFn; // @test
+        $this->syncStats = &$rt->syncStats;
     }
 
     /**

@@ -44,11 +44,12 @@ final class ShardRouter
      */
     public function bind(): void
     {
+        $k = $this->k;
         $this->faultHook = &$this->rt->faultHook; // @test
-        $this->fieldIndexCache = &$this->k->fieldIndexCache;
-        $this->indexCache = &$this->k->indexCache;
-        $this->shardFilesUpTo = &$this->k->shardFilesUpTo;
-        $this->spatialIndexCache = &$this->k->spatialIndexCache;
+        $this->fieldIndexCache = &$k->fieldIndexCache;
+        $this->indexCache = &$k->indexCache;
+        $this->shardFilesUpTo = &$k->shardFilesUpTo;
+        $this->spatialIndexCache = &$k->spatialIndexCache;
     }
 
     /**

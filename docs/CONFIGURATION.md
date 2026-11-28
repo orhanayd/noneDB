@@ -61,8 +61,8 @@ An array is merged over the `.nonedb` file: its values win, the rest comes from 
 ### `dbDir`
 
 - A relative `dbDir` in `.nonedb` is relative to the **`.nonedb` file's directory**, so web pages and CLI or
-  cron scripts find the same databases. In an array it is relative to the entry script's directory; absolute
-  paths are clearer.
+  cron scripts find the same databases. In an array it is relative to the entry script's directory (the working
+  directory when there is none, as for `php -r`); absolute paths are clearer.
 - `dbDir` is used by its **canonical path**: symbolic links and `.`/`..` are resolved when the instance is
   configured (for a directory that doesn't exist yet, its nearest existing parent). Two spellings of one
   directory are one store, with one lock per file in a process.
@@ -120,11 +120,18 @@ so stops new readers, the readers inside finish, and the writer gets the lock af
 Turnstile and lock share one deadline, `lockTimeout`. The setting changes the order in which processes get the lock,
 never what a lock holder may do.
 
-- **Every process of a store should use the same value.** A process without the setting never looks at the
-  turnstile: its readers pass a waiting writer as before.
+- **Every process that opens the store must use the same value.** The turnstile works only between processes that
+  have the setting: a process without it never looks at the turnstile, so its readers pass a waiting writer as before
+  and the writers starve again. Measured in an external validation: 4 writers with the setting and 8 readers without
+  it, 11 seconds: 5 writes committed, 8 timed out (data intact). So set it in the configuration every entry point
+  reads (one `.nonedb` file, or the same array for every caller): the PHP-FPM or Apache workers of every pool, CLI
+  scripts and cron jobs, queue workers, and the processes of an older deployment still running during a rollout.
+  noneDB 4.0.0 has no turnstile at all: a 4.0.0 process on the same store reads and writes as a process without the
+  setting.
 - **Cost:** two more `flock()` calls per operation (take and release the turnstile), an `fstat()` and a `stat()`:
   a warm `find()` of one record by key took 30.9 µs instead of 23.4 µs here (PHP 8.4, macOS, APFS; medians of
-  2 000 calls). Operations that read or write much take the same few microseconds more. Off (the default), nothing of
+  2 000 calls; an external validation measured 12.26 µs against 15.45 µs, about 26 %). Operations that read or write
+  much take the same few microseconds more. Off (the default), nothing of
   it runs and no file is made.
 - A process that holds a database's lock (a nested call, `transaction()`) takes no turnstile for it; `transaction()`
   and joins take one turnstile at a time, each while they take one database's lock, so they never wait for each other
@@ -383,7 +390,7 @@ engine keeps a few KiB per segment (about 7 MiB for 1000 segments).
 |---|---|
 | `autoCompactThreshold` | `0.2` for many deletes, `0.5`–`0.7` to write less often (more disk space) |
 | `lockTimeout` | larger for long compactions or backups of large databases; `0` waits forever |
-| `writerPriority` | `true` when writers fail with `LOCK_FAILED` behind readers that never stop (every process of the store) |
+| `writerPriority` | `true` when writers fail with `LOCK_FAILED` behind readers that never stop; in every process of the store (FPM workers, CLI, cron, queue workers), or it does not help |
 | `shardSize` | larger for queries that read every shard, smaller for cold lookups |
 | `cacheMemoryLimit` | larger for long-running workers with large databases |
 
