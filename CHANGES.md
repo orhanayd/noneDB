@@ -349,8 +349,9 @@ take turns on the same files in `tests/Differential/Release40CompatibilityTest.p
   peaked at 11.1 MiB over the start of the process (4.0.0: 8.8 MiB), and a small query (10 000 records in shards of
   100, a `find()` by a field and a `sum()`) needed a `memory_limit` of `14M`. The artifact now leaves out the
   comments of its internal classes (0.94 MB; each comment becomes its newlines, so line numbers stay): loading
-  peaks at 10.6 MiB, about 0.5 MiB less, and keeps 0.2 MiB less of compiled code. **The library needs a
-  `memory_limit` of at least `12M`** without opcache, the small query included; with opcache, the process that
+  peaks at 10.6 MiB, about 0.5 MiB less, and keeps 0.2 MiB less of compiled code. **Give the library a
+  `memory_limit` of at least `16M`** without opcache, the small query included (it fills 12 MiB of PHP's 2 MiB chunks,
+  and some PHP builds hold more at their start); with opcache, the process that
   compiles the file needs `20M` (was `22M`). OPERATIONS.md §10. The public classes keep their doc comments; the
   test build and `src/` keep every comment, and `noneDB-migrate.php` is built the same way.
 - **Deleting many records that share one value of an indexed field was slow** (in 4.0.0 too). An index that follows

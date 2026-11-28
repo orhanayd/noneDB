@@ -591,6 +591,18 @@ final class LockManager
     }
 
     /**
+     * Close the handle this process keeps open for a lock file, if it keeps one: before the file's directory moves
+     * (Windows moves no directory with an open file in it)
+     */
+    public function closeKeptHandle($path)
+    {
+        if (isset($this->lockHandles[$path])) {
+            fclose($this->lockHandles[$path]['fp']);
+            unset($this->lockHandles[$path]);
+        }
+    }
+
+    /**
      * Keep an unlocked lock file handle open for the next operation (the oldest is closed past the limit)
      */
     private function keepLockHandle($path, $fp)

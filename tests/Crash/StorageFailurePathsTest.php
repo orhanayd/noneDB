@@ -737,6 +737,12 @@ class StorageFailurePathsTest extends RegressionTestCase
             $db = $this->db();
             $this->assertSame(2, $db->count('users'));
             $out = $this->runChild('$r = \noneDB::migrateKey(' . var_export($this->testDbDir, true) . ', ' . var_export(self::SECRET, true) . ', ' . var_export(self::NEW, true) . '); echo json_encode([$r["success"], $r["error"]]);');
+            if (PHP_OS_FAMILY === 'Windows') {
+                // docs/OPERATIONS.md §4 "Rotating a key": on Windows this process keeps the LOCK of "users" open, and a
+                // directory with an open file in it can't be renamed: the rotation stops, and the second way can't happen
+                $this->assertSame('[false,"noneDB: could not rename the directory of database \'users\'; run migrateKey() again"]', $out);
+                return;
+            }
             $this->assertSame('[true,null]', $out);
             $entries = scandir($this->testDbDir);
             $this->assertSame(\noneDB::KEY_NOT_REGISTERED, $this->codeOf(function () use ($db, $backup) {

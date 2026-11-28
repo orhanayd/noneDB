@@ -89,7 +89,7 @@ class ProcessesFuzzTest extends RegressionTestCase
                     flush();
                 }
             ');
-            $process = proc_open([PHP_BINARY, $script], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['file', '/dev/null', 'w']], $pipes);
+            $process = proc_open([PHP_BINARY, $script], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['file', self::NULL_DEVICE, 'w']], $pipes);
             $this->assertIsResource($process);
             stream_set_timeout($pipes[1], 300);
             $this->workers[] = [$process, $pipes[0], $pipes[1], !empty($config['bufferEnabled'])];

@@ -30,6 +30,8 @@ abstract class noneDBTestCase extends TestCase
 
     /** NONEDB_CACHE_CHECK: databases of more data bytes are not checked (a check holds a model of every record) */
     public const CACHE_CHECK_LIMIT = 65536;
+    /** The file that discards what is written to it, for the output of a child process nobody reads */
+    public const NULL_DEVICE = PHP_OS_FAMILY === 'Windows' ? 'NUL' : '/dev/null';
 
     /** @var string|null NONEDB_CACHE_CHECK: the file the test's child processes write their findings to */
     private $cacheCheckSink = null;

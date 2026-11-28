@@ -320,7 +320,7 @@ new noneDB(['cacheMemoryLimit' => 'auto']);           // the default: half of me
 - **Near `memory_limit`.** `memory_limit` counts what PHP holds for the process, which a large read leaves above what
   the process uses. Once the process's peak has come within an eighth of `memory_limit`, the drop between segments
   measures what PHP holds too, and what the process has freed goes back to the system. The library itself needs a
-  `memory_limit` of at least `12M` to load without opcache (OPERATIONS.md §10).
+  `memory_limit` of at least `16M` to load without opcache (OPERATIONS.md §10).
 - Only what is cached is dropped; what else the process holds (an answer, the caller's data) stays. A limit
   below what the process needs without the cache leaves nothing cached, and every lookup loads again
   (`getMetrics()`: `indexCache.evictions` and `misses` grow with every operation).

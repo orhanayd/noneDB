@@ -238,7 +238,9 @@ class TransactionFailureTest extends RegressionTestCase
         $files = [];
         foreach (new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($root, \FilesystemIterator::SKIP_DOTS)) as $file) {
             if ($file->isFile()) {
-                $files[substr($file->getPathname(), strlen($root))] = hash_file('sha256', $file->getPathname());
+                // (a lock file through Formats::lockFileBytes(): this process may hold it, and Windows locks are mandatory)
+                $files[substr($file->getPathname(), strlen($root))] = $file->getFilename() === 'LOCK'
+                    ? hash('sha256', Formats::lockFileBytes($file->getPathname())) : hash_file('sha256', $file->getPathname());
             }
         }
         ksort($files);
@@ -419,6 +421,7 @@ class TransactionFailureTest extends RegressionTestCase
     public function aSessionWhoseEndWriteCouldNotBeConfirmedWritesItsStateRecordNoMore(): void
     {
         $this->withoutCacheCheck('the End write fails on purpose: the database stays pending, or its state record unwritten, for its next session (STORAGE_FORMAT.md §7.4, DURABILITY.md §3.1)');
+        $this->needsDirectorySyncs();
         Testing::set('osFamily', 'Linux'); // durable mode is refused elsewhere (its rules are the same everywhere)
         $lock = null;
         $began = false;
@@ -486,6 +489,7 @@ class TransactionFailureTest extends RegressionTestCase
      */
     public function anUnknownOutcomeIsThatOfTheDatabaseThatWasWritten(int $position): void
     {
+        $this->needsDirectorySyncs();
         Testing::set('osFamily', 'Linux'); // durable mode is refused elsewhere (its rules are the same everywhere)
         $lock = null;
         $began = false;
@@ -541,6 +545,7 @@ class TransactionFailureTest extends RegressionTestCase
     public function workAfterTheCommitDoesNotRunWhenTheEndWriteCouldNotBeConfirmed(): void
     {
         $this->withoutCacheCheck('the End write fails on purpose: the database stays pending, or its state record unwritten, for its next session (STORAGE_FORMAT.md §7.4, DURABILITY.md §3.1)');
+        $this->needsDirectorySyncs();
         Testing::set('osFamily', 'Linux'); // durable mode is refused elsewhere (its rules are the same everywhere)
         $lock = null;
         $began = false;

@@ -91,7 +91,7 @@ class CacheTransitionsFuzzTest extends RegressionTestCase
                 flush();
             }
         ');
-        $this->cold = proc_open([PHP_BINARY, $script], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['file', '/dev/null', 'w']], $this->pipes);
+        $this->cold = proc_open([PHP_BINARY, $script], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['file', self::NULL_DEVICE, 'w']], $this->pipes);
         $this->assertIsResource($this->cold);
         stream_set_timeout($this->pipes[1], 30);
     }

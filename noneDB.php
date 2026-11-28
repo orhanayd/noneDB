@@ -1674,6 +1674,18 @@ final class LockManager
 
 
 
+
+    public function closeKeptHandle($path)
+    {
+        if (isset($this->lockHandles[$path])) {
+            fclose($this->lockHandles[$path]['fp']);
+            unset($this->lockHandles[$path]);
+        }
+    }
+
+
+
+
     private function keepLockHandle($path, $fp)
     {
         $this->lockHandles[$path] = ['fp' => $fp, 'pid' => getmypid()];
@@ -13374,6 +13386,8 @@ final class KeyMaintenance
             $from = $this->dbDir . $t['from'] . '.ndb4';
             $to = $this->dbDir . $t['to'] . '.ndb4';
             if (is_dir($from) && !file_exists($to)) {
+
+                $this->locks->closeKeptHandle($from . '/LOCK');
                 if (!$this->sync->renameWithRetry($from, $to)) {
                     throw new \RuntimeException("noneDB: could not rename the directory of database '{$t['name']}'; run migrateKey() again");
                 }

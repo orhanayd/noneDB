@@ -152,7 +152,7 @@ $end = microtime(true) + 60; // never longer, whatever happens to the test
 while (is_file(' . var_export($go, true) . ') && microtime(true) < $end) { usleep(10000); clearstatcache(); }
 flock($fp, LOCK_UN);
 ');
-        $proc = proc_open([PHP_BINARY, $script], [1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']], $pipes);
+        $proc = proc_open([PHP_BINARY, $script], [1 => ['file', self::NULL_DEVICE, 'w'], 2 => ['file', self::NULL_DEVICE, 'w']], $pipes);
         try {
             for ($i = 0; $i < 500 && !is_file($go); $i++) {
                 usleep(10000);
@@ -237,6 +237,7 @@ flock($fp, LOCK_UN);
      */
     public function makingTheTurnstileInDurableModeSyncsNothing(): void
     {
+        $this->needsDirectorySyncs();
         \noneDB\Tests\Support\Testing::set('osFamily', 'Linux'); // durable mode is refused elsewhere (its rules are the same everywhere)
         $config = ['shardingEnabled' => false, 'durability' => 'durable'];
         $plain = $this->db($config);

@@ -165,7 +165,7 @@ final class CacheCoherence
      */
     private static function stateRecord(string $lockPath, ?array $entry): array
     {
-        $raw = (string)file_get_contents($lockPath, false, null, 0, 128);
+        $raw = Formats::lockFileBytes($lockPath, 0, 128);
         $tokens = array_values(array_filter(explode(' ', trim($raw, " \0")), 'strlen'));
         $state = (string)array_shift($tokens);
         $names = function (array $list): array {
@@ -221,7 +221,7 @@ final class CacheCoherence
             $flags = $entry['flags'] ?? [];
         } else {
             // Outside a session: the state record as the file has it (§4.2)
-            $tokens = explode(' ', trim((string)file_get_contents($lockPath, false, null, 0, 128), " \0"));
+            $tokens = explode(' ', trim(Formats::lockFileBytes($lockPath, 0, 128), " \0"));
             $state = (string)array_shift($tokens);
             $flags = [];
             foreach (array_filter($tokens, 'strlen') as $token) {

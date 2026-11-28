@@ -821,13 +821,47 @@ final class Formats
     }
 
     /**
+     * The bytes of a lock file (a database's LOCK, STORE.LOCK) from $offset ($length of them, or to its end). Windows
+     * locks are mandatory: a file this process holds locked can't be read through any other handle. There it is read
+     * through the handle of the engine's lock registry that holds it, whose position is put back; anywhere else, and
+     * when this process holds no lock of the file, the file is read as any other.
+     */
+    public static function lockFileBytes(string $path, int $offset = 0, ?int $length = null): string
+    {
+        $held = PHP_OS_FAMILY === 'Windows' ? self::heldLockHandle($path) : null;
+        if ($held === null) {
+            return (string)($length === null ? file_get_contents($path, false, null, $offset) : file_get_contents($path, false, null, $offset, $length));
+        }
+        $at = ftell($held);
+        fseek($held, $offset);
+        $bytes = $length === null ? (string)stream_get_contents($held) : ($length > 0 ? (string)fread($held, $length) : '');
+        fseek($held, $at === false ? 0 : $at);
+        return $bytes;
+    }
+
+    /** @return resource|null the handle by which this process holds the lock of $path (paths compared as Windows does) */
+    private static function heldLockHandle(string $path)
+    {
+        $canonical = function (string $p): string {
+            return strtolower(str_replace('\\', '/', realpath($p) ?: $p));
+        };
+        $want = $canonical($path);
+        foreach (Testing::get('lockRegistry') as $lockPath => $entry) {
+            if (is_resource($entry['fp'] ?? null) && $canonical((string)$lockPath) === $want) {
+                return $entry['fp'];
+            }
+        }
+        return null;
+    }
+
+    /**
      * What a LOCK file says: ['record' => the state record (bytes 0–127, without its padding), 'flags' => its flags,
      * 'epoch', 'header' => ['id', 'epoch', 'generation'] of an open transaction header or null, 'lines' => the
      * journal lines of that transaction (['f', segment, size, h, deleted] / ['d', path]) up to the first that is none]
      */
     public static function transactionArea(string $lockFile): array
     {
-        $bytes = (string)file_get_contents($lockFile);
+        $bytes = self::lockFileBytes($lockFile);
         $record = trim(substr($bytes, 0, 128), " \0");
         $tokens = explode(' ', $record);
         $state = (string)array_shift($tokens);

@@ -103,16 +103,18 @@ abstract class RegressionTestCase extends noneDBTestCase
     }
 
     /**
-     * Run PHP code in a separate process and return its stdout (stderr appended)
+     * Run PHP code in a separate process and return its stdout (stderr into it). No shell: the arguments arrive as
+     * they are given (on Windows escapeshellarg() turns every double quote into a space, so JSON would not)
      */
     protected function runChild(string $body, array $args = [], array $flags = []): string
     {
         $script = $this->childScript($body);
-        $cmd = implode(' ', array_map('escapeshellarg', array_merge([PHP_BINARY], $flags, [$script])));
-        foreach ($args as $arg) {
-            $cmd .= ' ' . escapeshellarg((string)$arg);
-        }
-        return trim((string)shell_exec($cmd . ' 2>&1'));
+        $command = array_merge([PHP_BINARY], $flags, [$script], array_map('strval', $args));
+        $process = proc_open($command, [1 => ['pipe', 'w'], 2 => ['redirect', 1]], $pipes);
+        $output = stream_get_contents($pipes[1]);
+        fclose($pipes[1]);
+        proc_close($process);
+        return trim((string)$output);
     }
 
     /** @return string[] The flags that turn opcache on for a command-line process, or [] where there is none */
@@ -121,7 +123,7 @@ abstract class RegressionTestCase extends noneDBTestCase
         $flags = ['-d', 'opcache.enable=1', '-d', 'opcache.enable_cli=1', '-d', 'opcache.file_update_protection=0'];
         foreach ([[], ['-d', 'zend_extension=opcache']] as $load) {
             $probe = array_merge([PHP_BINARY], $load, $flags, ['-r', 'echo (int)(function_exists("opcache_get_status") && (opcache_get_status(false)["opcache_enabled"] ?? false));']);
-            $process = proc_open($probe, [1 => ['pipe', 'w'], 2 => ['file', '/dev/null', 'w']], $pipes);
+            $process = proc_open($probe, [1 => ['pipe', 'w'], 2 => ['file', self::NULL_DEVICE, 'w']], $pipes);
             $answer = stream_get_contents($pipes[1]);
             proc_close($process);
             if (trim((string)$answer) === '1') {
@@ -165,7 +167,7 @@ abstract class RegressionTestCase extends noneDBTestCase
      */
     protected function lockState(string $dbName): array
     {
-        $tokens = explode(' ', trim((string)file_get_contents($this->dbPath($dbName, 'lock'), false, null, 0, 128), " \0")); // the record: what follows is the transaction area
+        $tokens = explode(' ', trim(\noneDB\Tests\Support\Formats::lockFileBytes($this->dbPath($dbName, 'lock'), 0, 128), " \0")); // the record: what follows is the transaction area
         $state = (string)array_shift($tokens);
         $epoch = strpos($state, ':') !== false ? substr($state, strpos($state, ':') + 1) : null;
         return ['gen' => (int)$state, 'epoch' => $epoch, 'flags' => array_values(array_filter($tokens, 'strlen'))];

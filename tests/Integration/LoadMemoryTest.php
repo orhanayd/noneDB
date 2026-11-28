@@ -7,16 +7,16 @@ use noneDB\Tests\noneDBTestCase;
 /**
  * The memory PHP needs to load noneDB.php itself, the artifact users run (docs/OPERATIONS.md "Memory to load the
  * library"): without opcache, PHP holds the source and its syntax tree while it compiles the file. The bounds are the
- * document's: the load peaks at less than 11 MiB over what the process held before, and a memory_limit of 12M runs
+ * document's: the load peaks at less than 12 MiB over what the process held before, and a memory_limit of 16M runs
  * the library and a small query (10 000 records in shards of 100, a find by a field and a sum). Each measurement is a
  * child process of its own (a fresh peak), opcache off.
  */
 class LoadMemoryTest extends noneDBTestCase
 {
     /** docs/OPERATIONS.md: loading takes less than this over what the process held before */
-    private const LOAD_PEAK = 11 * 1048576;
+    private const LOAD_PEAK = 12 * 1048576;
     /** docs/OPERATIONS.md: the smallest memory_limit the library and a small query run in */
-    private const MINIMUM_LIMIT = '12M';
+    private const MINIMUM_LIMIT = '16M';
 
     protected function setUp(): void
     {

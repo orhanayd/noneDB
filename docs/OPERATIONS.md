@@ -233,7 +233,7 @@ Remove leftovers only while no process uses the database.
 
 ## 7. Deployment checklist
 
-- PHP 8.1–8.5 with `json` (and `mbstring` for Unicode case folding in `like`), a `memory_limit` of at least `12M`
+- PHP 8.1–8.5 with `json` (and `mbstring` for Unicode case folding in `like`), a `memory_limit` of at least `16M`
   for the library itself (§10).
 - `dbDir` on a local file system, outside the web root; owned by the user PHP runs as. Files `0640`,
   directories `0750` by default (`filePermissions`, `directoryPermissions`); group access for a second user
@@ -331,11 +331,13 @@ Without opcache (the command line, or a server that runs without it), every proc
 holds the file's text and its syntax tree while it compiles, then keeps the compiled code. Measured on PHP 8.1 to
 8.5 (macOS, Linux):
 
-- Loading takes **less than 11 MiB** over what the process held before (about 10.6 MiB; PHP itself starts with
+- Loading takes **less than 12 MiB** over what the process held before (about 10.7 MiB; PHP itself starts with
   about 0.4 MiB) and keeps about 4.5 MiB of compiled code.
-- PHP counts `memory_limit` in chunks of 2 MiB: the library needs a **`memory_limit` of at least `12M`**. A small
-  query runs in it too: 10 000 records in shards of 100, a `find()` by a field and a `sum()`
-  (`tests/Integration/LoadMemoryTest.php` runs both in processes of their own).
+- PHP counts `memory_limit` in chunks of 2 MiB, and what a process holds before it loads anything depends on how PHP
+  was built and which extensions it loads. Loading fills 12 MiB of chunks with the PHP builds of macOS and of
+  Docker's `php` images, within 1 MiB, and needs one chunk more with the PHP 8.5 of GitHub's Ubuntu runners: give the
+  library a **`memory_limit` of at least `16M`**. A small query runs in it too: 10 000 records in shards of 100, a
+  `find()` by a field and a `sum()` (`tests/Integration/LoadMemoryTest.php` runs both in processes of their own).
 - With opcache the compiled code stays in shared memory, and a process that finds it there keeps about 0.5 MiB.
   The process that compiles the file peaks higher, at about 14 MiB, and needs a `memory_limit` of `20M` (PHP 8.4
   and 8.5): the first request after a server starts or the file changes, and every command-line process when
