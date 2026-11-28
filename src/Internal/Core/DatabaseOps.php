@@ -242,7 +242,7 @@ final class DatabaseOps
         })) {
             return ['success' => false, 'files' => 0, 'error' => 'Database does not exist'];
         }
-        return $this->locks->withLock($dbname, true, function () use ($dbname) {
+        $result = $this->locks->withLock($dbname, true, function () use ($dbname) {
             if (!$this->segments->dbExists($dbname)) {
                 return ['success' => false, 'files' => 0, 'error' => 'Database does not exist'];
             }
@@ -250,10 +250,18 @@ final class DatabaseOps
             $drop = $this->layout->dropDatabaseFiles($dbname, $this->locks->getLockPath($dbname), true);
             if (!$drop['committed']) {
                 return ['success' => false, 'files' => 0, 'error' => "Database '{$dbname}' could not be dropped: its files can't be deleted ("
-                    . implode(', ', $drop['left']) . ')'];
+                    . implode(', ', $drop['left']) . ')', 'withdrawn' => true];
             }
             return ['success' => true, 'files' => $drop['removed']];
         }, 'dropDB');
+        if (isset($result['withdrawn'])) {
+            // The session wrote the state record (the flag, then its withdrawal) and threw nothing, so it was recorded
+            // as committed; the drop's commit point, FORMAT removed, was never reached (DURABILITY.md §2)
+            unset($result['withdrawn']);
+            $this->rt->lastOperation['outcome'] = 'rolled_back';
+            $this->rt->lastOperation['reason'] = $result['error'];
+        }
+        return $result;
     }
 
     /**

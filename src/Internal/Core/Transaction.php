@@ -205,11 +205,12 @@ final class Transaction
      * A write of records to $dbname inside a transaction (Crud, Ttl and the query builder call it at their
      * entries): an answer with an error is thrown (WRITE_REJECTED, the message that "error" carries outside), and
      * whatever the write throws makes the transaction rollback-only: its first failure is what transaction()
-     * throws in the end.
+     * throws in the end. $answers false: the write returns a record (findOneAndUpdate(), findOneAndDelete()), whose
+     * fields are data; only a refusal (WriteRejected) is thrown then.
      * @throws \LogicException before the write begins, and without ending the transaction: for a database that was
      *                         not named (or of another store), and through an instance of another durability
      */
-    public function write($dbname, callable $write)
+    public function write($dbname, callable $write, bool $answers = true)
     {
         $dbname = $this->layout->normalizeDbName($dbname);
         if (!isset($this->txn['locks'][$this->locks->getLockPath($dbname)])) {
@@ -219,18 +220,22 @@ final class Transaction
             throw new \LogicException("noneDB: an instance of another durability can't write inside a transaction");
         }
         $this->txn['in'] = true;
+        $refused = null;
         try {
             $result = $write();
         } catch (WriteRejected $e) {
-            $result = ['error' => $e->getMessage()];
+            $refused = $e->getMessage();
         } catch (\Throwable $e) {
             $this->txn['failed'] = $this->txn['failed'] ?? $e;
             throw $e;
         } finally {
             $this->txn['in'] = false;
         }
-        if (is_array($result) && isset($result['error'])) {
-            $e = new \RuntimeException('noneDB: ' . $result['error'], \noneDB::WRITE_REJECTED);
+        if ($refused === null && $answers && is_array($result) && isset($result['error'])) {
+            $refused = $result['error'];
+        }
+        if ($refused !== null) {
+            $e = new \RuntimeException('noneDB: ' . $refused, \noneDB::WRITE_REJECTED);
             $this->txn['failed'] = $this->txn['failed'] ?? $e;
             throw $e;
         }

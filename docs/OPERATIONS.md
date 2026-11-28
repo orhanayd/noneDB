@@ -8,7 +8,7 @@ how to rotate keys, and what to do when the engine refuses to work. File formats
 
 ---
 
-## 1. Metrics: `getMetrics(?string $db = null)`
+## 1. Metrics: `getMetrics(?string $dbname = null)`
 
 `getMetrics()` returns cheap counters of the process and, for a database, its metadata. Nothing is scanned
 and nothing is written: the buffer is not flushed, no recovery runs, no checkpoint is written. A full check
@@ -59,7 +59,7 @@ and nothing is created.
 | `name`, `exists` | |
 | `databaseId`, `generation`, `layout`, `shardSize` | From FORMAT, CURRENT and the generation's metadata. |
 | `segments` | Data files: 1 in the single layout, the shards in the sharded one. |
-| `records`, `nextKey` | Live records and the next key, as `getShardInfo()` reports them. |
+| `records`, `nextKey` | Live records and the next key of the data files (`getShardInfo()` flushes the buffer first, `getMetrics()` does not: see `bufferedRecords`). |
 | `bufferedRecords` | Records in the write buffer, not yet in the data files. |
 | `fieldIndexes`, `spatialIndexes` | The indexed fields. |
 | `rules` | The rules file (§8): `none`, `valid`, `invalid` (damaged: writes stop) or `unsupported` (of a newer version). |
@@ -122,7 +122,8 @@ $events = $db->getRecoveryLog("users", 20);
 
 A field index or an R-tree that fits its segment is compared with the records through its own format, with the data lines
 after it replayed; one whose pages can't be read counts as a mismatch. One of another epoch is not compared: its next use
-rebuilds it. The global field and spatial indexes are made from the segments' files and are not compared.
+rebuilds it. A global field or spatial index is checked too: an entry a lookup would use must not rule its shard out for a
+value or a geometry one of the shard's records holds (`global field F`, `global spatial F`).
 
 ## 3. Backups
 
@@ -180,7 +181,7 @@ kept in every case.
 | `UNSUPPORTED_FORMAT` | `dbDir` holds files that are not noneDB 4 objects: databases of noneDB 1.x–3.x, other files, a database directory that is a link. Existing databases keep working; no database is created or answered as missing | Migrate old databases (MIGRATION.md); move other files out; replace a linked database directory by the directory itself |
 | `KEY_NOT_REGISTERED` | The configured key is not registered for the store | Use the registered key, or `registerKey()` |
 | `MAINTENANCE_IN_PROGRESS` | A key operation or a migration is running or was interrupted (the journal `.nonedb-maintenance/journal.json` exists), or a database is marked by one | Wait, or run the interrupted operation again with the same arguments |
-| `MAINTENANCE_BUSY` | A key operation found a database in use or the store locked (a backup holds it shared). Nothing was written | Stop the processes, wait for the backup, run it again |
+| `MAINTENANCE_BUSY` | A key operation found a database in use or the store locked (a backup or a transaction holds it shared), the new key already has a database of that name (the message names it), or a database has a transaction that could not be undone or completed (`checkIntegrity()` says more; §9). Nothing was written | Stop the processes, wait for the backup, run it again; for the other two causes see the message |
 | `LOCK_FAILED` | A lock wasn't taken within `lockTimeout`: a long holder, or readers that never stop in front of a writer (no queue unless `writerPriority`) | A larger `lockTimeout`, find the long holder (`getMetrics()`: `locks`), retry the write; `writerPriority` (CONFIGURATION.md) when readers keep writers out |
 | `OUTCOME_UNKNOWN` | A failure after a commit point, or an undo that failed | Read the state again before retrying; the next access recovers |
 | `DURABILITY_FAILED` | A required sync failed (durable mode); rolled back | Check the disk (`getDurability()['lastSyncError']`) |

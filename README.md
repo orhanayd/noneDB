@@ -28,7 +28,7 @@ records in a directory.
   never silently read
 - **Durable mode**: every write synced to stable storage before it returns (Linux)
 - **Operations**: online backup and one-commit restore, metrics, integrity checks, key rotation
-- **Migration** of databases written by noneDB 1.x to 3.x: a separate tool, `noneDB-migrate.php`
+- **Migration** of databases written by noneDB 1.4 to 3.x: a separate tool, `noneDB-migrate.php`
 
 ## Requirements
 
@@ -228,7 +228,7 @@ $db->getMetrics("users");                // cache, locks, checkpoints, sizes, st
 Backups, restores, monitoring, key rotation and what to do when the engine refuses to work:
 [docs/BACKUP_RESTORE.md](docs/BACKUP_RESTORE.md), [docs/OPERATIONS.md](docs/OPERATIONS.md).
 
-## Upgrading from noneDB 1.x to 3.x
+## Upgrading from noneDB 1.4 to 3.x
 
 noneDB 4 reads only its own format and refuses a directory that holds older files (`UNSUPPORTED_FORMAT`): it
 never mistakes them for an empty database. Convert them once with the migration tool, which verifies every

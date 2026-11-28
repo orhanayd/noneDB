@@ -150,9 +150,10 @@ trait noneDBQuery_Writes
     {
         $txn = $this->kernel()->rt->txn;
         if ($txn !== null && !$txn['in']) {
+            // Its result is a record: a field named "error" is data
             return $this->kernel()->transaction->write($this->dbname, function () use ($op, $write, $none) {
                 return $this->writeFirst($op, $write, $none);
-            });
+            }, false);
         }
         $dbname = $this->kernel()->layout->normalizeDbName($this->dbname);
         return $this->kernel()->crud->refusable($dbname, function () use ($write, $none, $dbname) {
@@ -223,7 +224,9 @@ trait noneDBQuery_Writes
         if ($error !== null) {
             return ['n' => 0, 'fields_removed' => [], 'error' => $error];
         }
-        return $this->withWriteLock(function () use ($ops, $crud, $fieldsToRemove) {
+        // A refusal (the schema requires a field) answers as every refused write of the builder does
+        $dbname = $this->kernel()->layout->normalizeDbName($this->dbname);
+        return $crud->refusable($dbname, function () use ($ops, $crud, $fieldsToRemove) {
             $n = 0;
             $removed = [];
             // Fields are removed from the stored records, never from a projected/joined result
@@ -248,6 +251,6 @@ trait noneDBQuery_Writes
                     return isset($removed[$f]);
                 }))
             ];
-        }, 'removeFields');
+        }, 'removeFields', ['n' => 0, 'fields_removed' => []]);
     }
 }

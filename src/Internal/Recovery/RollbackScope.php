@@ -218,7 +218,7 @@ final class RollbackScope
         $refused = !$this->lockRegistry[$path]['wrote'];
         $this->lockRegistry[$path][$refused ? 'refused' : 'rolledBack'] = true;
         $failed = [];
-        $pastCuts = $this->checkpoints->linesPastCuts($dbname, $marks); // read while they are there
+        $pastCuts = $this->checkpoints->linesPastCuts($marks); // read while they are there
         // What was derived from the appends while they were there (noteDerivedFile()) describes lines that are about
         // to go: removed, and made again from the data at its next use. Before the first cut: a process that dies in
         // between must not leave a file that describes lines which are gone (bytes written there later could make
@@ -311,7 +311,7 @@ final class RollbackScope
                 throw new \RuntimeException("noneDB: the commit of a write to database '{$dbname}' failed and its state record could not be written again: the outcome is unknown, read the state again", \noneDB::OUTCOME_UNKNOWN, $e);
             }
         }
-        $pastCuts = $this->checkpoints->linesPastCuts($dbname, $scope['marks']); // read while they are there
+        $pastCuts = $this->checkpoints->linesPastCuts($scope['marks']); // read while they are there
         $done = true;
         try {
             foreach ($scope['derived'] as $file => $unused) {

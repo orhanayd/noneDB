@@ -95,6 +95,20 @@ class ProcessStateTest extends RegressionTestCase
     }
 
     /**
+     * @test The memo of checkpoint paths (Checkpoints::ckptPath(), a static of its class outside the Runtime and the
+     * kernels: ARCHITECTURE.md "Caches") holds at most 4096 paths, so a worker that goes through databases without
+     * end keeps it small; a path it forgot is worked out again the same
+     */
+    public function theMemoOfCheckpointPathsStaysSmall(): void
+    {
+        for ($i = 0; $i < 5000; $i++) {
+            $this->assertSame("/memo/db$i/segments/s$i.kix", Testing::callStatic('Checkpoints::ckptPath', "/memo/db$i/segments/s$i.jsonl"));
+            $this->assertLessThanOrEqual(4096, count(Testing::staticOf('Checkpoints', 'ckptPaths')), "after $i paths");
+        }
+        $this->assertSame('/memo/db0/segments/s0.kix', Testing::callStatic('Checkpoints::ckptPath', '/memo/db0/segments/s0.jsonl'));
+    }
+
+    /**
      * @test Of a dropped database the process keeps nothing that names a file of its generations, in no cache and no
      * memo. What stays belongs to the LOCK file, which stays too: its open handle, the state last read from it, and
      * the paths worked out from the database's name.

@@ -238,7 +238,10 @@ final class Source
         return $segment;
     }
 
-    /** The decoded file when it is one JSON object whose only member is "data", an array; else null */
+    /**
+     * The decoded file when it is one JSON object whose only member is "data", an array; null for JSONL
+     * @throws Stop AMBIGUOUS_SOURCE: a file that begins as such an object and is none (§6.2)
+     */
     private function wholeJson(string $path): ?array
     {
         $fp = fopen($path, 'rb');
@@ -248,7 +251,18 @@ final class Source
             return null;
         }
         $json = json_decode((string)file_get_contents($path), true);
-        return is_array($json) && array_keys($json) === ['data'] && is_array($json['data']) ? $json['data'] : null;
+        if (is_array($json) && array_keys($json) === ['data'] && is_array($json['data'])) {
+            return $json['data'];
+        }
+        // A JSONL file whose first record begins with a field "data" has a first line that is a record; a W file that a
+        // crash cut has none, and no option reads it as JSONL (§6.2)
+        $fp = fopen($path, 'rb');
+        $first = fgets($fp);
+        fclose($fp);
+        if (!is_array(json_decode(rtrim((string)$first, "\r\n"), true))) {
+            throw new Stop('AMBIGUOUS_SOURCE', basename($path) . ': its data decodes neither as one JSON document nor as JSONL lines (a file a crash cut?)');
+        }
+        return null;
     }
 
     /** W: every array entry is a record keyed by its position; other entries only count for the next key */

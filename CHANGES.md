@@ -18,15 +18,17 @@ With 4.1, `increment()` gives exactly 2000, and the upsert exactly 200 records.
 
 ### Upgrading from 4.0.0 (read first)
 
-There is nothing to migrate: replace `noneDB.php`. A database 4.0.0 wrote is opened as it is, a write buffer a 4.0.0
-process left behind included, and reading it changes none of its data files. The released 4.0.0 and this version
+There is nothing to migrate: replace `noneDB.php`. A database 4.0.0 wrote is opened as it is, and reading it
+rewrites none of its data files. A write buffer a 4.0.0 process left behind is taken over too: the first read or
+write flushes it into the data file, as 4.0.0 itself does. The released 4.0.0 and this version
 take turns on the same files in `tests/Differential/Release40CompatibilityTest.php`.
 
 1. **Stop every 4.0.0 process first**, as for any new version. Above all, never let noneDB 4.0.0 write a
    database that has rules: it doesn't know them. It would write records that break them, switch the database to
    shards without its rules file, and back it up without it. `checkIntegrity()` of 4.1 finds such records.
 2. **Field indexes of dotted names** (`address.city`) are built again once, at their first use: their files now
-   say `v` 2. Every other index file is used as it is.
+   say `v` 2. Every other index file is used as it is (a global spatial index is written again once, with the member
+   `lv`: "Storage format and durability" below).
 3. **Changed behaviour:**
    - **The facade's filters take operators.** A value whose keys all start with `$` is a set of operators:
      `find("users", ["age" => ['$gte' => 18]])` used to look for the array `['$gte' => 18]`. To find such an array,
@@ -152,8 +154,8 @@ take turns on the same files in `tests/Differential/Release40CompatibilityTest.p
   nonstop readers of 3 000 records in 30 shards, 15 seconds: 1 write committed and 11 timed out without it, 1 778
   committed and none timed out with it.
   A turnstile per database, an empty file in `.nonedb-maintenance/turnstile/` (STORAGE_FORMAT.md §4.2.2), costs two
-  more `flock()` calls per operation while the setting is on (about 7 µs: a warm read of one record by key 20–30 %
-  slower); off, nothing of it runs. **Every process that opens the store must use the same value** (web workers, CLI
+  more `flock()` calls per operation while the setting is on (about 7 µs: a warm read of one record by key a fifth to
+  a third slower); off, nothing of it runs. **Every process that opens the store must use the same value** (web workers, CLI
   scripts, cron and queue workers): readers without it pass a waiting writer, and writers starve again (4 writers with
   it, 8 readers without it: 5 writes committed in 11 seconds, 8 timed out). noneDB 4.0.0 never looks at the files.
 
@@ -169,6 +171,21 @@ take turns on the same files in `tests/Differential/Release40CompatibilityTest.p
   1,200 updates in one call took 17 ms where 1,200 single updates took 289 ms (Linux, a container's virtual disk).
 
 ### Fixes
+
+- **A `dropDB()` that can't remove FORMAT was reported as committed.** It answers `success` false and withdraws its
+  flag, and `getDurability()['lastOperation']` said `committed`: now `rolled_back`, with the answer's error as the
+  reason (DURABILITY.md §2). Since 4.0.0.
+- **The memo of checkpoint paths held up to 65 536 paths** (18–34 MiB in a worker that goes through many
+  databases): now 4096 (ARCHITECTURE.md "Caches"). Since 4.0.0.
+- **Migration tool: a whole-JSON data file a crash cut was migrated as an empty database** under
+  `--rebuild-from-data` (it was read as JSONL without an index). It now stops as `AMBIGUOUS_SOURCE` with every option
+  (MIGRATION.md §6.2). Since 4.0.0.
+- **Migration tool: a relative `--dir` failed at the verification** when the tool did not run from its own directory
+  (the engine it checks with resolves a relative `dbDir` against the entry script's directory), and left the journal
+  open: the store answered `MAINTENANCE_IN_PROGRESS` until `--abort`. The tool now resolves `--dir` first. Since 4.0.0.
+- **`tests/Performance/operator_benchmark.php`, `spatial_benchmark.php` and `performance_benchmark.php` failed** at
+  their second dataset size ("the store record is missing"): they removed the files of their directory and left the
+  database directories. They now empty it whole. Since 4.0.0.
 
 - **Two instances with caches of their own in one lock session.** After `noneDB::disableStaticCache()`, a second
   instance used inside a `transaction()` callback (or inside a lock session another instance opened) was brought
@@ -210,11 +227,14 @@ take turns on the same files in `tests/Differential/Release40CompatibilityTest.p
   first read after it 0.6 ms and the next 0.1 ms, against 1.0–1.1, 5.5–6.3 and 71–79 ms before (a read after another
   process changed one record: 0.4 ms); a commit runs none of the new code (0.4–0.7 ms in both). A key index held as a
   body is always kept that way (its lines are replayed). A decoded one is still dropped and loaded again when the lines
-  past the cuts of all the files the undo cuts are more than 1 MiB together (the undo reads no more, so an undo of a
-  write over many shards needs no more memory than before), when the lines between its checkpoint and the cut are
+  past the cuts of all the files the undo cuts are more than 64 KiB together (before its cuts the undo holds those
+  bytes as they are and nothing more, and reads their lines after the cuts; one line at a time, it keeps only the
+  entries of their keys), when the lines between its checkpoint and the cut are
   more than 1 MiB or one of them is damaged, when the checkpoint has the sparse layout (most keys deleted) or a block of
   it doesn't check, and in every case when the checkpoint is not there or not the index's (another process wrote one
   since). Whatever goes wrong while the undo reads those lines, it drops the indexes and undoes the write all the same.
+  (A review found the first form of this holding the lines past the cuts as arrays, some 450 bytes a line, before it
+  cut anything: a large refused update could run out of memory there and stay applied. Never released.)
 - **A rolled-back write could leave an index of its lines behind.** A write of several steps (`bulkWrite()`, a
   write by filter over several shards) that built an index or wrote a checkpoint after its first append, and was
   then rolled back, left that file in place. A global field index made that way went on being used: a lookup
@@ -328,7 +348,7 @@ take turns on the same files in `tests/Differential/Release40CompatibilityTest.p
 - **Memory to load the library.** Without opcache, PHP compiled the 1.2 MB `noneDB.php` with its comments: loading
   peaked at 11.1 MiB over the start of the process (4.0.0: 8.8 MiB), and a small query (10 000 records in shards of
   100, a `find()` by a field and a `sum()`) needed a `memory_limit` of `14M`. The artifact now leaves out the
-  comments of its internal classes (0.93 MB; each comment becomes its newlines, so line numbers stay): loading
+  comments of its internal classes (0.94 MB; each comment becomes its newlines, so line numbers stay): loading
   peaks at 10.6 MiB, about 0.5 MiB less, and keeps 0.2 MiB less of compiled code. **The library needs a
   `memory_limit` of at least `12M`** without opcache, the small query included; with opcache, the process that
   compiles the file needs `20M` (was `22M`). OPERATIONS.md §10. The public classes keep their doc comments; the

@@ -330,6 +330,10 @@ class DatabaseLifecycleTest extends RegressionTestCase
             chmod($home, 0755);
         }
         $this->assertFalse($result['success']);
+        // The commit point (FORMAT removed) was not reached: the operation is rolled back (DURABILITY.md §2), and
+        // its reason is the answer's error
+        $last = $db->getDurability()['lastOperation'];
+        $this->assertSame(['dropDB', 'fd', 'rolled_back', $result['error']], [$last['op'], $last['db'], $last['outcome'], $last['reason']]);
         $state = $this->lockState('fd');
         $this->assertContains('b', $state['flags'], 'the state record still says the buffer may hold records');
         $this->assertNotContains('d', $state['flags'], 'the drop was withdrawn');

@@ -531,7 +531,7 @@ class DocumentedBranchesTest extends RegressionTestCase
 
     /**
      * @test docs/API.md "Rules": a write that appends data "also purges a part of them when they are due (at most
-     * one segment or 10 000 keys per write)"; build/evidence/V4.1/SPEC.md §9.3: "then ttl.next is set to the
+     * 10 000 records per write, segment by segment)"; build/evidence/V4.1/SPEC.md §9.3: "then ttl.next is set to the
      * earliest remaining expiry". 10 050 records of one segment have expired: the next write takes 10 000 of them,
      * the one after it the rest.
      * @runInSeparateProcess

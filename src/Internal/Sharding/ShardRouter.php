@@ -202,6 +202,6 @@ final class ShardRouter
             }
             unset($this->indexCache[$file], $this->fieldIndexCache[$file], $this->spatialIndexCache[$file]);
         }
-        $this->shardFilesUpTo[$base] = $upTo; // after bumpEpoch(), which drops it
+        $this->shardFilesUpTo[$base] = $upTo; // the files this listing saw (bumpEpoch() keeps the entry: CacheRegistry)
     }
 }

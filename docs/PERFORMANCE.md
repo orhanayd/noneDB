@@ -3,7 +3,8 @@
 **Engine:** noneDB 4.0.0 (§1–§8) and 4.1.0 against 4.0.0 (§9) · **Measured with:** PHP 8.2.0 (CLI); §9 PHP 8.4.17
 
 This document covers what is measured and against what, with the results and the limits found. The numbers
-come from the scripts of §8, except the costs of the exact map in §4 and §7, which come from one-off measurements.
+come from the scripts of §8, except the costs of the exact map in §4 and §7 and, in §9, the counts of PHP
+instructions, the sweep of PHP's memory and the table of `writerPriority`, which come from one-off measurements.
 
 **The baseline** is the frozen 3.3 development state (`build/baseline/noneDB-3.3dev.php`, sha256 `32c3d641…`): the
 last code of the 3.x line. It was itself measured against 3.2.0: single writes to 10,000 records were 12–17 times
@@ -21,7 +22,7 @@ faster, with no verified regression.
   - Cold operations (a new process) are up to 30 times faster. One is slower: a miss on one shard, +0.19 ms,
     within its budget.
 - **Ten million records** (§3): the first indexed query of a process takes 0.04–0.27 s (3.3-dev: 1.9–7.3 s), and
-  queries need 68–244 MiB where 3.3-dev ran out of 512 MiB. All seven targets of the specification are met.
+  queries need 68–244 MiB where 3.3-dev ran out of 512 MiB. All seven release targets (§3) are met.
 - **noneDB and SQLite** (§5): SQLite is faster everywhere, as a C library should be. noneDB needs no extension, and
   its files are lines of JSON.
 - **4.1.0 against 4.0.0** (§9): 42 verified improvements and 21 workloads without a verified change; no time
@@ -137,6 +138,11 @@ Workload names: `m{N}_*` is the shard matrix: N shards of 1000 records, both fie
 field `g` has 32 × N values, each in every shard at 10 shards and in about 31 shards at 100 and 1000. `*_10k` is a database of 10,000 records. The definitions are in
 `perf_gate.php`.
 
+`delete_autocompact_10k` in this table ran one `delete()` with the filter `['c' => ['$in' => ['c1', 'c2']]]`, which
+3.3-dev and 4.0.0 compare as a plain value: it matched no record, so the row is a scan that deletes and compacts
+nothing. Since 4.1.0 the workload deletes 4,000 of the 10,000 records with two equality filters and then compacts
+(§9 measures that).
+
 **At the 5% line:** single inserts sit near the line and move with the session:
 - `m1_insert_warm`: +7.0% / +3.2% here. It is over the line in one run only, so it is not a verified regression. One
   insert into a shard of 1,000 records with two indexed fields. The few µs are the steps of the v4 contract per write: the
@@ -167,7 +173,7 @@ and with 1000 shards of 10,000.
 |---|---|---|---|---|
 | Bulk insert | 35.6 s | 40.9 s | 32.0 s | 36.4 s |
 | `createFieldIndex('group')` | 34.4 s | 29.5 s | 37.7 s | 38.4 s |
-| Peak memory of the build | 1512 MiB | 1609 MiB | 2582 MiB | 2878 MiB |
+| Peak memory of the build | 1514 MiB | 1609 MiB | 2276 MiB | 2878 MiB |
 | Disk | 1157 MiB | 1328 MiB | 1280 MiB | 1420 MiB |
 | Warm key lookup p50 / p95 | 0.064 / 0.769 ms | 0.326 / 44.0 ms | 0.275 / 0.285 ms | 4.89 / 5.01 ms |
 | Warm indexed query, 1000 results, p50 / p95 / p99 | 12.4 / 13.1 / 21.9 ms | 19.4 / 26.8 / 28.2 ms | 24.1 / 74.5 / 219 ms | 30.8 / 100.4 / 307 ms |
@@ -207,31 +213,33 @@ pages, or keeps its body as bytes. A single cold operation therefore stays cheap
 times faster than 3.3-dev, which decodes every index it touches at once. Later operations take the decoded form.
 Where the work falls:
 
-- **Key indexes** of a database with at most 16 segments are decoded at the start of its second operation: about
+- **Key indexes** of a database with at most 16 segments: one of at most 64 KiB (about 5,000 keys) is decoded at its
+  first use, except in the process's first operation; any other at the start of the database's next operation. About
   1.8 ms per 10,000 keys. In a larger database a segment's key index is decoded once its lookups pay for it.
 - **A field index** of up to 64 KiB is read whole at its first use, except in the process's first operation. A
   larger one is read whole once it has been used `c / 20` times (c: its values).
-- **The global field index of a sharded database:** its filters answer. From its second operation the process holds
-  the index's body: 1–7 ms at a million records. A command-line process also builds an exact map of values to shards
-  at that operation, from the shards' field index files (a file it already holds as it is, it doesn't read again), when
-  the database has at most a million records. That takes 0.15–1 s at a million records, once; later lookups are a map
-  lookup. Above that size reading every shard's file would take seconds, and in a web request the map couldn't repay
-  itself before the request ends, so neither builds one.
+- **The global field index of a sharded database:** its filters answer. From its second operation a command-line
+  process builds an exact map of values to shards instead, from the shards' field index files (a file it already holds
+  as it is, it doesn't read again), when the database has at most a million records. That takes 0.15–1 s at a million
+  records, once; later lookups are a map lookup. Above that size reading every shard's file would take seconds, and in
+  a web request the map couldn't repay itself before the request ends, so neither builds one: such a process holds the
+  index's body from its second operation (1–7 ms at a million records) and its filters answer from memory.
 - **Data files of a database of more than 16 segments:** reading one record costs about what reading 128 KiB at once
   does, so a file in repeated use is read whole and held. It needs a process with a memory limit, and room under half of the
   cache limit (CONFIGURATION.md "The cache"). A process with no limit holds none.
-- **Field indexes built later:** a writer that only writes never loads field indexes. After a bulk load, the first
+- **Field indexes built later:** a writer that only writes loads no field index, except the index of a field that
+  a `unique` rule checks. After a bulk load, the first
   query of a field builds the indexes of the shards that have none, from their data, and the field's global index.
   For a field of unique values over 100,000 records in 10 shards that took 0.8 s, once (3.3-dev: 0.46 s).
   `createFieldIndex()` after the load does it in advance.
 
-Under PHP-FPM every request is a new process, so the cold numbers apply. A long-running worker reaches the warm
-ones.
+Under PHP-FPM every request starts with empty caches (PHP clears a process's static memory at the end of each
+request), so the cold numbers apply. A long-running worker reaches the warm ones.
 
 ## 5. noneDB and SQLite
 
 `tests/Performance/sqlite_comparison.php`, 2026-10-29, PHP 8.2.0, SQLite 3.43.2, 5 runs per engine and size, each in
-its own process. Every workload returned the same records in the same order on all four engines.
+its own process. Every workload returned the same number of records and the same first record on all four engines.
 
 - **Engines:**
   - **noneDB-indexed:** field indexes on `city`, `age` and `email`; from 10,000 records the database is sharded
@@ -296,15 +304,15 @@ can fall on either; a real device gives its own number.
 
 | Operation | performance, median | durable, median | Syncs (file + directory) |
 |---|---|---|---|
-| Insert one record | 0.018 ms | 0.388 ms | 1 + 0 |
-| Insert 100 records | 0.074 ms | 0.508 ms | 1 + 0 |
-| Update one record by key | 0.024 ms | 0.380 ms | 1 + 0 |
-| Delete one record by key | 0.023 ms | 0.380 ms | 1 + 0 |
-| Create a database | 0.784 ms | 6.990 ms | 5 + 8 |
-| Compact 10,000 records | 16.3 ms | 14.5 ms | 2 + 1 |
+| Insert one record | 0.018 ms | 0.363 ms | 1 + 0 |
+| Insert 100 records | 0.078 ms | 0.496 ms | 1 + 0 |
+| Update one record by key | 0.025 ms | 0.390 ms | 1 + 0 |
+| Delete one record by key | 0.022 ms | 0.398 ms | 1 + 0 |
+| Create a database | 0.774 ms | 6.437 ms | 5 + 8 |
+| Compact 10,000 records (one run) | 23.2 ms | 15.8 ms | 2 + 1 |
 
-A batch costs one sync, whatever its size. A data file's replacement is synced in both modes, so `compact()` costs the
-same in each.
+A batch costs one sync, whatever its size. A data file's replacement is synced in both modes, so `compact()` makes
+the same syncs in each; the two times of the table are one run each.
 
 ## 7. Known limits
 
@@ -375,7 +383,7 @@ php tools/soak.php run --out=DIR --hours=N
 ## 9. 4.1.0 against 4.0.0
 
 4.1.0 is measured against the released 4.0.0 (`git show v4.0.0:noneDB.php`) with the gate of §2: the same
-workloads, method, statistics and rule.
+workloads (`delete_autocompact_10k` now deletes what its name says, §2), method, statistics and rule.
 
 **Result** (2026-11-28, 2 × 24 minutes, Apple M2, macOS 15, PHP 8.4.17, nothing else running):
 - 42 workloads are verified improvements and 21 show no verified change.

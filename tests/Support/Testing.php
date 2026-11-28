@@ -210,6 +210,23 @@ final class Testing
         throw new \InvalidArgumentException("noneDB: no internal method $method");
     }
 
+    /**
+     * A static property of an engine class that is no service (by its short name, e.g. 'Checkpoints'): the memos a
+     * class keeps of its own, outside the Runtime and the kernels
+     * @return mixed
+     */
+    public static function staticOf(string $short, string $name)
+    {
+        foreach (get_declared_classes() as $class) {
+            if (strpos($class, 'noneDB\\Internal\\') === 0 && substr($class, strrpos($class, '\\') + 1) === $short && property_exists($class, $name)) {
+                return \Closure::bind(function (string $name) {
+                    return static::$$name;
+                }, null, $class)($name);
+            }
+        }
+        throw new \InvalidArgumentException("noneDB: no static $short::\$$name");
+    }
+
     private static function serviceOf(Kernel $kernel, string $method)
     {
         if (self::$owners === null) {

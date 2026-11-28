@@ -89,6 +89,12 @@ TXT;
         if (!is_string($dir) || $dir === '') {
             throw new Stop('FAILED', 'no directory: --dir or a config file with dbDir');
         }
+        // One absolute path for the tool and the engines it opens: the tool reads a relative path under the working
+        // directory, the engine would resolve it against the entry script's directory (§2)
+        $real = realpath($dir);
+        if ($real !== false) {
+            $dir = $real;
+        }
         if (isset($o['abort'])) {
             return ['aborted' => Migration::abort($dir)];
         }

@@ -155,6 +155,7 @@ Keys registered after that backup and without a database of their own are outsid
 | `InvalidArgumentException` (restore) | An option other than `force`, or a `force` that is not `true` or `false` | nothing |
 | `RuntimeException` (backup) | The database doesn't exist; a copy failed or didn't read back (the backup is removed) | nothing |
 | `MAINTENANCE_IN_PROGRESS`, `KEY_NOT_REGISTERED`, `LOCK_FAILED` | As for any operation | nothing |
+| `LogicException` | `backup()` or `restore()` inside `transaction()`, or inside a write to the database that has not committed | nothing |
 | `RESTORE_REFUSED` | An incomplete or damaged backup (a damaged rules file too, or one of a newer version); another database's without `force`; another shard size; a restored generation that doesn't verify | nothing (a generation that didn't verify is removed) |
 | `DURABILITY_FAILED` | A sync failed before the commit point (restored data files are synced in performance mode too) | nothing: rolled back |
 | `OUTCOME_UNKNOWN` | A failure after the commit point | read the state again: the next access recovers |

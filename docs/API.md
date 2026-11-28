@@ -80,8 +80,8 @@ $db->checkDB("users");    // true; creates a missing database when autoCreateDB 
 
 ```php
 $db->getDBs(false);       // ["users"]: names only, sorted
-$db->getDBs(true);        // [["name" => "users", "createdTime" => 1793291271, "size" => "185 B"], ...]
-$db->getDBs("users");     // ["name" => "users", "createdTime" => 1793291271, "size" => "185 B"]; false when missing
+$db->getDBs(true);        // [["name" => "users", "createdTime" => 1793291271, "size" => "0 B"], ...]
+$db->getDBs("users");     // ["name" => "users", "createdTime" => 1793291271, "size" => "0 B"]; false when missing
 ```
 
 Only the databases of this instance's `secretKey` are listed. `size` is the size of the data files, with a
@@ -205,7 +205,8 @@ The first element is a filter, the second the changes: one or more operators, ea
   `$eq`s (a path nested), then `setOnInsert`, then the operators. The result is `["n" => 0, "upserted" => key]`.
   A filter with `key` is refused (`upsert filter cannot contain key`). Under one exclusive lock: two processes
   upserting the same filter insert one record.
-- The `set` form of 4.0 is the `set` operator: `[$filter, ["set" => $fields]]` works as it did, and an empty
+- The `set` form of 4.0 is the `set` operator: `[$filter, ["set" => $fields]]` works as it did (a dotted name is
+  now a path: CHANGES.md), and an empty
   `set` changes nothing and returns the number of matching records.
 
 ### increment() / decrement()
@@ -296,7 +297,9 @@ builder's `findOneAndUpdate()` throws `RuntimeException` `WRITE_REJECTED`).
   before now; other values never expire. `purgeExpired()` deletes the expired records. A write that appends
   data also purges a part of them when they are due (at most 10 000 records per write, segment by segment), so a busy
   database stays clean; a quiet one needs `purgeExpired()` from a cron job ([OPERATIONS.md](OPERATIONS.md)).
-  Reads don't hide expired records: filter them (`["expiresAt" => ['$gt' => time()]]`) when it matters.
+  Reads don't hide expired records: filter them (`["expiresAt" => ['$gt' => time()]]`) when it matters. The field
+  gets a field index, as a unique path does (`setRules()` creates it; `dropFieldIndex()` refuses while the rule is
+  there).
 
 The rules live in the database ([STORAGE_FORMAT.md](STORAGE_FORMAT.md) §5.1) and go with backups, restores and
 the switch to shards. noneDB 4.0.0 doesn't know them: don't let a 4.0.0 process write a database that has
@@ -365,7 +368,8 @@ all: when it throws, when a write is refused, and when the process is killed at 
   what every instance of the process holds.
 - **A write that fails ends it.** When a write of records throws inside the callback, or the data or the rules
   refuse it, the transaction can only be rolled back. A refused write throws there: a `RuntimeException` with
-  the code `noneDB::WRITE_REJECTED` and the message that `error` carries outside a transaction (no `["n" => 0,
+  the code `noneDB::WRITE_REJECTED` and the message `noneDB: ` followed by the text that `error` carries outside a
+  transaction (no `["n" => 0,
   "error" => ...]` answers inside one). Whatever the callback does after that, also when it catches the exception
   and returns normally, `transaction()` rolls everything back and throws that first exception.
 
@@ -580,7 +584,7 @@ The contract, the outcomes and every field: [DURABILITY.md](DURABILITY.md) §6. 
 
 ```php
 $db->checkIntegrity("users");
-// ["ok" => true, "database" => "users", "exists" => true, "segments" => 1, "lines" => 3, "records" => 3,
+// ["ok" => true, "database" => "users", "exists" => true, "segments" => 1, "lines" => 4, "records" => 4,
 //  "badLines" => [], "tornTail" => [], "indexMismatches" => [], "bufferedRecords" => 0,
 //  "pendingRecovery" => false, "transaction" => null, "quarantineFiles" => [], "recoveryLog" => [...],
 //  "rules" => ["ok" => true, "file" => "none", "violations" => []]]
@@ -651,8 +655,8 @@ lock waits and timeouts, recovery events, durability, the last `checkIntegrity()
 ### rebuildIndex() / getIndexInfo()
 
 ```php
-$db->rebuildIndex("users");  // ["success" => true, "totalRecords" => 3, "time" => "0.3ms"]
-$db->getIndexInfo("users");  // ["exists" => true, "version" => 1, "created" => ..., "updated" => ..., "totalRecords" => 3,
+$db->rebuildIndex("users");  // ["success" => true, "totalRecords" => 4, "time" => "0.3ms"]
+$db->getIndexInfo("users");  // ["exists" => true, "version" => 1, "created" => ..., "updated" => ..., "totalRecords" => 4,
                              //  "sharded" => false, "path" => ".../segments/main.kix"]; null when missing
 ```
 
@@ -667,11 +671,11 @@ segment and the global ones. Normal operation never needs it; it is a repair too
 $backup = __DIR__ . '/backups/users-' . date('Ymd-His'); // outside dbDir
 $db->backup("users", $backup);
 // ["database" => "users", "dir" => "/var/www/app/backups/users-20261029-142233", "databaseId" => "...", "generation" => 1,
-//  "nextKey" => 4, "records" => 3, "bufferedRecords" => 0, "files" => 6, "bytes" => 1688]
+//  "nextKey" => 6, "records" => 4, "bufferedRecords" => 0, "files" => 6, "bytes" => 1911]
 
 $db->insert("users", ["name" => "after the backup"]);
 $db->restore($backup, "users");
-// ["database" => "users", "generation" => 2, "nextKey" => 5, "records" => 3, "bufferedRecords" => 0,
+// ["database" => "users", "generation" => 2, "nextKey" => 7, "records" => 4, "bufferedRecords" => 0,
 //  "target" => "present", "foreign" => false]
 ```
 
@@ -682,7 +686,7 @@ $db->restore($backup, "users");
   written.
 - `restore($dir, $db, ['force' => false])` makes the backup the content of the database with one commit: after
   a crash it opens as it was or as restored. New records get keys above every key the database handed out
-  (`nextKey` 5 above, not 4).
+  (`nextKey` 7 above, not 6).
 - A backup of another database is `RESTORE_REFUSED` unless `['force' => true]`, which loads it under this
   database's identity. An incomplete or damaged backup is always refused; nothing changes.
 - `target`: `present`, `absent` (the database is created), or `damaged` (`restore()` is the way out of
@@ -742,6 +746,9 @@ noneDB::setDevMode(true);     // no config file needed (development only)
 noneDB::clearConfigCache();   // forget the loaded .nonedb (tests)
 ```
 
+`noneDB::VERSION` (`'4.1.0'`) and `noneDB::STORAGE_FORMAT` (`4`): the library's version and the storage format it
+reads and writes.
+
 ---
 
 ## Errors
@@ -753,7 +760,7 @@ query operators throw `InvalidArgumentException`. States throw `RuntimeException
 |---|---|---|
 | 3301 | `OUTCOME_UNKNOWN` | A failure after a commit point, or an undo that failed: read the state again; the next access recovers |
 | 3302 | `LOCK_FAILED` | A lock was not taken within `lockTimeout`, or was lost |
-| 3304 | `UNSUPPORTED_FORMAT` | `dbDir` holds files that are not noneDB 4 objects: migrate them (MIGRATION.md) or move them |
+| 3304 | `UNSUPPORTED_FORMAT` | `dbDir` holds files that are not noneDB 4 objects: migrate them (MIGRATION.md) or move them; also a rules file written by a newer noneDB (`checkIntegrity()`: `rules.file` `unsupported`; writes and `getRules()` stop, reads go on) |
 | 3305 | `FORMAT_DAMAGED` | A store record, FORMAT, CURRENT or generation is damaged and can't be repaired with proof; the data files are kept |
 | 3306 | `UNSUPPORTED_DURABILITY` | Durable mode on a platform that can't provide it (only Linux can) |
 | 3307 | `DURABILITY_FAILED` | A sync durable mode requires failed before the commit point: rolled back |
@@ -761,7 +768,7 @@ query operators throw `InvalidArgumentException`. States throw `RuntimeException
 | 3309 | `MAINTENANCE_IN_PROGRESS` | Key maintenance or a migration is running or was interrupted (run it again) |
 | 3310 | `RESTORE_REFUSED` | `restore()` refused the backup; nothing changed |
 | 3311 | `MAINTENANCE_BUSY` | Maintenance found a database in use; nothing changed |
-| 3312 | `WRITE_REJECTED` | The data or the rules refused a write of `findOneAndUpdate()`/`findOneAndDelete()` (the other writes answer the message in `error`), or any write of records inside `transaction()` (which is then rolled back); nothing changed |
+| 3312 | `WRITE_REJECTED` | The data or the rules refused a write of `findOneAndUpdate()` (the other writes answer the message in `error`), or any write of records inside `transaction()` (which is then rolled back); nothing changed |
 
 `LogicException`: a file of a database written without its exclusive lock (a bug), a query builder write
 together with `groupBy()`, `cursor()`/`chunk()` with `groupBy()`, `join()` or a spatial filter, a replacing operation inside an uncommitted write, serializing an

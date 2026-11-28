@@ -26,7 +26,7 @@ Every setting of noneDB 4.1.0, the files it keeps, and how to size its cache.
 
 ```json
 {
-    "secretKey": "a random secret of your own",
+    "secretKey": "CHANGE_THIS_TO_A_SECURE_RANDOM_STRING",
     "dbDir": "./db/",
     "autoCreateDB": false
 }
@@ -76,7 +76,8 @@ Values are checked when the instance is created; an invalid value throws `Invali
 key that is not one of the settings below (the message names it, suggests the setting it was probably meant to be,
 and lists them), in the array and in a `.nonedb` file, and a setting given as `null`. Boolean settings accept `true`/`false`, `1`/`0` and `"1"`/`"0"`/
 `"true"`/`"false"` (any case), nothing else. Numeric settings take numbers or numeric strings; booleans,
-arrays, `"10abc"` and NAN are refused.
+arrays, `"10abc"` and NAN are refused. `cacheMemoryLimit` takes an integer or a string of digits (no float, no
+exponent), or `'auto'`.
 
 | Setting | Type | Default | Meaning |
 |---|---|---|---|
@@ -246,9 +247,9 @@ $db->getShardInfo("big");          // ["sharded" => true, "shards" => 1, ..., "s
 | 10,000 (default) | More files; a cold lookup loads less (one shard's key index) |
 | 100,000 | Fewer files; faster queries that read every shard |
 
-Measured on 10 million records ([PERFORMANCE.md](PERFORMANCE.md)): a key lookup in a new process takes about
-1.5 ms with either size; an indexed query of 1000 results 120 ms with 100 shards and 310 ms with 1000 shards in
-a new process, 12 and 26 ms once its indexes are cached.
+Measured on 10 million records ([PERFORMANCE.md](PERFORMANCE.md) §3): a key lookup in a new process takes about
+1.4 ms with either size; an indexed query of 1000 results 116 ms with 100 shards and 303 ms with 1000 shards in
+a new process, 12 and 24 ms once its indexes are cached.
 
 ---
 
@@ -342,7 +343,8 @@ new noneDB(['cacheMemoryLimit' => 'auto']);           // the default: half of me
 - **Key index:** about 12 bytes per record (its checkpoint body). A segment in constant use is decoded to about
   80 bytes per record for faster lookups: in a database of at most 16 segments at once, in a larger one once
   its lookups pay for it. A process's first operation never decodes, so a one-shot script stays light.
-- **Field index:** a file of at most 64 KiB is loaded whole at its first use. A larger one is read by equality
+- **Field index:** a file of at most 64 KiB is loaded whole at its first use, except in the process's first
+  operation (there a lookup reads its pages). A larger one is read by equality
   lookups along their path only, about 4 KiB per page, and the pages are kept; it is loaded whole once lookups
   pay for it. Ranges and sorting by the field load it whole (20–80 bytes per record with up to 1000 distinct values, about 190 when every value differs).
 - **Global field index:** 4 to 8 bytes per value of the largest shard, per shard (a unique field over 10 million
@@ -405,14 +407,14 @@ requests prefer queries that touch few shards: key lookups and indexed fields wh
 Development:
 
 ```json
-{ "secretKey": "a random secret of your own", "dbDir": "./db/", "shardingEnabled": false }
+{ "secretKey": "CHANGE_THIS_TO_A_SECURE_RANDOM_STRING", "dbDir": "./db/", "shardingEnabled": false }
 ```
 
 Production:
 
 ```json
 {
-    "secretKey": "a random secret of your own",
+    "secretKey": "CHANGE_THIS_TO_A_SECURE_RANDOM_STRING",
     "dbDir": "/var/lib/app/nonedb/",
     "autoCreateDB": false,
     "shardSize": 50000,

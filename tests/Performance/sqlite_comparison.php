@@ -294,7 +294,7 @@ function removeDir(string $dir): void
     @rmdir($dir);
 }
 
-echo "noneDB vs SQLite " . SQLite3::version()['versionString'] . " — PHP " . PHP_VERSION . ", " . PHP_OS_FAMILY
+echo "noneDB vs SQLite " . (new PDO('sqlite::memory:'))->getAttribute(PDO::ATTR_SERVER_VERSION) . " — PHP " . PHP_VERSION . ", " . PHP_OS_FAMILY
     . ", runs {$options['runs']}, SQLite synchronous {$options['sync']}, noneDB durability performance\n";
 foreach ($sizes as $size) {
     $samples = [];

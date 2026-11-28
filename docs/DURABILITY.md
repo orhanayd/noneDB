@@ -46,9 +46,10 @@ Every write operation has one **commit point** (§3). It ends in exactly one of 
 - An operation never returns success in the rolled-back or unknown cases.
 - A rollback is never claimed when its sync did not succeed.
 - `getDurability()['lastOperation']['outcome']` is `committed`, `rolled_back` or `unknown`.
-- An *operation* is one public write call (`insert`, `update`, `delete`, `createDB`, `dropDB`, `flush`,
-  `compact`, `convertToSharded`, `restore`, the index methods, the query builder's `update`/`delete`/`removeFields`, and
-  `recovery` for recovery work a read had to do). A call that wrote nothing (an update that matched no
+- An *operation* is one public write call (`insert`, `update`, `delete`, `bulkWrite`, `createDB`, `dropDB`, `flush`,
+  `compact`, `convertToSharded`, `restore`, `setRules`, `purgeExpired`, `transaction`, the index methods, the query
+  builder's writes (`update`, `delete`, `removeFields`, `findOneAndUpdate`, `findOneAndDelete`, ...), and `recovery`
+  for recovery work a read had to do; §6 lists the names). A call that wrote nothing (an update that matched no
   record) is not one and leaves the report as it was. Work deferred until an operation committed
   (auto-compaction, a buffer flush, a migration to shards) is part of no operation's outcome: its failure
   is logged (`deferred-failed`) and retried.
@@ -71,13 +72,13 @@ Every write operation has one **commit point** (§3). It ends in exactly one of 
 | New directory | `mkdir` → sync its parent directory, for every directory created (a generation, `segments/`, `buffer/`, `recovery/`, dbDir itself) |
 | Sharded write session | Set `j` (synced) → an insert reserves keys in `shards.json` (atomic replacement) → append (above) **⇒** → a delete writes `shards.json` → clear `j`. An update writes no `shards.json`. |
 | Segment compaction (STORAGE_FORMAT §6.2) | New epoch (synced) → remove the checkpoint → temp data file, sync file → rename **⇒** → sync dir → fresh checkpoint |
-| Generation switch (§5.2) | PREPARE: every file synced, every new directory synced into its parent → INTENT record (synced) → CURRENT replacement **⇒** → CLEANUP → sync `generations/` → DONE. `g` is cleared only after that sync; if it fails, `g` stays and the next session finishes the cleanup. A failure during PREPARE removes the new generation. |
-| Database creation (§8.1) | `c` record (synced) → sync dbDir (the directory's entry) → generation 1, `CURRENT` (each file and new directory synced) → `FORMAT` (atomic replacement) **⇒** when its dir sync succeeded → clear `c` |
-| Database drop (§8.2) | `d` and a new epoch (one record, synced) → remove `FORMAT` → sync dir **⇒** → remove the rest → sync dir → clear `d`. `d` stays when that last sync fails (the next session finishes the drop). If the `d` record can't be synced, `d` is withdrawn by a synced record (*rolled back*); if that fails too, *unknown*. |
-| Quarantine before a cut (§7.2) | Copy → sync file → rename → sync dir → read back and verify, all **before** the source is cut. A failed sync: nothing is cut, the write fails (*rolled back*). |
-| Backup (§10.2) | The database is not written. Every copied file synced, every new directory synced into its parent → `manifest.json` (atomic replacement) **⇒** |
-| Restore (§10.3) | PREPARE: every file of X with the sync of its kind (data and buffer files synced in both modes, as replaced data files) → a present database: the generation-switch row; an absent one: the creation row; a damaged one: the state record with a new epoch (synced) → `CURRENT` replacement **⇒** → `FORMAT` replacement when it was invalid |
-| Maintenance (§9) | `m` + epoch records (synced) → work (a rotation's renames, then sync dbDir) → journal `COMMITTED` (atomic replacement) **⇒** → STORE copies → clear `m` (synced) → remove the journal → sync its directory. A failure before the commit keeps the journal open: the store stays closed until the maintenance is run again (it continues) or aborted. Only a rotation whose verification fails undoes its renames and closes the journal. A failure after the commit: `MAINTENANCE_IN_PROGRESS` (run it again); a failed dir sync of the journal's commit or removal, or of a STORE copy: *unknown*. |
+| Generation switch (STORAGE_FORMAT §5.2) | PREPARE: every file synced, every new directory synced into its parent → INTENT record (synced) → CURRENT replacement **⇒** → CLEANUP → sync `generations/` → DONE. `g` is cleared only after that sync; if it fails, `g` stays and the next session finishes the cleanup. A failure during PREPARE removes the new generation. |
+| Database creation (STORAGE_FORMAT §8.1) | `c` record (synced) → sync dbDir (the directory's entry) → generation 1, `CURRENT` (each file and new directory synced) → `FORMAT` (atomic replacement) **⇒** when its dir sync succeeded → clear `c` |
+| Database drop (STORAGE_FORMAT §8.2) | `d` and a new epoch (one record, synced) → remove `FORMAT` → sync dir **⇒** → remove the rest → sync dir → clear `d`. `d` stays when that last sync fails (the next session finishes the drop). If the `d` record can't be synced, or `FORMAT` can't be removed (`dropDB()` answers `success` false), `d` is withdrawn by a synced record (*rolled back*); if that fails too, *unknown*. |
+| Quarantine before a cut (STORAGE_FORMAT §7.2) | Copy → sync file → rename → sync dir → read back and verify, all **before** the source is cut. A failed sync: nothing is cut, the write fails (*rolled back*). |
+| Backup (STORAGE_FORMAT §10.2) | The database is not written. Every copied file synced, every new directory synced into its parent → `manifest.json` (atomic replacement) **⇒** |
+| Restore (STORAGE_FORMAT §10.3) | PREPARE: every file of X with the sync of its kind (data and buffer files and `rules` synced in both modes, as replaced files) → a present database: the generation-switch row; an absent one: the creation row; a damaged one: the state record with a new epoch (synced) → `CURRENT` replacement **⇒** → `FORMAT` replacement when it was invalid |
+| Maintenance (STORAGE_FORMAT §9) | journal `STARTED` (atomic replacement; a rotation) → `m` + epoch records (synced) → work (a rotation's renames, then sync dbDir) → journal `COMMITTED` (atomic replacement) **⇒** → STORE copies → clear `m` (synced) → remove the journal → sync its directory. A failure before the commit keeps the journal open: the store stays closed until the maintenance is run again (it continues) or aborted. Only a rotation whose verification fails undoes its renames and closes the journal. A failure after the commit: `MAINTENANCE_IN_PROGRESS` (run it again); a failed dir sync of the journal's commit or removal, or of a STORE copy: *unknown*. |
 
 ### 3.1 Transactions
 
@@ -90,11 +91,11 @@ Every write operation has one **commit point** (§3). It ends in exactly one of 
 | The appends | no sync of their own: the commit syncs each data file once |
 | Commit, one database written | sync every data file (F) and the directory of every file created → the state record without `m` and an empty header (one write) **⇒** → sync `LOCK`. A data file that can't be synced: `DURABILITY_FAILED`, the transaction is undone. The record's own sync failing: *unknown*. |
 | Commit, several databases written | sync every data file of every database → create the marker `.nonedb-maintenance/txn/{id}` **⇒** → sync the marker and its directory (failing: *unknown*; the databases stay pending and the next session reads the marker) → each database: the state record without `m`, synced → remove the marker |
-| Undo in the process | cut every file back (synced), remove the derived files of the journal, the state record without `m` (synced). A step that fails leaves the database pending: *rolled back*, `pendingRecovery`. |
+| Undo in the process | remove the derived files of the journal, cut every file back (synced), the state record without `m` (synced). A step that fails leaves the database pending: *rolled back*, `pendingRecovery`. |
 | Recovery of a pending database (§5) | cut the files (quarantine first), then sync every data file of the journal that is there, cut by this recovery or found at its size (an undo may have cut it without its sync) → the state record without `m` (synced). A sync that fails stops the session with `DURABILITY_FAILED`; the next session recovers again, or finds it done. |
 | Recovery of a pending database whose marker exists (§5): it is completed | sync the marker, then its directory (the process that made the marker may have died before it synced them, or its syncs failed) → the state record without `m` (synced) → sync the `LOCK` of every other database the marker names (its End write may be written and not yet synced) → remove the marker. A sync of the marker or of its directory that fails stops the session with `DURABILITY_FAILED`, and the database stays pending; the record's own sync failing stops it too. A `LOCK` of another database that can't be synced leaves the marker where it is, and fails nothing. |
 
-- Syncs: one database, `2F + 1` (begin, a line for each further file, each data file once, the commit); several, `N + 2F + 2` over all of them, the marker and its directory included. A `bulkWrite()` of 1200 updates in one segment takes 3 syncs where 1200 single updates take 1200; a `bulkWrite()` of one entry takes 3 where the single call takes 1.
+- Syncs: one database, `2F + 1` (begin, a line for each further file, each data file once, the commit); several, `N + 2F + 2` over all of them, the marker and its directory included. A `bulkWrite()` of 1200 updates in one segment takes 3 syncs where 1200 single updates take 1200 (2400 in a sharded database, whose every write also syncs its `j` flag); a `bulkWrite()` of one entry takes 3 where the single call takes 1 (2 in a sharded database).
 - These are the syncs of the journal and of the data. In the sharded layout the shard list comes on top, as for every write there: `shards.json` is replaced durably by each write of the transaction that changes its counters, an insert or a delete (its temp file and its directory). The journal flag `j` of a shard (§5) is not written inside a transaction: the shard's line in the journal covers its counters.
 - Performance mode syncs none of this and writes the same bytes: after a process crash the journal undoes the transaction (§5); after a power loss nothing is promised (§1).
 - A transaction that wrote nothing writes nothing to `LOCK`. One that wrote to one database makes no marker.
@@ -138,7 +139,7 @@ Recovery runs at the next lock acquisition. Data is not returned before it compl
 | Complete lines past a checkpoint | Replayed (roll forward). |
 | `j` / `J` | Shard counters recounted from the data. `J` (all segments): the derived files nothing bears out are removed (STORAGE_FORMAT §7.3). |
 | `g` | Generation recovery (STORAGE_FORMAT §5.2). |
-| `c` / `d` | Creation is undone; a drop is finished (§8.3). |
+| `c` / `d` | Creation is undone; a drop is finished (STORAGE_FORMAT §8.3). |
 | `m` and an open transaction header of the record's epoch (a **pending** transaction) | Undone, or completed when its marker exists (STORAGE_FORMAT §7.4): the files cut back to their sizes before it (the bytes to quarantine first), the derived files it wrote removed, a new lock epoch. Before any other recovery, by a session of any kind. |
 | `m` or an open maintenance journal | Closed until the maintenance is run again. |
 

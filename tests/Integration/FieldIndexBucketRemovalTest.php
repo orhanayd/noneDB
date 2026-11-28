@@ -7,7 +7,7 @@ use noneDB\Tests\Support\Formats;
 use noneDB\Tests\Support\Testing;
 
 /**
- * docs/ARCHITECTURE.md "Field indexes": an index held in memory follows the data by replaying the lines written after
+ * docs/ARCHITECTURE.md "Memory", "Tails": an index held in memory follows the data by replaying the lines written after
  * what it covers. Removing k keys from a bucket of n keys in one replay costs n + k, never k × n: a delete of many
  * records that share one value of an indexed field (a TTL purge of records that expire together) is as fast as one
  * of records whose values all differ.

@@ -4,7 +4,7 @@
 
 namespace noneDB\Internal\Storage;
 
-use function array_keys, basename, bin2hex, clearstatcache, count, crc32, end, explode, fclose, file_exists, file_get_contents, filesize, fopen,
+use function array_keys, basename, bin2hex, clearstatcache, count, crc32, end, fclose, file_exists, file_get_contents, filesize, fopen,
 fread, fseek, hash, in_array, intdiv, is_array, is_file, is_int, is_string, json_decode, max, min, random_bytes,
 range, sprintf, strlen, strpos, strrpos, substr, time;
 
@@ -20,7 +20,13 @@ final class Checkpoints
     /** @var \noneDB\Internal\Cache\Runtime */
     private $rt;
 
-    /** @var array<string, string> data file => its checkpoint file (a pure memo of ckptPath()) */
+    /** Paths the memo of ckptPath() holds at most: more segments than the caches keep, about 1 MiB */
+    private const PATHS_KEPT = 4096;
+
+    /**
+     * @var array<string, string> data file => its checkpoint file (a pure memo of ckptPath(): every cache that names
+     * a checkpoint holds the one string of its path). A static of this class, outside the Runtime: emptied when full
+     */
     private static $ckptPaths = [];
 
     private $currentGenerations;
@@ -150,7 +156,7 @@ final class Checkpoints
         if (isset(self::$ckptPaths[$dataPath])) {
             return self::$ckptPaths[$dataPath];
         }
-        if (count(self::$ckptPaths) >= 65536) {
+        if (count(self::$ckptPaths) >= self::PATHS_KEPT) {
             self::$ckptPaths = [];
         }
         return self::$ckptPaths[$dataPath] = substr($dataPath, 0, -6) . '.kix';
@@ -326,9 +332,11 @@ final class Checkpoints
         if ($size <= $from) {
             return;
         }
+        // $size is what the file holds (its size a moment ago, or a cut): a file that can't be read to it is a failure,
+        // never a segment with fewer lines
         $fp = @fopen($this->segments->segDataPath($dbname, $shardId), 'rb');
         if ($fp === false) {
-            return;
+            throw new \RuntimeException("noneDB: a data file of database '{$dbname}' can't be read");
         }
         $base = $shardId === null ? 0 : $shardId * $this->segments->shardSizeOf($dbname);
         $limit = $shardId === null ? null : $base + $this->segments->shardSizeOf($dbname);
@@ -415,6 +423,9 @@ final class Checkpoints
             $buffer = (string)substr($buffer, $pos);
         }
         fclose($fp);
+        if ($read < $size) {
+            throw new \RuntimeException("noneDB: a data file of database '{$dbname}' could not be read to its end");
+        }
         $index['p'] = $p;
         $index['l'] = $l;
         $index['x'] = $x;
@@ -447,16 +458,17 @@ final class Checkpoints
     }
 
     /**
-     * Before an undo cuts back the data files of $marks ([data path => [size, dev, ino]], RollbackScope): the lines past
-     * each cut (linesIn()), read while they are there, of every file whose key index this process holds decoded and
-     * verified ([index path => lines]): what dropUndone() takes back from the decoded arrays
+     * Before an undo cuts back the data files of $marks ([data path => [size, dev, ino]], RollbackScope): the bytes past
+     * each cut, read while they are there, of every file whose key index this process holds decoded and verified
+     * ([index path => bytes]): dropUndone() reads their lines after the cut and takes them back from the decoded arrays
      */
-    public function linesPastCuts($dbname, array $marks)
+    public function linesPastCuts(array $marks)
     {
-        // What only saves a load never stands in the undo's way: at most CHECKPOINT_BYTES of lines of all the files
-        // together (a file past that keeps none: its key index goes, as before), and on any failure none at all
+        // What only saves a load never stands in the undo's way: before the cuts nothing but the bytes as they are, at
+        // most UNDO_PAST_CUT_BYTES of all the files together (a file past that keeps none: its key index goes, as
+        // before; a larger undo costs more to take back than a load), and on any failure none at all
         $found = [];
-        $budget = self::CHECKPOINT_BYTES;
+        $budget = self::UNDO_PAST_CUT_BYTES;
         try {
             foreach ($marks as $dataPath => [$cut]) {
                 $path = self::ckptPath($dataPath);
@@ -468,12 +480,11 @@ final class Checkpoints
                     || (int)$index['s'] - $cut > $budget) {
                     continue;
                 }
-                $lines = $this->linesIn($dbname, $dataPath, $cut, (int)$index['s']);
-                if ($lines !== null) {
-                    $budget -= (int)$index['s'] - $cut;
-                    $this->indexStats['linesPastCuts'] += count($lines); // @test
-                    $this->indexStats['pastCutBytes'] += (int)$index['s'] - $cut; // @test
-                    $found[$path] = $lines;
+                $bytes = (string)@file_get_contents($dataPath, false, null, $cut, (int)$index['s'] - $cut);
+                if (strlen($bytes) === (int)$index['s'] - $cut) {
+                    $budget -= strlen($bytes);
+                    $this->indexStats['pastCutBytes'] += strlen($bytes); // @test
+                    $found[$path] = $bytes;
                 }
             }
         } catch (\Throwable $e) {
@@ -503,61 +514,85 @@ final class Checkpoints
         $kept = [];
         foreach ($marks as $dataPath => [$cut]) {
             $path = self::ckptPath($dataPath);
-            $index = $this->indexCache[$path] ?? null;
-            $header = $index === null ? null : KeyIndex::readHeader($path);
-            if ($header === null || $header['s'] > $cut || $header['s'] !== $index['ck']) {
-                continue;
-            }
-            [$shardId, $base] = $this->rangeOf($dbname, $dataPath);
-            if ($index['kb'] !== '') {
-                $fresh = KeyIndex::fromFile($header, $index['kb']);
-                $fresh['ckh'] = $header['h'];
-                $this->replaySegment($dbname, $shardId, $fresh, $cut);
-                $kept[$path] = $fresh + $index; // (and the members a load adds)
-                continue;
-            }
-            $between = isset($pastCuts[$path]) ? $this->linesIn($dbname, $dataPath, $header['s'], $cut) : null;
-            if ($between === null) {
-                continue;
-            }
-            $this->indexStats['replayedLines'] += count($between); // @test
-            // The entry of each key at the cut: its last line between the checkpoint and the cut, else the body's
-            $at = [];
-            $n = $header['n'];
-            foreach ($between as [$entry, $offset]) {
-                $n = max($n, $entry[1] - $base + 1);
-                $at[$entry[1]] = $entry[0] === 't' ? null : [$offset + $entry[2], $entry[3]];
-            }
-            $keys = [];
-            foreach ($pastCuts[$path] as [$entry]) {
-                $keys[$entry[1]] = true;
-            }
-            $body = KeyIndex::entriesAt($path, $header, array_keys($keys));
-            if ($body === null) {
-                continue;
-            }
-            unset($this->indexCache[$path]); // sole owner: the arrays change in place
-            $at += $body;
-            $live = [];
-            foreach ($keys as $key => $unused) {
-                $live[$key] = isset($at[$key]);
-                if ($live[$key]) {
-                    $index['p'][$key] = $at[$key][0];
-                    $index['l'][$key] = $at[$key][1];
-                } else {
-                    unset($index['p'][$key], $index['l'][$key]);
+            try {
+                $index = $this->indexCache[$path] ?? null;
+                $header = $index === null ? null : KeyIndex::readHeader($path);
+                if ($header === null || $header['s'] > $cut || $header['s'] !== $index['ck']) {
+                    continue;
                 }
+                [$shardId, $base, $limit] = $this->rangeOf($dbname, $dataPath);
+                if ($index['kb'] !== '') {
+                    $fresh = KeyIndex::fromFile($header, $index['kb']);
+                    $fresh['ckh'] = $header['h'];
+                    $this->replaySegment($dbname, $shardId, $fresh, $cut);
+                    $kept[$path] = $fresh + $index; // (and the members a load adds)
+                    continue;
+                }
+                // The lines past the cut: their keys, a tombstone or a record each, in their order
+                $past = [];
+                $read = isset($pastCuts[$path]) && $this->eachLineOf($pastCuts[$path], $cut, $base, $limit, function (array $entry) use (&$past) {
+                    $past[] = [$entry[1], $entry[0] === 't'];
+                });
+                if (!$read) {
+                    continue;
+                }
+                $this->indexStats['linesPastCuts'] += count($past); // @test
+                $keys = [];
+                foreach ($past as [$key]) {
+                    $keys[$key] = true;
+                }
+                // The entry of each of those keys at the cut: its last line between the checkpoint and the cut (the
+                // lines one at a time: only the entries of these keys are kept), else the body's
+                $at = [];
+                $n = $header['n'];
+                $between = 0;
+                if ($cut - $header['s'] > self::CHECKPOINT_BYTES) {
+                    continue;
+                }
+                $collect = function (array $entry, int $offset) use (&$at, &$n, &$between, $keys, $base) {
+                    $n = max($n, $entry[1] - $base + 1);
+                    $between++;
+                    if (isset($keys[$entry[1]])) {
+                        $at[$entry[1]] = $entry[0] === 't' ? null : [$offset + $entry[2], $entry[3]];
+                    }
+                };
+                $bytes = (string)@file_get_contents($dataPath, false, null, $header['s'], $cut - $header['s']);
+                if (strlen($bytes) !== $cut - $header['s'] || !$this->eachLineOf($bytes, $header['s'], $base, $limit, $collect)) {
+                    continue;
+                }
+                unset($bytes);
+                $this->indexStats['replayedLines'] += $between; // @test
+                $this->indexStats['undoEntries'] += count($at); // @test
+                $body = KeyIndex::entriesAt($path, $header, array_keys($keys));
+                if ($body === null) {
+                    continue;
+                }
+                unset($this->indexCache[$path]); // sole owner: the arrays change in place
+                $at += $body;
+                $live = [];
+                foreach ($keys as $key => $unused) {
+                    $live[$key] = isset($at[$key]);
+                    if ($live[$key]) {
+                        $index['p'][$key] = $at[$key][0];
+                        $index['l'][$key] = $at[$key][1];
+                    } else {
+                        unset($index['p'][$key], $index['l'][$key]);
+                    }
+                }
+                foreach ($past as [$key, $tombstone]) {
+                    $index['d'] -= $live[$key] ? 1 : 0;
+                    $index['t'] -= $tombstone ? 1 : 0;
+                    $live[$key] = !$tombstone;
+                }
+                $index['n'] = $n;
+                $index['s'] = $cut;
+                $index['live'] = count($index['p']);
+                $index['tl'] = $between;
+                $kept[$path] = $index;
+            } catch (\Throwable $e) {
+                // What only saves a load never stops the undo: a read that fails drops this index (it is loaded again)
+                unset($kept[$path]);
             }
-            foreach ($pastCuts[$path] as [$entry]) {
-                $index['d'] -= $live[$entry[1]] ? 1 : 0;
-                $index['t'] -= $entry[0] === 't' ? 1 : 0;
-                $live[$entry[1]] = $entry[0] !== 't';
-            }
-            $index['n'] = $n;
-            $index['s'] = $cut;
-            $index['live'] = count($index['p']);
-            $index['tl'] = count($between);
-            $kept[$path] = $index;
         }
         $this->cache->invalidateWrittenSegments($dbname, $written);
         foreach ($kept as $path => $index) {
@@ -580,29 +615,22 @@ final class Checkpoints
     }
 
     /**
-     * The complete lines of bytes [$from, $to) of a segment's data file, as [classifyLine() entry, offset] pairs; null
-     * when they are more than CHECKPOINT_BYTES, are not all there, or one is no record or tombstone of the segment
+     * Each complete line of $bytes, the bytes of a segment's data file from offset $from, one at a time:
+     * $fn(classifyLine() entry, offset of the line). False (and $fn is called no more) when one is no record or tombstone
+     * of the segment (keys from $base, below $limit), or the bytes don't end with a line end
      */
-    private function linesIn($dbname, $dataPath, $from, $to)
+    private function eachLineOf(string $bytes, int $from, int $base, ?int $limit, callable $fn): bool
     {
-        if ($to - $from > self::CHECKPOINT_BYTES) {
-            return null;
-        }
-        $bytes = (string)@file_get_contents($dataPath, false, null, $from, $to - $from);
-        if (strlen($bytes) !== $to - $from) {
-            return null;
-        }
-        [, $base, $limit] = $this->rangeOf($dbname, $dataPath);
-        $lines = [];
-        foreach ($bytes === '' ? [] : explode("\n", substr($bytes, 0, -1)) as $json) {
-            $entry = $this->classifyLine($json, $base, $limit);
+        $at = 0;
+        while (($eol = strpos($bytes, "\n", $at)) !== false) {
+            $entry = $this->classifyLine(substr($bytes, $at, $eol - $at), $base, $limit);
             if ($entry === null) {
-                return null;
+                return false;
             }
-            $lines[] = [$entry, $from];
-            $from += strlen($json) + 1;
+            $fn($entry, $from + $at);
+            $at = $eol + 1;
         }
-        return $lines;
+        return $at === strlen($bytes);
     }
 
     /**
@@ -1120,4 +1148,10 @@ final class Checkpoints
     }
     public const CHECKPOINT_LINES = 64;
     public const CHECKPOINT_BYTES = 1048576;
+
+    /**
+     * Bytes past their cuts an undo reads, of all the files together, before it cuts them, to keep the key indexes it
+     * holds decoded (linesPastCuts()): a larger undo drops them, and its process holds no more before its cuts
+     */
+    private const UNDO_PAST_CUT_BYTES = 65536;
 }

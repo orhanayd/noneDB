@@ -723,12 +723,16 @@ trait noneDBQuery_Execution
         return $k <= 1000 ? max(1, $k) : null;
     }
 
+    /** A sort key that is a join alias, or a path into the joined record ("alias.field"): the join runs first */
     private function sortsByJoinAlias(): bool
     {
         $aliases = array_column($this->joinConfigs, 'alias');
         foreach ($this->sortKeys as $sk) {
-            if (in_array($sk['field'], $aliases, true)) {
-                return true;
+            $field = (string)$sk['field'];
+            foreach ($aliases as $alias) {
+                if ($field === $alias || strncmp($field, $alias . '.', strlen($alias) + 1) === 0) {
+                    return true;
+                }
             }
         }
         return false;

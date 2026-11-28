@@ -614,6 +614,9 @@ final class Source
     }
 
 
+
+
+
     private function wholeJson(string $path): ?array
     {
         $fp = fopen($path, 'rb');
@@ -623,7 +626,18 @@ final class Source
             return null;
         }
         $json = json_decode((string)file_get_contents($path), true);
-        return is_array($json) && array_keys($json) === ['data'] && is_array($json['data']) ? $json['data'] : null;
+        if (is_array($json) && array_keys($json) === ['data'] && is_array($json['data'])) {
+            return $json['data'];
+        }
+
+
+        $fp = fopen($path, 'rb');
+        $first = fgets($fp);
+        fclose($fp);
+        if (!is_array(json_decode(rtrim((string)$first, "\r\n"), true))) {
+            throw new Stop('AMBIGUOUS_SOURCE', basename($path) . ': its data decodes neither as one JSON document nor as JSONL lines (a file a crash cut?)');
+        }
+        return null;
     }
 
 
@@ -2336,6 +2350,12 @@ TXT;
         $dir = $o['dir'] ?? $config['dbDir'] ?? null;
         if (!is_string($dir) || $dir === '') {
             throw new Stop('FAILED', 'no directory: --dir or a config file with dbDir');
+        }
+
+
+        $real = realpath($dir);
+        if ($real !== false) {
+            $dir = $real;
         }
         if (isset($o['abort'])) {
             return ['aborted' => Migration::abort($dir)];

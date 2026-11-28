@@ -67,7 +67,7 @@ is never interpreted. Sync requirements and operation outcomes are in [DURABILIT
 ```
 
 - `keys` is sorted and has no duplicates.
-- Every write goes through `STORE.LOCK` held exclusively. It writes `STORE.2` and then `STORE`, both with the same content and a `seq` one higher than before, each by atomic replacement.
+- Every write goes through `STORE.LOCK` held exclusively. It writes `STORE.2` and then `STORE`, both with the same content and a `seq` one higher than before, each by atomic replacement. (The repair of one copy below writes the valid copy's content, its `seq` unchanged.)
 - **Invariant:** while no maintenance journal is open, both copies are valid and identical.
 
 **Reading, with no open maintenance journal (§9.1):**
@@ -211,7 +211,7 @@ crc      = 8 lowercase hex digits        ; crc32 of the header or the line befor
 | new or damaged | open | `FORMAT_DAMAGED`: nothing says whether the transaction is undone; no file is changed. (Not for an absent database, which has no transaction: §7.4 step 0.) |
 | any | not open | No transaction. |
 
-The area is read when `m` is set, when the record is new or damaged, when a transaction begins, by maintenance and by `checkIntegrity()`; never by an operation that finds a plain record.
+The area is read when `m` is set, when the record is new or damaged, when a transaction begins, by maintenance, by `checkIntegrity()`, and by `dropDB()` and `restore()` (they close a header that is still open, §7.4); never by another operation that finds a plain record.
 
 #### 4.2.2 Turnstile `.nonedb-maintenance/turnstile/{locator}`
 
@@ -232,7 +232,7 @@ guards the database.
   lock paths, take each turnstile in turn (while they hold the `LOCK`s of the databases taken before it).
 - With `lockTimeout` 0 (wait for ever) both waits poll every `lockRetryDelay`, where a process without the setting
   blocks in `flock()`: under contention such a process gets fewer turns than one without the setting.
-- The file is empty, never written and never read: created on first use with `c` (`filePermissions`, its directories
+- The file is empty, never written and never read: created on first use with `c+` (`filePermissions`, its directories
   `directoryPermissions`), opened and kept like `LOCK` handles (close-on-exec, one per process, checked by pid and
   inode). noneDB never removes it: like `LOCK`, it stays when the database is dropped; a turnstile whose database is
   gone, or of a locator no key uses any more, is an empty file that nothing reads. Removing turnstile files (or the
@@ -471,7 +471,7 @@ The key index maps every live key of a segment to its record: byte offset and le
   - The body of an `.rx` file is one line of JSON, id → node, then the entries of its leaves in the order of those nodes, each five 64-bit little-endian integers (key, then its box). A node is `[level, box, items]`: a box is four integers (null only without items), the items of a leaf (level 0) the number of its entries, the items above a leaf the ids of nodes of a lower level, each named once. The header's `bc` is the crc32 of the body. A body that doesn't match it, or that is not such a tree, makes the file invalid. (The other formats check their pages or blocks; a `.grx` has no body.)
   - A number in a file never decides how much is read: a page, a body or a record the file doesn't hold makes the file invalid.
   - Line 1 of an `.fx`, `.gfx`, `.rx` or `.grx` file is a JSON header that starts with `kind`, `v` and `field`; the body follows. An `.fx` or `.rx` header holds `s`, `e` and `h` (an `.fx` has `w` before them, an `.rx` `q` and `ns`); a global header holds one such entry per shard in `sh`.
-  - A segment index (`.fx`, `.rx`) is valid when `kind`, `v` and `field` match, `e` equals the segment's checkpoint epoch, `s` ≤ the checkpoint's `s`, and `h` matches. Loading replays the data lines after `s`.
+  - A segment index (`.fx`, `.rx`) is valid when `kind`, `v` and `field` match, `e` equals the segment's checkpoint epoch, `s` ≤ the bytes of the segment's complete lines (the `.kix` on disk may cover fewer: the lines after it are replayed), and `h` matches. Loading replays the data lines after `s`.
   - An invalid index is rebuilt from the data under the exclusive lock.
 - **Global indexes:**
   - `.gfx` and `.grx` hold, per shard, `{s, e, h}` (`.grx`: and the shard's box) in the header member `sh`, and the lock epoch `le` they were written under. An entry describes the shard's segment index at `s`.
@@ -557,7 +557,8 @@ The global field index of a sharded database tells which shards may hold a value
   - FORMAT repair, shard metadata rebuilt, index dropped,
   - a generation recovered, or its cleanup failed,
   - deferred job failure,
-  - restore, foreign restore.
+  - restore, foreign restore,
+  - a transaction rolled back, completed, discarded or found abandoned (§7.4; what its undo cut: `txn-undo`).
 - Store-level events (a STORE copy repaired, a manual rebuild) go to `.nonedb-maintenance/log.jsonl` (§3).
 - The log never contains record values or key material.
 
@@ -600,7 +601,7 @@ A transaction over several databases has one more file: the **marker** `.nonedb-
    - Durable mode syncs each of those `LOCK` files before the marker goes: the End write another session has written may not be synced yet, and a power loss must not take it after the marker that would complete its database again.
 
 - Every step can be repeated: a file at or below its `size` is not cut again, the same bytes get the same quarantine name, the state record is written last.
-- `checkIntegrity()`, `explain()` and `getMetrics()` report a pending or abandoned transaction and change nothing.
+- `checkIntegrity()`, `explain()` and `getMetrics()` recover nothing and change nothing. `checkIntegrity()` reports a pending or abandoned transaction (`transaction`, `ok` false); `getMetrics()` reports a pending one (`database.state.recoveryPending`), not an abandoned one; `explain()` reports neither (it plans over the files as they are).
 - Key maintenance (§9.2): once it holds `STORE.LOCK` (no transaction runs then), and before it locks a target, every database of the key whose `LOCK` names a transaction and that no process holds is opened by a usual session: a pending transaction is undone or completed, an abandoned one is closed as it is (the state record, a header of spaces) and logged `transaction-abandoned`. A target whose header is still open when its lock is held (the recovery failed, or a process was killed in the meantime) is `MAINTENANCE_BUSY`, and nothing has been written. When the maintenance has closed its journal it removes the markers no open header names, each by the rule of step 6, while it still holds `STORE.LOCK` exclusively.
 - `restore()` (§10.3) recovers first, as every session does. A transaction that can't be undone (`FORMAT_DAMAGED`), and a header that is open while the state record is lost, don't stop it: the database is restored as a damaged one, the state record is written only once `CURRENT` names the new generation, and that write closes the header (`transaction-discarded`).
 - `dropDB()` recovers first; the state record that ends the drop (§8.2 step 4) closes a header that is still open (an abandoned one): the lines it names are gone.
@@ -633,7 +634,7 @@ No data is written before step 6, except the copy of a restore, which its backup
 
 ### 8.3 Interpreting a database directory
 
-On every path that needs the database, the engine resolves the directory's state as follows. Resolving may upgrade to the exclusive lock. `checkIntegrity()`, `explain()` and `getMetrics()` resolve nothing and write nothing: they report `c` and `d` as pending recovery, and fail with `FORMAT_DAMAGED` on a Damaged directory, with or without the proof a repair needs. The next read or write repairs what it can prove.
+On every path that needs the database, the engine resolves the directory's state as follows. Resolving may upgrade to the exclusive lock. `checkIntegrity()`, `explain()` and `getMetrics()` resolve nothing and write nothing: `checkIntegrity()` reports `c` and `d` as `pendingRecovery`, `getMetrics()` as `state.recoveryPending` while FORMAT is valid, `explain()` has no such member; all three fail with `FORMAT_DAMAGED` on a Damaged directory, with or without the proof a repair needs. The next read or write repairs what it can prove.
 
 | State | Evidence | Behaviour |
 |---|---|---|
@@ -688,11 +689,11 @@ On every path that needs the database, the engine resolves the directory's state
 - A failure while applying step 7 is not reported as success: `MAINTENANCE_IN_PROGRESS`, with a message that says it is committed but not completed and must be run again (a failed directory sync of a STORE copy: `OUTCOME_UNKNOWN`). The journal stays open, so the store stays closed until the re-run.
 - If the `COMMITTED` journal write cannot be confirmed durable: `OUTCOME_UNKNOWN`. The re-run decides from the journal on disk.
 
-**Lock order rule for the whole engine:** `STORE.LOCK` before any database `LOCK`, and database `LOCK`s in locator order. CRUD takes only a database `LOCK`. The missing-database path and creation take `STORE.LOCK` shared first.
+**Lock order rule for the whole engine:** `STORE.LOCK` before any database `LOCK`, and database `LOCK`s in locator order. CRUD takes only a database `LOCK`. The missing-database path, creation, `backup()` and `transaction()` (for its whole call, also one that only reads) take `STORE.LOCK` shared first: key maintenance is `MAINTENANCE_BUSY` meanwhile.
 
 ### 9.3 Key operations
 
-- **`registerKey($dbDir, $registered, $new)`:**
+- **`registerKey($dbDir, $registered, $new, $options)`:**
   - Needs `$registered` to be in the STORE record.
   - Journal → `COMMITTED` (STORE with the new keyCheck added) → copies → close.
   - No database lock is needed.
@@ -714,7 +715,7 @@ Only for the case where both STORE copies are invalid. One valid copy is repaire
 | Mode | Input | Result |
 |---|---|---|
 | A — verified manifest | `['manifest' => path]` or `['manifest' => storeManifest]` | The manifest is a complete STORE record from a maintenance result, a `backup()` (`store.json`) or the migration tool's backup; its checksum must verify. The new record is the manifest's keys ∪ `$keys`. Result `complete: true`: the manifest's state is restored completely. Keys registered after the manifest that have no database are outside this guarantee by definition. |
-| B — manual rebuild | `['confirmManualRebuild' => true]` | The new record is `$keys`. Result `complete: false`, with the warning that earlier keys without databases cannot be recovered. Logged as `manual-store-rebuild`. Without the confirmation option: refused. |
+| B — manual rebuild | `['confirmManualRebuild' => true]` | The new record is `$keys`. Result `mode: "manual"`, `complete: false`: keys registered earlier that have no database are not recovered (the refusal without the option says so; the result carries no warning). Logged as `manual-store-rebuild`. Without the confirmation option: refused. |
 
 Every successful key operation returns the new STORE record, checksum included, as `storeManifest`; it can be passed to `repairStore()` as it is or saved as a file. The documentation tells operators to keep it.
 
@@ -762,7 +763,7 @@ and data files the database set aside (`*.orphan.*`, §6.3) are not part of it.
 **`manifest.json`:**
 
 ```json
-{"magic":"NONEDB4","kind":"backup","storageFormat":4,"databaseId":"<uuid>","name":"users","generation":3,"nextKey":123456,"records":120001,"bufferedRecords":0,"takenAt":1793103240,"files":[{"path":"CURRENT","size":118,"sha256":"<hex>"},...],"checksum":"<sha256>"}
+{"magic":"NONEDB4","kind":"backup","storageFormat":4,"databaseId":"<uuid>","name":"users","generation":3,"nextKey":123456,"records":120001,"bufferedRecords":0,"takenAt":1793103240,"files":[{"path":"CURRENT","size":182,"sha256":"<hex>"},...],"checksum":"<sha256>"}
 ```
 
 - `nextKey` and `records` are the database's counters when the copy was taken (those `getShardInfo()`
@@ -838,8 +839,8 @@ its shard files would not fit the key ranges.
 
 Then:
 1. **Copy** the backup's `generations/{G}/` into `generations/X/`, except `metadata`. Each file is written
-   with the durability of its kind (DURABILITY.md §3): data and buffer files as replaced data files,
-   `shards.json` and `indexes.json` as records, derived files unsynced. Every copy is read back: it must
+   with the durability of its kind (DURABILITY.md §3): data and buffer files and `rules` as replaced files
+   (synced in both modes), `shards.json` and `indexes.json` as records, derived files unsynced. Every copy is read back: it must
    hold the backup's bytes (size and SHA-256).
 2. **Metadata:** write X's `metadata` with the identity of step 3, generation X and the layout of the
    backup's `metadata`.
@@ -902,9 +903,10 @@ stays.
 | 3306 | `UNSUPPORTED_DURABILITY` | Durable mode was requested on a platform that cannot provide it. |
 | 3307 | `DURABILITY_FAILED` | A required sync failed before the commit point; the operation was rolled back. |
 | 3308 | `KEY_NOT_REGISTERED` | The configured key is not in the STORE record. |
-| 3309 | `MAINTENANCE_IN_PROGRESS` | A maintenance journal is open, or the database's state record has `m`. |
+| 3309 | `MAINTENANCE_IN_PROGRESS` | A maintenance journal is open, or the database's state record has `m` and no pending transaction (§4.2.1). |
 | 3310 | `RESTORE_REFUSED` | The backup is incomplete or damaged, belongs to another database (without `force`), or has another shard size than the database (§10.3). Nothing was changed. |
 | 3311 | `MAINTENANCE_BUSY` | Maintenance could not take every lock it needs. Nothing was changed. |
+| 3312 | `WRITE_REJECTED` | The data or the rules refused a write of `findOneAndUpdate()`, or a write of records inside `transaction()` (other writes answer in `error`). Nothing was changed. |
 
 All are thrown as `RuntimeException` with the code above, except that `migrateKey()`, `registerKey()` and `repairStore()` return theirs in the result array (`success` false, `error`, `code`).
 
@@ -914,12 +916,14 @@ The engine lists a directory only in these cases:
 - when a store is first created (§3.2);
 - on the missing-database and creation paths (§3.4);
 - in `getDBs()`;
-- in recovery triggered by `g`, `j`, `J` or a damaged record;
+- in recovery triggered by `g`, `j`, `J` or a new or damaged record;
 - in the recovery of a pending transaction (§7.4): for the temp files, when it is undone (step 4); when its database has no `FORMAT` (step 0: is it absent, or damaged?); and of the store, when it is completed by a marker that names no database (step 6);
 - in `checkIntegrity()`, `getMetrics()` of a database, `backup()`, `restore()`, `dropDB()`, a generation switch and maintenance;
 - when a write creates a shard, for files an earlier crash left under its number;
 - before a compaction, for the temps of §6.2;
 - when a buffer is flushed, for its `flushing` files;
-- when `shards.json` or `indexes.json` is derived again from the files.
+- when `shards.json` or `indexes.json` is derived again from the files;
+- when a compaction removes an empty shard, for its `.rx` files;
+- when a STORE copy is repaired (§3.1), for its temp files.
 
 Other reads and writes of an existing database list no directory. A test counts the listings.

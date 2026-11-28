@@ -1242,6 +1242,41 @@ class SpecQueryTest extends RegressionTestCase
         }
     }
 
+    /**
+     * @test a sort by a path into the joined record (docs/QUERY.md "Field Paths": paths reach into nested arrays in
+     * sort()) runs the join first: the order and the slice are those of the joined names
+     */
+    public function aSortByAPathIntoTheJoinedRecordRunsTheJoinFirst(): void
+    {
+        foreach ([['shardingEnabled' => false], ['shardSize' => 2]] as $n => $config) {
+            $db = $this->db($config);
+            $users = 'jsu' . $n;
+            $orders = 'jso' . $n;
+            $db->insert($users, [['name' => 'Zed'], ['name' => 'Amy'], ['name' => 'Bob']]);
+            $db->insert($orders, [['user_id' => 0, 'total' => 5], ['user_id' => 1, 'total' => 9], ['user_id' => 2, 'total' => 1]]);
+            $names = function (array $rows) {
+                return array_map(function ($row) {
+                    return $row['buyer']['name'] ?? null;
+                }, $rows);
+            };
+            $q = function () use ($db, $orders, $users) {
+                return $db->query($orders)->join($users, 'user_id', 'key', 'buyer');
+            };
+            // By the names: Amy (order 1), Bob (order 2), Zed (order 0)
+            $this->assertSame(['Amy', 'Bob', 'Zed'], $names($q()->sort('buyer.name')->get()), "$users ascending");
+            $this->assertSame(['Zed', 'Bob', 'Amy'], $names($q()->sort('buyer.name', 'desc')->get()), "$users descending");
+            $this->assertSame(['Amy'], $names($q()->sort('buyer.name')->limit(1)->get()), "$users the slice after the sort");
+            $this->assertSame(['Bob', 'Zed'], $names($q()->sort('buyer.name')->offset(1)->get()), "$users offset");
+            $this->assertSame('Zed', $q()->sort('buyer.name', 'desc')->first()['buyer']['name'], "$users first()");
+            $plan = $q()->sort('buyer.name')->limit(1)->explain();
+            $this->assertSame('before-sort', $plan['joins'][0]['when'], "$users explain(): the join runs before the sort");
+            $this->assertSame('full', $plan['sort'], "$users explain(): no top-k before the join");
+            // A field of the local record whose name only starts like the alias is not a path into it
+            $late = $q()->sort('buyerx')->limit(1)->explain();
+            $this->assertSame('after-slice', $late['joins'][0]['when'], "$users a name that only starts with the alias");
+        }
+    }
+
     private static function joinForeignRows(): array
     {
         return [

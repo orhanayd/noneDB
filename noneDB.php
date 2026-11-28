@@ -3987,7 +3987,8 @@ final class Transaction
 
 
 
-    public function write($dbname, callable $write)
+
+    public function write($dbname, callable $write, bool $answers = true)
     {
         $dbname = $this->layout->normalizeDbName($dbname);
         if (!isset($this->txn['locks'][$this->locks->getLockPath($dbname)])) {
@@ -3997,18 +3998,22 @@ final class Transaction
             throw new \LogicException("noneDB: an instance of another durability can't write inside a transaction");
         }
         $this->txn['in'] = true;
+        $refused = null;
         try {
             $result = $write();
         } catch (WriteRejected $e) {
-            $result = ['error' => $e->getMessage()];
+            $refused = $e->getMessage();
         } catch (\Throwable $e) {
             $this->txn['failed'] = $this->txn['failed'] ?? $e;
             throw $e;
         } finally {
             $this->txn['in'] = false;
         }
-        if (is_array($result) && isset($result['error'])) {
-            $e = new \RuntimeException('noneDB: ' . $result['error'], \noneDB::WRITE_REJECTED);
+        if ($refused === null && $answers && is_array($result) && isset($result['error'])) {
+            $refused = $result['error'];
+        }
+        if ($refused !== null) {
+            $e = new \RuntimeException('noneDB: ' . $refused, \noneDB::WRITE_REJECTED);
             $this->txn['failed'] = $this->txn['failed'] ?? $e;
             throw $e;
         }
@@ -4272,7 +4277,7 @@ final class DatabaseOps
         })) {
             return ['success' => false, 'files' => 0, 'error' => 'Database does not exist'];
         }
-        return $this->locks->withLock($dbname, true, function () use ($dbname) {
+        $result = $this->locks->withLock($dbname, true, function () use ($dbname) {
             if (!$this->segments->dbExists($dbname)) {
                 return ['success' => false, 'files' => 0, 'error' => 'Database does not exist'];
             }
@@ -4280,10 +4285,18 @@ final class DatabaseOps
             $drop = $this->layout->dropDatabaseFiles($dbname, $this->locks->getLockPath($dbname), true);
             if (!$drop['committed']) {
                 return ['success' => false, 'files' => 0, 'error' => "Database '{$dbname}' could not be dropped: its files can't be deleted ("
-                    . implode(', ', $drop['left']) . ')'];
+                    . implode(', ', $drop['left']) . ')', 'withdrawn' => true];
             }
             return ['success' => true, 'files' => $drop['removed']];
         }, 'dropDB');
+        if (isset($result['withdrawn'])) {
+
+
+            unset($result['withdrawn']);
+            $this->rt->lastOperation['outcome'] = 'rolled_back';
+            $this->rt->lastOperation['reason'] = $result['error'];
+        }
+        return $result;
     }
 
 
@@ -18183,7 +18196,7 @@ final class RollbackScope
         $refused = !$this->lockRegistry[$path]['wrote'];
         $this->lockRegistry[$path][$refused ? 'refused' : 'rolledBack'] = true;
         $failed = [];
-        $pastCuts = $this->checkpoints->linesPastCuts($dbname, $marks);
+        $pastCuts = $this->checkpoints->linesPastCuts($marks);
 
 
 
@@ -18274,7 +18287,7 @@ final class RollbackScope
                 throw new \RuntimeException("noneDB: the commit of a write to database '{$dbname}' failed and its state record could not be written again: the outcome is unknown, read the state again", \noneDB::OUTCOME_UNKNOWN, $e);
             }
         }
-        $pastCuts = $this->checkpoints->linesPastCuts($dbname, $scope['marks']);
+        $pastCuts = $this->checkpoints->linesPastCuts($scope['marks']);
         $done = true;
         try {
             foreach ($scope['derived'] as $file => $unused) {
@@ -21565,7 +21578,7 @@ final class Buffer
 }
 namespace noneDB\Internal\Storage {
 
-use function array_keys, basename, bin2hex, clearstatcache, count, crc32, end, explode, fclose, file_exists, file_get_contents, filesize, fopen,
+use function array_keys, basename, bin2hex, clearstatcache, count, crc32, end, fclose, file_exists, file_get_contents, filesize, fopen,
 fread, fseek, hash, in_array, intdiv, is_array, is_file, is_int, is_string, json_decode, max, min, random_bytes,
 range, sprintf, strlen, strpos, strrpos, substr, time;
 
@@ -21580,6 +21593,12 @@ final class Checkpoints
     private $k;
 
     private $rt;
+
+
+    private const PATHS_KEPT = 4096;
+
+
+
 
 
     private static $ckptPaths = [];
@@ -21707,7 +21726,7 @@ final class Checkpoints
         if (isset(self::$ckptPaths[$dataPath])) {
             return self::$ckptPaths[$dataPath];
         }
-        if (count(self::$ckptPaths) >= 65536) {
+        if (count(self::$ckptPaths) >= self::PATHS_KEPT) {
             self::$ckptPaths = [];
         }
         return self::$ckptPaths[$dataPath] = substr($dataPath, 0, -6) . '.kix';
@@ -21882,9 +21901,11 @@ final class Checkpoints
         if ($size <= $from) {
             return;
         }
+
+
         $fp = @fopen($this->segments->segDataPath($dbname, $shardId), 'rb');
         if ($fp === false) {
-            return;
+            throw new \RuntimeException("noneDB: a data file of database '{$dbname}' can't be read");
         }
         $base = $shardId === null ? 0 : $shardId * $this->segments->shardSizeOf($dbname);
         $limit = $shardId === null ? null : $base + $this->segments->shardSizeOf($dbname);
@@ -21971,6 +21992,9 @@ final class Checkpoints
             $buffer = (string)substr($buffer, $pos);
         }
         fclose($fp);
+        if ($read < $size) {
+            throw new \RuntimeException("noneDB: a data file of database '{$dbname}' could not be read to its end");
+        }
         $index['p'] = $p;
         $index['l'] = $l;
         $index['x'] = $x;
@@ -22003,12 +22027,13 @@ final class Checkpoints
 
 
 
-    public function linesPastCuts($dbname, array $marks)
+    public function linesPastCuts(array $marks)
     {
 
 
+
         $found = [];
-        $budget = self::CHECKPOINT_BYTES;
+        $budget = self::UNDO_PAST_CUT_BYTES;
         try {
             foreach ($marks as $dataPath => [$cut]) {
                 $path = self::ckptPath($dataPath);
@@ -22017,10 +22042,10 @@ final class Checkpoints
                     || (int)$index['s'] - $cut > $budget) {
                     continue;
                 }
-                $lines = $this->linesIn($dbname, $dataPath, $cut, (int)$index['s']);
-                if ($lines !== null) {
-                    $budget -= (int)$index['s'] - $cut;
-                    $found[$path] = $lines;
+                $bytes = (string)@file_get_contents($dataPath, false, null, $cut, (int)$index['s'] - $cut);
+                if (strlen($bytes) === (int)$index['s'] - $cut) {
+                    $budget -= strlen($bytes);
+                    $found[$path] = $bytes;
                 }
             }
         } catch (\Throwable $e) {
@@ -22050,60 +22075,82 @@ final class Checkpoints
         $kept = [];
         foreach ($marks as $dataPath => [$cut]) {
             $path = self::ckptPath($dataPath);
-            $index = $this->indexCache[$path] ?? null;
-            $header = $index === null ? null : KeyIndex::readHeader($path);
-            if ($header === null || $header['s'] > $cut || $header['s'] !== $index['ck']) {
-                continue;
-            }
-            [$shardId, $base] = $this->rangeOf($dbname, $dataPath);
-            if ($index['kb'] !== '') {
-                $fresh = KeyIndex::fromFile($header, $index['kb']);
-                $fresh['ckh'] = $header['h'];
-                $this->replaySegment($dbname, $shardId, $fresh, $cut);
-                $kept[$path] = $fresh + $index;
-                continue;
-            }
-            $between = isset($pastCuts[$path]) ? $this->linesIn($dbname, $dataPath, $header['s'], $cut) : null;
-            if ($between === null) {
-                continue;
-            }
-
-            $at = [];
-            $n = $header['n'];
-            foreach ($between as [$entry, $offset]) {
-                $n = max($n, $entry[1] - $base + 1);
-                $at[$entry[1]] = $entry[0] === 't' ? null : [$offset + $entry[2], $entry[3]];
-            }
-            $keys = [];
-            foreach ($pastCuts[$path] as [$entry]) {
-                $keys[$entry[1]] = true;
-            }
-            $body = KeyIndex::entriesAt($path, $header, array_keys($keys));
-            if ($body === null) {
-                continue;
-            }
-            unset($this->indexCache[$path]);
-            $at += $body;
-            $live = [];
-            foreach ($keys as $key => $unused) {
-                $live[$key] = isset($at[$key]);
-                if ($live[$key]) {
-                    $index['p'][$key] = $at[$key][0];
-                    $index['l'][$key] = $at[$key][1];
-                } else {
-                    unset($index['p'][$key], $index['l'][$key]);
+            try {
+                $index = $this->indexCache[$path] ?? null;
+                $header = $index === null ? null : KeyIndex::readHeader($path);
+                if ($header === null || $header['s'] > $cut || $header['s'] !== $index['ck']) {
+                    continue;
                 }
+                [$shardId, $base, $limit] = $this->rangeOf($dbname, $dataPath);
+                if ($index['kb'] !== '') {
+                    $fresh = KeyIndex::fromFile($header, $index['kb']);
+                    $fresh['ckh'] = $header['h'];
+                    $this->replaySegment($dbname, $shardId, $fresh, $cut);
+                    $kept[$path] = $fresh + $index;
+                    continue;
+                }
+
+                $past = [];
+                $read = isset($pastCuts[$path]) && $this->eachLineOf($pastCuts[$path], $cut, $base, $limit, function (array $entry) use (&$past) {
+                    $past[] = [$entry[1], $entry[0] === 't'];
+                });
+                if (!$read) {
+                    continue;
+                }
+                $keys = [];
+                foreach ($past as [$key]) {
+                    $keys[$key] = true;
+                }
+
+
+                $at = [];
+                $n = $header['n'];
+                $between = 0;
+                if ($cut - $header['s'] > self::CHECKPOINT_BYTES) {
+                    continue;
+                }
+                $collect = function (array $entry, int $offset) use (&$at, &$n, &$between, $keys, $base) {
+                    $n = max($n, $entry[1] - $base + 1);
+                    $between++;
+                    if (isset($keys[$entry[1]])) {
+                        $at[$entry[1]] = $entry[0] === 't' ? null : [$offset + $entry[2], $entry[3]];
+                    }
+                };
+                $bytes = (string)@file_get_contents($dataPath, false, null, $header['s'], $cut - $header['s']);
+                if (strlen($bytes) !== $cut - $header['s'] || !$this->eachLineOf($bytes, $header['s'], $base, $limit, $collect)) {
+                    continue;
+                }
+                unset($bytes);
+                $body = KeyIndex::entriesAt($path, $header, array_keys($keys));
+                if ($body === null) {
+                    continue;
+                }
+                unset($this->indexCache[$path]);
+                $at += $body;
+                $live = [];
+                foreach ($keys as $key => $unused) {
+                    $live[$key] = isset($at[$key]);
+                    if ($live[$key]) {
+                        $index['p'][$key] = $at[$key][0];
+                        $index['l'][$key] = $at[$key][1];
+                    } else {
+                        unset($index['p'][$key], $index['l'][$key]);
+                    }
+                }
+                foreach ($past as [$key, $tombstone]) {
+                    $index['d'] -= $live[$key] ? 1 : 0;
+                    $index['t'] -= $tombstone ? 1 : 0;
+                    $live[$key] = !$tombstone;
+                }
+                $index['n'] = $n;
+                $index['s'] = $cut;
+                $index['live'] = count($index['p']);
+                $index['tl'] = $between;
+                $kept[$path] = $index;
+            } catch (\Throwable $e) {
+
+                unset($kept[$path]);
             }
-            foreach ($pastCuts[$path] as [$entry]) {
-                $index['d'] -= $live[$entry[1]] ? 1 : 0;
-                $index['t'] -= $entry[0] === 't' ? 1 : 0;
-                $live[$entry[1]] = $entry[0] !== 't';
-            }
-            $index['n'] = $n;
-            $index['s'] = $cut;
-            $index['live'] = count($index['p']);
-            $index['tl'] = count($between);
-            $kept[$path] = $index;
         }
         $this->cache->invalidateWrittenSegments($dbname, $written);
         foreach ($kept as $path => $index) {
@@ -22129,26 +22176,19 @@ final class Checkpoints
 
 
 
-    private function linesIn($dbname, $dataPath, $from, $to)
+
+    private function eachLineOf(string $bytes, int $from, int $base, ?int $limit, callable $fn): bool
     {
-        if ($to - $from > self::CHECKPOINT_BYTES) {
-            return null;
-        }
-        $bytes = (string)@file_get_contents($dataPath, false, null, $from, $to - $from);
-        if (strlen($bytes) !== $to - $from) {
-            return null;
-        }
-        [, $base, $limit] = $this->rangeOf($dbname, $dataPath);
-        $lines = [];
-        foreach ($bytes === '' ? [] : explode("\n", substr($bytes, 0, -1)) as $json) {
-            $entry = $this->classifyLine($json, $base, $limit);
+        $at = 0;
+        while (($eol = strpos($bytes, "\n", $at)) !== false) {
+            $entry = $this->classifyLine(substr($bytes, $at, $eol - $at), $base, $limit);
             if ($entry === null) {
-                return null;
+                return false;
             }
-            $lines[] = [$entry, $from];
-            $from += strlen($json) + 1;
+            $fn($entry, $from + $at);
+            $at = $eol + 1;
         }
-        return $lines;
+        return $at === strlen($bytes);
     }
 
 
@@ -22661,6 +22701,12 @@ final class Checkpoints
     }
     public const CHECKPOINT_LINES = 64;
     public const CHECKPOINT_BYTES = 1048576;
+
+
+
+
+
+    private const UNDO_PAST_CUT_BYTES = 65536;
 }
 }
 namespace noneDB\Internal\Storage {
@@ -27966,12 +28012,16 @@ class noneDBQuery {
         return $k <= 1000 ? max(1, $k) : null;
     }
 
+    /** A sort key that is a join alias, or a path into the joined record ("alias.field"): the join runs first */
     private function sortsByJoinAlias(): bool
     {
         $aliases = array_column($this->joinConfigs, 'alias');
         foreach ($this->sortKeys as $sk) {
-            if (in_array($sk['field'], $aliases, true)) {
-                return true;
+            $field = (string)$sk['field'];
+            foreach ($aliases as $alias) {
+                if ($field === $alias || strncmp($field, $alias . '.', strlen($alias) + 1) === 0) {
+                    return true;
+                }
             }
         }
         return false;
@@ -28659,9 +28709,10 @@ class noneDBQuery {
     {
         $txn = $this->kernel()->rt->txn;
         if ($txn !== null && !$txn['in']) {
+            // Its result is a record: a field named "error" is data
             return $this->kernel()->transaction->write($this->dbname, function () use ($op, $write, $none) {
                 return $this->writeFirst($op, $write, $none);
-            });
+            }, false);
         }
         $dbname = $this->kernel()->layout->normalizeDbName($this->dbname);
         return $this->kernel()->crud->refusable($dbname, function () use ($write, $none, $dbname) {
@@ -28732,7 +28783,9 @@ class noneDBQuery {
         if ($error !== null) {
             return ['n' => 0, 'fields_removed' => [], 'error' => $error];
         }
-        return $this->withWriteLock(function () use ($ops, $crud, $fieldsToRemove) {
+        // A refusal (the schema requires a field) answers as every refused write of the builder does
+        $dbname = $this->kernel()->layout->normalizeDbName($this->dbname);
+        return $crud->refusable($dbname, function () use ($ops, $crud, $fieldsToRemove) {
             $n = 0;
             $removed = [];
             // Fields are removed from the stored records, never from a projected/joined result
@@ -28757,7 +28810,7 @@ class noneDBQuery {
                     return isset($removed[$f]);
                 }))
             ];
-        }, 'removeFields');
+        }, 'removeFields', ['n' => 0, 'fields_removed' => []]);
     }
 }
 }

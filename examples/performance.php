@@ -2,8 +2,9 @@
 
 /**
  * noneDB Performance Example
- * Times common operations at a few dataset sizes. The measurements in docs/PERFORMANCE.md come from
- * tests/Performance/perf_gate.php, tests/Performance/large.php and tests/Performance/sqlite_comparison.php.
+ * Times common operations at a few dataset sizes. The measurements in docs/PERFORMANCE.md come from the scripts of
+ * tests/Performance/ that its §8 lists (perf_gate.php, large.php, sqlite_comparison.php, durability_cost.php,
+ * transaction_benchmark.php).
  */
 
 require __DIR__ . '/_bootstrap.php';

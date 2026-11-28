@@ -25,7 +25,7 @@ $user = [
 
 $result = $db->insert("users", $user);
 echo "   Result: " . json_encode($result) . "\n";
-// Output: {"n":1}
+// Output: {"n":1,"keys":[0]}
 
 // -----------------------------------------
 // 2. Insert with Nested Data

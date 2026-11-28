@@ -8,7 +8,7 @@
 
 require __DIR__ . '/_bootstrap.php';
 $db = exampleDb();
-freshDatabases($db, 'users', 'orders', 'products', 'my-new-database', 'my-database', 'user\'s data', 'auto-created-db');
+freshDatabases($db, 'users', 'orders', 'products', 'logs', 'my-new-database', 'my-database', 'user\'s data', 'auto-created-db');
 
 echo "=== noneDB Database Management Example ===\n\n";
 

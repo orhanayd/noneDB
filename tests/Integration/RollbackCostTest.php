@@ -967,6 +967,8 @@ class RollbackCostTest extends RegressionTestCase
         $this->assertSame(0, $now['loads'] - $stats['loads'], 'the undo and the reads after it load no key index');
         $this->assertSame(0, $now['keyDecodes'] - $stats['keyDecodes'], 'nor decode one');
         $this->assertSame($after, $now['replayedLines'] - $stats['replayedLines'], 'the lines after the checkpoint are replayed, once');
+        // Of the lines after the checkpoint (keys 3 and BIG) only key 3's is of a key the write wrote: one entry is kept
+        $this->assertSame(1, $now['undoEntries'] - $stats['undoEntries'], 'only the entries of the keys taken back are kept');
         $this->assertSame($undo === 'bulkWrite' ? 4 : 305, $now['linesPastCuts'] - $stats['linesPastCuts'], 'the lines the write wrote are read before the cut, once');
         $this->assertArrayHasKey($kix, $touch, 'the kept key index has a time of use');
         $this->assertSame(max($touch), $touch[$kix], 'the kept key index is the latest used');
@@ -1337,12 +1339,17 @@ class RollbackCostTest extends RegressionTestCase
     }
 
     /** 8 shards of 1000 records of about 300 bytes, every key index decoded (a filter reads every segment whole) */
-    private function wideSharded(): \noneDB
+    public static function pastCutPads(): array
+    {
+        return ['every file past the budget' => [260], 'every file under it, all of them over it' => [0]];
+    }
+
+    private function wideSharded(int $pad = 260): \noneDB
     {
         $db = $this->db(['shardingEnabled' => true, 'shardSize' => 1000, 'autoCompactThreshold' => 1000, 'cacheMemoryLimit' => 0]);
         $records = [];
         for ($k = 0; $k < 8000; $k++) {
-            $records[] = ['code' => "c$k", 'balance' => $k === 7999 ? 100 : 50, 'pad' => str_repeat('p', 260)];
+            $records[] = ['code' => "c$k", 'balance' => $k === 7999 ? 100 : 50] + ($pad > 0 ? ['pad' => str_repeat('p', $pad)] : []);
         }
         foreach (array_chunk($records, 1000) as $chunk) {
             $db->insert('w', $chunk);
@@ -1353,20 +1360,171 @@ class RollbackCostTest extends RegressionTestCase
         return $db;
     }
 
-    /**
-     * @test docs/ARCHITECTURE.md "Rollback": what an undo reads to keep key indexes is at most CHECKPOINT_BYTES (1 MiB) of
-     * the lines past the cuts of all the files it cuts together; more is never held (found by a review: an undo of a
-     * refused update of every record of 30 shards ran out of memory at 128M before it cut anything, and the refusal was
-     * left applied). Here a refused update of 8 shards writes about 2.4 MB past the cuts: the data is as it was
-     */
-    public function anUndoHoldsAtMostOneMiBOfTheLinesPastItsCuts(): void
+    public static function unreadableAtTheUndo(): array
     {
-        $db = $this->wideSharded();
+        $committed = array_merge(range(0, 9), range(100, 109));
+        return [
+            // shard 0's key index read once (a body) and decoded at the transaction's start (16 segments or fewer)
+            'a transaction, two shards' => [100, 150, $committed, 'transaction', [50, 120], 1, 60],
+            // seventeen shards of 100 (each with its checkpoint): the key indexes stay bodies (more than 16 segments), the
+            // undo replays shard 0's lines after its checkpoint
+            'a transaction, seventeen shards' => [100, 1700, $committed, 'transaction', [50, 120], 1, 60],
+            // a plain update refused in shard 2 after it wrote key 3 (shard 0) and key 120 (shard 1); key 3's committed
+            // line lies between shard 0's checkpoint and the cut: an index kept without that line gives key 3 the line
+            // of the checkpoint (shard 0 decoded by the second read)
+            'a refused update, three shards' => [100, 250, $committed, 'update', [3, 120], 2, 60],
+        ];
+    }
+
+    /**
+     * @test An undo keeps a key index only when it read what it needs to the cut (found by a review: a body whose replay
+     * could not read the data file kept the checkpoint alone, believed as checked; the process answered with older
+     * records, and its next write cut the committed lines as a torn tail). A read that fails never stops the undo (the
+     * write is undone, its answer is the refusal or the exception), and a shard whose file can't be read is not counted
+     * as empty (the count is left to the next session). Here the data file of shard 0 can't be read from its cut to the
+     * end of the undo: the records after it are those another process committed before, in this process and in a new
+     * one after a write
+     * @dataProvider unreadableAtTheUndo
+     */
+    public function anUndoKeepsNoKeyIndexItCouldNotReplayToTheCut(int $shardSize, int $records, array $committed, string $write, array $keys, int $reads, int $later): void
+    {
+        if (PHP_OS_FAMILY === 'Windows' || (function_exists('posix_geteuid') && posix_geteuid() === 0)) {
+            $this->markTestSkipped('a file that cannot be read is not made with chmod here');
+        }
+        $config = ['shardSize' => $shardSize, 'autoCompactThreshold' => 1000000.0];
+        $last = $records - 1;
+        $this->assertSame('{"n":' . count($committed) . '}', $this->runChild('$db = ' . $this->childDb($config) . ';
+            $db->insert("t", array_fill(0, ' . $records . ', ["v" => 0]));
+            $db->update("t", [["key" => ' . $last . '], ["set" => ["v" => "x"]]]);
+            echo json_encode($db->update("t", [["key" => ' . var_export($committed, true) . '], ["set" => ["v" => 1]]]));'));
+        $db = $this->db($config);
+        for ($i = 0; $i < $reads; $i++) {
+            $this->assertSame(['v' => 0, 'key' => $keys[0] === 3 ? 50 : $keys[0]], $db->find('t', ['key' => $keys[0] === 3 ? 50 : $keys[0]])[0], 'precondition: this process holds the shard');
+        }
+        $made = null;
+        $this->setFaultHook(function ($point, $context) use (&$made) {
+            if ($point === 'rollback:truncate' && basename($context['file']) === 's1.jsonl') {
+                $made = dirname($context['file']) . '/s0.jsonl'; // cut back a moment ago: now it can't be read
+                chmod($made, 0200);
+            }
+        });
+        try {
+            if ($write === 'transaction') {
+                try {
+                    $db->transaction(['t'], function (\noneDB $t) use ($keys) {
+                        $t->update('t', [['key' => $keys[0]], ['set' => ['v' => 7]]]);
+                        $t->update('t', [['key' => $keys[1]], ['set' => ['v' => 7]]]);
+                        throw new \DomainException('the callback gives up');
+                    });
+                    $this->fail('the transaction throws');
+                } catch (\DomainException $e) {
+                }
+            } else {
+                // Shards 0 and 1 are written, the last record (shard 2) refuses the increment
+                $answer = $db->update('t', [['key' => [$keys[0], $keys[1], $last]], ['inc' => ['v' => 1]]]);
+                $this->assertSame(0, $answer['n']);
+                $this->assertIsString($answer['error'] ?? null);
+            }
+        } finally {
+            $this->setFaultHook(null);
+            if ($made !== null) {
+                chmod($made, 0640);
+                clearstatcache();
+            }
+        }
+        $this->assertNotNull($made, 'the hook ran');
+        $this->assertSame(['v' => 1, 'key' => 3], $db->find('t', ['key' => 3])[0] ?? null, 'the committed update, in this process');
+        $this->assertSame(count($committed), $db->count('t', ['v' => 1]));
+        $this->assertSame(1, $db->update('t', [['key' => $later], ['set' => ['v' => 9]]])['n']);
+        $this->assertSame('[{"v":1,"key":3},' . count($committed) . ']', $this->runChild('$db = ' . $this->childDb($config) . ';
+            echo json_encode([$db->find("t", ["key" => 3])[0] ?? null, $db->count("t", ["v" => 1])]);'), 'and in a new process after a write');
+    }
+
+    /**
+     * @test What the undo reads its lines with takes only whole lines of the segment (else the index goes and is loaded
+     * again): Checkpoints::eachLineOf() refuses bytes that don't end with a line end and a line that is no record or
+     * tombstone of the segment; replaySegment() refuses a file that holds less than the size it is given, as one it
+     * can't open (a segment with fewer lines is never made of it)
+     */
+    public function theUndosLineReadersTakeOnlyWholeLines(): void
+    {
+        $db = $this->db(['shardingEnabled' => false]);
+        $db->insert('lr', [['v' => 1], ['v' => 2]]);
+        $lines = [];
+        $collect = function (array $entry, int $offset) use (&$lines) {
+            $lines[] = [$entry[0], $entry[1], $offset];
+        };
+        $whole = "{\"v\":1,\"key\":0}\n{\"__nonedb_deleted\":0}\n";
+        $this->assertTrue(Testing::call($db, 'eachLineOf', $whole, 100, 0, null, $collect));
+        // {"v":1,"key":0} is 15 bytes: the second line begins at 100 + 15 + 1
+        $this->assertSame([['r', 0, 100], ['t', 0, 116]], $lines, 'every line, a record and a tombstone, at its offset');
+        $this->assertTrue(Testing::call($db, 'eachLineOf', '', 0, 0, null, $collect), 'no bytes: no line');
+        $this->assertFalse(Testing::call($db, 'eachLineOf', "{\"v\":1,\"key\":0}\n{\"v\":2,\"key\":1}", 0, 0, null, $collect), 'an unterminated last line');
+        $this->assertFalse(Testing::call($db, 'eachLineOf', "{\"v\":1}\n", 0, 0, null, $collect), 'a line without a key');
+        $this->assertFalse(Testing::call($db, 'eachLineOf', "{\"v\":1,\"key\":7}\n", 0, 0, 5, $collect), 'a key of another shard');
+        $index = Testing::call($db, 'newJsonlIndex');
+        $size = filesize($this->dbPath('lr', 'data'));
+        try {
+            Testing::call($db, 'replaySegment', 'lr', null, $index, $size + 10);
+            $this->fail('a file shorter than the size given is refused');
+        } catch (\RuntimeException $e) {
+            $this->assertStringContainsString('could not be read to its end', $e->getMessage());
+        }
+    }
+
+    public static function undoMemoryLimits(): array
+    {
+        return [
+            'single, 36M' => [['shardingEnabled' => false], '36M'],
+            'single, 44M' => [['shardingEnabled' => false], '44M'],
+            'default settings, 36M' => [[], '36M'],
+        ];
+    }
+
+    /**
+     * @test docs/API.md update(): "Refused by a record, the whole call undone", also in a process whose memory_limit was
+     * enough for the update itself (found by a review: the undo held the lines past its cuts as arrays, some 450 bytes a
+     * line, before it cut anything; a process that died there left the refusal applied, one that died after the cut
+     * gave no answer). 43 000 records, the last one refuses the increment: the answer is the refusal, and a new
+     * process finds every record as it was
+     * @dataProvider undoMemoryLimits
+     */
+    public function aLargeRefusedUpdateIsUndoneInAProcessThatHadTheMemoryForIt(array $config, string $limit): void
+    {
+        $out = $this->runChild('$db = ' . $this->childDb($config) . ';
+            for ($i = 0; $i < 43000; $i += 4000) {
+                $db->insert("m", array_fill(0, min(4000, 43000 - $i), ["n" => 1]));
+            }
+            $db->insert("m", ["n" => "x"]);
+            for ($i = 0; $i < 5; $i++) {
+                $db->find("m", ["key" => $i]); // a process that has used the database
+            }
+            echo json_encode($db->update("m", [[], ["inc" => ["n" => 1]]]));', [], ['-d', "memory_limit=$limit"]);
+        $answer = json_decode($out, true);
+        $this->assertIsArray($answer, $out);
+        $this->assertSame(0, $answer['n'], $out);
+        $this->assertIsString($answer['error'] ?? null, $out);
+        $this->assertSame('43000', $this->runChild('$db = ' . $this->childDb($config) . '; echo $db->count("m", ["n" => 1]);'), 'every record as it was');
+        $this->assertSame('0', $this->runChild('$db = ' . $this->childDb($config) . '; echo $db->count("m", ["n" => 2]);'));
+    }
+
+    /**
+     * @test docs/ARCHITECTURE.md "Rollback": what an undo reads to keep key indexes is at most UNDO_PAST_CUT_BYTES (64 KiB)
+     * of bytes past the cuts of all the files it cuts together; more is never held (found by two reviews: an undo of a
+     * refused update of every record of 30 shards ran out of memory at 128M before it cut anything, and the refusal was
+     * left applied). A refused update of 8 shards writes about 2.4 MB past the cuts (lines of 300 bytes: every file is
+     * past the budget alone), or about 320 KB (lines of 40 bytes: every file is under it, all of them together over it):
+     * the data is as it was
+     * @dataProvider pastCutPads
+     */
+    public function anUndoHoldsAtMostOneMiBOfTheLinesPastItsCuts(int $pad): void
+    {
+        $db = $this->wideSharded($pad);
         $before = Testing::get('indexStats')['pastCutBytes'];
         $answer = $db->update('w', [[], ['inc' => ['balance' => 1]]]);
         $this->assertSame(0, $answer['n']);
         $this->assertStringContainsString('schema', $answer['error']);
-        $this->assertLessThanOrEqual(1048576, Testing::get('indexStats')['pastCutBytes'] - $before, 'bytes of lines held past the cuts');
+        $this->assertLessThanOrEqual(65536, Testing::get('indexStats')['pastCutBytes'] - $before, 'bytes held past the cuts');
         $this->assertSame(7999, $db->count('w', ['balance' => 50]), 'nothing of the refused update stays');
         $this->assertSame(1, $db->count('w', ['balance' => 100]));
         $this->assertSame([], $db->find('w', ['balance' => 51]));

@@ -484,6 +484,8 @@ $results = $db->query("restaurants")
   used: `withinDistance(A)->nearest(B)` orders and cuts by the distance to B. Of two `withinDistance()`
   filters, the first one's `_distance` is kept.
 - A record whose field holds no geometry gets no `_distance` from `withDistance()`.
+- `cursor()` and `chunk()` refuse a spatial filter (`LogicException`); use `get()`. `withDistance()` alone is allowed
+  with them.
 
 ---
 
@@ -818,6 +820,7 @@ if (!$validation['valid']) {
 | "Spatial indexing is disabled" | `spatialIndexEnabled` is false (create/rebuild; existing indexes are kept, queries scan) | Enable it |
 | "Invalid field name" | Field `''` or `key` | Use another field |
 | "Database does not exist" | `autoCreateDB` is false | Create the database first |
+| "createSpatialIndex() can't be called inside a transaction" (`LogicException`; also `dropSpatialIndex()`, `rebuildSpatialIndex()`) | Called in a `transaction()` callback | Create, drop and rebuild indexes outside it; spatial queries and `hasSpatialIndex()` work inside |
 | "Missing type property", "Unknown geometry type: X", "Coordinates must be an array", ... | Malformed geometry | Validate with validateGeoJSON() |
 | "Ring 0 must be closed (first and last positions must be identical)" | Polygon not closed | Ensure first == last point (compared numerically: `29` equals `29.0`) |
 | "Ring 0 must have at least 4 positions" | Too few positions | A closed ring needs 4+ positions |

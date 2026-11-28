@@ -126,9 +126,11 @@ starting with `$`, is a field.
 - A filter value that is an array of operators applies all of them; any other array is compared as a
   whole (`['addr' => ['city' => 'Ist']]` matches only that exact array).
 - A mix of operators and plain keys in one value throws `InvalidArgumentException` as soon as `where()`
-  / `orWhere()` is called. An unknown operator (`$gtee`), `$in`/`$nin` without an array or an invalid
-  `$regex` throws it when the query runs, also on an empty database (filters are compiled once per
-  query, before records are read).
+  / `orWhere()` is called (inside `'$or'`/`'$and'`/`'$nor'`, `$not` and `$elemMatch`: when the query runs). An
+  unknown operator (`$gtee`), `$in`/`$nin` without an array or an invalid `$regex` throws it when the query runs,
+  also on an empty database (filters are compiled once per query, before records are read). A query that reads
+  nothing checks none of them: `cursor()`/`chunk()` without `sort()` on a database that has no record or doesn't
+  exist, `limit(0)->exists()`, and `explain()` without `true` (it plans without running).
 - A `key` filter (`['key' => 5]`, `['key' => '5']`, `['key' => [1, 2]]`) means the same in every clause
   (`where()`, `orWhere()`, several `where()` calls, with spatial filters) as in `find()`: integers and
   canonical digit strings only (`"5\n"`, `" 5"` and `"05"` are not key 5). Operators on `key`
@@ -136,7 +138,8 @@ starting with `$`, is a field.
   nothing, because keys are integers.
 - `$all`: an empty list matches nothing. `$size`: an integer of at least 0. `$elemMatch`: operators apply to
   each element itself (`['scores' => ['$elemMatch' => ['$gte' => 80, '$lt' => 90]]]`), a filter to the elements
-  that are arrays (records in a list). These three match arrays only.
+  that are arrays (records in a list). These three match arrays only. An `$elemMatch` filter takes fields only:
+  `'$or'`, `'$and'` and `'$nor'` can't be used in it.
 - `$type`: `string`, `int`, `float`, `number` (int or float), `bool`, `null`, `array` (a list), `object` (an
   array with keys), or a list of names. An empty array is both an `array` and an `object` (JSON's `{}` reads back
   as `[]`). A missing field has no type.
@@ -328,7 +331,8 @@ $db->query("people")->where(['name' => 'Can'])->modify(['set' => ['address.zip' 
   `items.qty` finds nothing on a list of items (use `$elemMatch`).
 - A write creates the levels a path needs (`set` of `address.zip` on a record without `address` creates it).
   A level that is not an array refuses it (`cannot set 'name.first' of record 1: 'name' is not an object`), and a
-  list only takes an index up to its length (to replace an element or append one).
+  list with elements only takes an index up to its length (to replace an element or append one); an empty array
+  takes any name or index, as an object.
 - Names with an empty segment (`a..b`, `.a`, `a.`) are only top-level names. Spatial fields are top-level names
   too ([SPATIAL.md](SPATIAL.md)).
 
@@ -399,9 +403,9 @@ $db->query("products")
 Exclude records where **any** of the given fields matches: a plain value matches with `===`; an
 operator array matches when **all** of that field's operators match.
 `whereNot(['role' => 'guest', 'dept' => 'hr'])` drops guests and everyone in HR. Several calls all apply.
-A missing field doesn't match a plain value or most operators, so the record is kept; but `$ne`, `$nin`
-and `$exists => false` do match a missing field: `whereNot(['role' => ['$ne' => 'admin']])` also drops
-records without `role`.
+A missing field doesn't match a plain value or most operators, so the record is kept; but `$ne`, `$nin`,
+`$not` and `$exists => false` (and `'$nor'`) do match a missing field: `whereNot(['role' => ['$ne' => 'admin']])`
+also drops records without `role`.
 
 ```php
 // All users except guests
@@ -624,7 +628,9 @@ $db->query("orders")
   makes them (in order of first appearance, typed); `having()` filters the groups; `sort()`, `offset()` and
   `limit()` apply to the rows (sort by a name of the spec or the group field). A spec name equal to the group field
   throws `InvalidArgumentException`, as does an empty or invalid spec.
-- The records are read once and never held: memory grows with the number of groups, not of records.
+- The records are read once and never held: memory grows with the number of groups, not of records. Unless the
+  query has a `join()`, `withDistance()`, a spatial filter or a plain `key` list, or `sort()` without `groupBy()`:
+  then the matching records are collected first, as `get()` does.
 
 ### distinct()
 
@@ -679,11 +685,12 @@ $db->query("orders")->join("users", "user_id", "key", "buyer")->get(); // $order
   - `null` and arrays match nothing.
 - Joins on `key` read only the needed foreign records, joins on another field look the
   values up through that field's index when it has one (`createFieldIndex("users", "email")`). Without
-  `groupBy()` and when `sort()` doesn't use the joined field, joins run after `sort()`/`limit()/offset()`,
-  so only the returned records are joined.
+  `groupBy()` and when no `sort()` key is the join's alias or a path into it (`sort('users.name')`), joins run
+  after `sort()`/`limit()/offset()`, so only the returned records are joined.
 - One consistent state: a query with joins holds shared locks on all its databases at once, so
-  a writer can't change the foreign database half-way through. The locks are taken in a fixed order and
-  never while waiting for a writer, so queries and writers can't deadlock.
+  a writer can't change the foreign database half-way through. The locks are taken in a fixed order, and a query
+  that holds them never waits for an exclusive lock (recovery and repairs are done for each database before), so
+  queries and writers can't deadlock.
 
 ### Multiple Joins
 
@@ -793,7 +800,8 @@ Terminal methods execute the query and return results.
 
 ### get()
 
-Returns all matching records as array.
+Returns all matching records as array. Without `sort()` in key order; a single `where()` with a plain `key` list in
+the list's order (as `find()`); `withinDistance()`/`nearest()` nearest first.
 
 ```php
 $results = $db->query("users")->where(['active' => true])->get();
@@ -942,7 +950,9 @@ $db->query("users")->where(['legacy' => true])->removeFields(['old_password', 't
 
 ## Cursors
 
-`get()` returns every record at once. `cursor()` gives them a batch at a time, so the memory is one batch:
+`get()` returns every record at once. `cursor()` gives them a batch at a time, so the memory is one batch (with
+`sort()` the matching records are read and sorted first, as `get()` does, unless `offset + limit` is at most 1000;
+the batches then read them again by key):
 
 ```php
 foreach ($db->query("logs")->where(['level' => 'error'])->cursor(500) as $key => $record) {
@@ -977,8 +987,9 @@ A query reads only what its filters need:
   intersect their candidates; `orWhere()` and `'$or'` use indexes when every branch can, `'$and'` intersects its
   filters. Negations (`$ne`, `$nin`, `$not`, `'$nor'`, `whereNot()`, `whereNotIn()`, `notLike()`, `notBetween()`),
   `$exists`, `$like`/`like()`, `$regex`, `$contains`, `$all`, `$size`, `$elemMatch`, `$type`, `$mod`, ranges on
-  `key` and `search()` read every record (of the segments that the other filters don't rule out). Every record read is checked against every filter, so an index only decides what is
-  read, never what matches. Field indexes are used while `fieldIndexEnabled` is on (the default).
+  `key` and `search()` use no index: alone they read every record, with other filters what those leave (the
+  candidates of their indexes, in the segments they don't rule out). Every record read is checked against every
+  filter, so an index only decides what is read, never what matches. Field indexes are used while `fieldIndexEnabled` is on (the default).
 - **Shards are skipped** when their global field index rules the value out (sharded databases).
 - **Records are read in batches** (32, then 128, ...) and the scan stops when enough match:
   `first()`, `exists()` and `limit()` without `sort()` read only what they need.
@@ -1007,6 +1018,8 @@ $plan = $db->query("users")->where(['city' => 'Istanbul', 'age' => ['$gte' => 30
 $plan = $db->query("users")->where(['city' => 'Istanbul'])->explain(true); // also runs the query
 // $plan['actual'] = ["recordsRead" => 500, "segmentsRead" => 1, "returned" => 500, "ms" => 1.2]
 ```
+
+`recordsRead` and `segmentsRead` are `null` for a spatial filter or a plain `key` filter.
 
 An index that a query would build first (missing or out of date) counts as a scan in `explain()`; the
 query itself builds it.

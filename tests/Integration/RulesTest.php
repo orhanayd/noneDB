@@ -113,6 +113,41 @@ class RulesTest extends RegressionTestCase
     }
 
     /**
+     * @test the builder's removeFields() of a field the schema requires is refused as every write of the builder is
+     * (docs/QUERY.md "Writes": a refused write changes nothing and answers ['n' => 0, 'error' => ...]); inside a
+     * transaction it throws WRITE_REJECTED (docs/API.md "Transactions")
+     * @dataProvider layouts
+     */
+    public function aRemoveFieldsTheSchemaRefusesAnswersItsError(array $config): void
+    {
+        $db = $this->db($config);
+        $db->insert('rf', [['email' => 'a@x', 'n' => 1], ['email' => 'b@x', 'n' => 2], ['email' => 'c@x', 'n' => 3], ['email' => 'd@x', 'n' => 4]]);
+        $this->assertSame(['ok' => true], $db->setRules('rf', ['schema' => ['required' => ['email']]]));
+        $before = $db->find('rf', 0);
+        $modify = $db->query('rf')->where(['n' => 2])->modify(['unset' => ['email']]);
+        $this->assertSame(0, $modify['n']);
+        $this->assertIsString($modify['error']);
+        $answer = $db->query('rf')->where(['n' => 2])->removeFields(['email']);
+        $this->assertSame(['n' => 0, 'fields_removed' => [], 'error' => $modify['error']], $answer, 'the answer of a refused write');
+        $this->assertSame($before, $db->find('rf', 0), 'nothing changed');
+        // A field the schema doesn't require goes as before
+        $this->assertSame(['n' => 4, 'fields_removed' => ['n']], $db->query('rf')->removeFields(['n']));
+        // The refusal of the same record outside a transaction gives the message (docs/API.md: "noneDB: " and the text
+        // that error carries outside)
+        $outside = $db->query('rf')->where(['email' => 'a@x'])->modify(['unset' => ['email']]);
+        try {
+            $db->transaction(['rf'], function (\noneDB $db) {
+                $db->query('rf')->where(['email' => 'a@x'])->removeFields(['email']);
+            });
+            $this->fail('a refused removeFields() inside a transaction throws');
+        } catch (\RuntimeException $e) {
+            $this->assertSame(\noneDB::WRITE_REJECTED, $e->getCode());
+            $this->assertSame('noneDB: ' . $outside['error'], $e->getMessage());
+        }
+        $this->assertSame(4, $db->count('rf', ['email' => ['$exists' => true]]), 'the transaction changed nothing');
+    }
+
+    /**
      * @test
      * @dataProvider layouts
      */

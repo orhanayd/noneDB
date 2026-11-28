@@ -8,7 +8,8 @@ on:
 
 jobs:
   fixtures:
-    # The databases the earlier releases write themselves: the Migration suite reads them, git keeps none
+    # The databases the earlier releases write themselves: the Migration suite reads them, and the Differential suite
+    # the released 4.0.0 engine (fixtures/releases/noneDB-4.0.0.inc) that the same script takes from the tag; git keeps none
     name: Migration fixtures
     runs-on: ubuntu-latest
 

@@ -138,6 +138,37 @@ class TransactionTest extends RegressionTestCase
     }
 
     /**
+     * @test findOneAndUpdate() and findOneAndDelete() return the record inside a transaction as outside, whatever
+     * its fields hold: a field named "error" is data (docs/QUERY.md "findOneAndUpdate() / findOneAndDelete()": the
+     * record before or after it changed; docs/API.md "Transactions": only a refused write throws)
+     * @dataProvider layouts
+     */
+    public function aRecordWithAFieldNamedErrorIsReturnedInsideATransaction(array $config): void
+    {
+        $db = $this->db($config);
+        $values = ['smtp timeout', ['code' => 5], false, 0, '', 'x'];
+        $records = array_map(function ($value) {
+            return ['task' => 'mail', 'state' => 'failed', 'error' => $value];
+        }, $values);
+        $keys = $db->insert('jobs', $records)['keys'];
+        $result = $db->transaction(['jobs'], function (\noneDB $db) use ($keys) {
+            $got = [];
+            for ($i = 0; $i < 5; $i++) {
+                $got[] = $db->query('jobs')->where(['key' => $keys[$i]])->findOneAndUpdate(['set' => ['state' => 'retry']], ['return' => 'after']);
+            }
+            $got[] = $db->query('jobs')->where(['key' => $keys[5]])->findOneAndDelete();
+            return $got;
+        });
+        $expected = [];
+        foreach ($values as $i => $value) {
+            $expected[] = ['task' => 'mail', 'state' => $i < 5 ? 'retry' : 'failed', 'error' => $value, 'key' => $keys[$i]];
+        }
+        $this->assertSame($expected, $result, 'the records, as outside a transaction');
+        $this->assertSame('committed', $db->getDurability()['lastOperation']['outcome']);
+        $this->assertSame(array_slice($expected, 0, 5), array_values($db->find('jobs', 0)), 'the transaction committed');
+    }
+
+    /**
      * Run a transaction that has to fail: what it throws. A failed assertion inside the callback is the test's
      * failure, and so is an engine that has no transaction().
      */
