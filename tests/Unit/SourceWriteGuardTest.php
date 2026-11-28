@@ -23,6 +23,9 @@ class SourceWriteGuardTest extends TestCase
         // The permissions of a file or directory one of the helpers above (or the store's) has just created
         'setPermissions',
         'saveLockState', 'lockFile',                     // the lock file (its state record is the generation)
+        // A turnstile (writerPriority, STORAGE_FORMAT.md §4.2.2) belongs to no database: an empty file in
+        // .nonedb-maintenance/turnstile/, opened with c+ for flock only, never written
+        'openTurnstile',
         'writeLockArea',                                 // ... and its transaction area (journal lines, §4.2.1), under the exclusive lock
         // The marker of a transaction over several databases (§7.4) belongs to no database: it is created, never
         // replaced, in .nonedb-maintenance/txn/ while STORE.LOCK is held shared and every database of it is locked

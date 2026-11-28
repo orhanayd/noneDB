@@ -18,6 +18,10 @@ require 'noneDB.php';
   1. The header `src/header.php`.
   2. Every internal class file of `src/manifest.php` (`files`), as a bracketed namespace block (`namespace noneDB\Internal\... { ... }`).
   3. The public classes (`classes`) in `namespace { ... }`, each assembled from its modules.
+  4. The comments of the internal class files are left out (`nonedb_build_strip_comments()`, on tokens): each
+     becomes the newlines it spanned, so every line keeps its number. The header and the public classes keep
+     theirs (their doc comments are the help of editors). PHP holds the text it compiles: this saves about
+     0.5 MiB at the peak of loading without opcache (OPERATIONS.md §10). `noneDB-migrate.php` is built the same way.
 - **Checks on the result:**
   - It declares exactly the expected classes and no trait.
   - Braces are balanced.
@@ -98,7 +102,7 @@ A service is a class with one responsibility. It has the kernel in its construct
 | `Query\QueryMethods`, `Query\Aggregation`, `Query\Utility` | `distinct/sort/count/like`, `sum/avg/min/max`, `first/last/exists/between` |
 | `Query\SpatialQueries` | `withinDistance()`, `withinBBox()`, `nearest()`, `withinPolygon()` |
 | **Concurrency** | |
-| `Concurrency\LockManager` | Database locks, lock sessions, the state record, epochs (§4.2) |
+| `Concurrency\LockManager` | Database locks, lock sessions, the state record, epochs (§4.2); with `writerPriority` the turnstile around each LOCK (§4.2.2) |
 | `Concurrency\Snapshot` | Shared locks of several databases at once: one consistent view for joins |
 | **Recovery and durability** | |
 | `Recovery\RollbackScope` | The rollback scope of a write session: marks, rollback, independent jobs; the journaled scope of a `bulkWrite()` and of each database of a transaction |
@@ -139,6 +143,14 @@ process's memory, goes least recently used first, and is loaded again when neede
 | Data bytes of a segment | See below | An open, a seek and a read per record |
 | Rows and values of the newest lines | See "Tails" below | Decoding and testing the lines since a checkpoint per lookup |
 
+**Writer priority.** With `writerPriority` an instance takes a database's turnstile (STORAGE_FORMAT.md §4.2.2) around
+each `LOCK` it waits for (`LockManager::acquireGated()`: turnstile, then `LOCK`, then the turnstile released, one
+deadline), in a session and in an upgrade, never in a nested call. Its handles are kept like `LOCK` handles
+(`Runtime::$turnstiles`, 64, pid and inode checked). The default pays nothing for it: an instance without the setting
+looks its kept `LOCK` handle up where it always did (`keptHandles`, the process's `lockHandles`); one with the setting
+finds nothing there (its `keptHandles` is empty) and takes its handle, and the turnstile, on the other path of
+`lockFile()`. The test build counts the turnstile's flocks (`Testing::get('turnstileFlocks')`: 2 per session).
+
 **What a process knows of a database.** Beside those entries a process keeps things of every database it has used
 that are no entries of the cache: the state of its LOCK file, its FORMAT and CURRENT records, the records of its
 generation (the shard list, the rules), which files were looked for and what was checked against the data (a few KiB
@@ -161,8 +173,24 @@ worker that goes through databases without end stays within the limit.
   does search: what the process keeps by path beside its caches may be another instance's, and is not believed.
 - A **write that ends before it wrote anything** keeps what the process holds of the database, whatever ended it: the
   data or the rules refused it, the rules of the database can't be read, a transaction named the database and did
-  not write it. The files are what they were, so nothing the process holds is wrong. A write that fails or is
-  refused after it wrote forgets it all: it may hold what was cut back (`RollbackScope::rollbackScope()`).
+  not write it, the rename of the write buffer for its flush failed and moved nothing. The files are what they were,
+  so nothing the process holds is wrong. A write that fails or is
+  refused after it wrote, and whose undo finished, forgets what it touched: the segments it appended to (their key
+  indexes, field and spatial indexes, the data held, sizes, epochs, parsed tails), and everything of the database
+  that is not of one segment (the shard list, the global indexes and their exact maps, the buffers, what was looked
+  for); in the sharded layout only those shards are counted again. (A shard whose keys a failed insert reserved
+  before it came to append there keeps its `j` flag, and the next session counts every shard:
+  `Recovery::recoverPendingIndexes()`. A refused insert reserves nothing: its rules are checked first.) The other
+  segments' entries stay: their files are what they were, since a write changes a data file only by appends to the
+  files it marked, and a derived file of a segment it did not append to describes committed lines
+  (`CacheManager::invalidateWrittenSegments()`, `tests/Integration/RollbackCostTest.php`). A write that appended to
+  a buffer, a write in which work that replaces files ran (a buffer flush, a compaction, the switch to shards:
+  `runIndependent()`), an undo that did not finish and an unknown outcome forget it all
+  (`RollbackScope::rollbackScope()`; an undo that did not finish leaves the database pending, and the recovery of
+  its next session drops what the process holds of it). A flush that fails after its rename moved the buffer to
+  `flushing.{K}.jsonl` wrote, whatever its rename reported: it notes the write then, which moves the generation
+  (`Buffer::flushPendingBuffersLocked()`); a flush that succeeds moves it with its first write of the state record,
+  as every write does.
 - Of a **dropped database** a process keeps nothing but what belongs to its LOCK file, which stays; of a **shard that
   a compaction removed**, only that its data file is gone (`CacheManager::forgetShards()`).
 - Of a database **another process wrote to** (its files only grew) a process keeps its key indexes, and with each
@@ -177,10 +205,35 @@ worker that goes through databases without end stays within the limit.
   or memo is covered the day it is added.
 
 **Instances with caches of their own** (`disableStaticCache()`). The lock of a database belongs to the process, so an
-instance that is used while another one holds it joins that lock session (an error handler that logs into the
-database, a callback). It then compares what it holds with the session's state, as the instance that opened the
-session did: a new epoch drops it, another generation of the same epoch keeps what only grew
-(`LockManager::joinSession()`). Instances that share their caches share that state too.
+instance that is used while another one holds it joins that lock session (a `transaction()` callback, an error handler
+that logs into the database, a callback). The state record is no version of what a session has appended: it moves
+with the session's first write only. So while an instance with caches of its own lives (`Runtime::$ownCacheLocks`,
+counted by the lock services), every entry into an open session goes through `LockManager::joinSession()`:
+
+- At the entry the instance compares what it holds with the session's state, as the instance that opened the session
+  did: a new epoch drops it, another generation of the same epoch keeps what only grew (compared with the files when
+  it is used).
+- While it runs, the session's `wrote` says what this one call wrote (the session's is put back when the call
+  leaves): every write to a file of the database notes it (`noteWrite()`: data, buffer, rules, index lists,
+  `shards.json`, files replaced), and so does every write of the state record (`saveLockState()`, a new epoch too).
+  The state record and the appends are no measure of that: rules set after the session's first append change
+  neither, and a switch to shards changes the epoch.
+- When it leaves and other caches of the process hold the database (every instance with caches of its own, and the
+  shared caches once, that has looked at it), a call that wrote is told to them at once, as a write of another
+  process is: under a new epoch they drop what they hold and forget the layout (`invalidateDbCaches()`,
+  `forgetDatabaseLayout()`), under the same epoch they keep what only grew (`refreshDbCaches()`). The state they and
+  the instance that leaves were checked against is marked (`~`): believed by none of their next entries and sessions,
+  since an operation on its way (the one the call ran inside) may write its view from before the call back into
+  its caches, and nothing tells. The instance that leaves is marked only once the session's state record has moved
+  (its first write, `bumped`): until then the session's first write moves it, and every next entry and session
+  compares. So a session that writes nothing keeps what the process holds, whatever calls into it.
+- The undo of a journaled write (a transaction, `bulkWrite()`) drops what every other holder has of the database
+  (`RollbackScope` → `LockManager::dropElsewhere()`): it stays under the same epoch, and lines written again after the
+  cut can have the sizes of the cut ones. The undo of a plain write leaves its journal flag for the next session.
+
+An instance alone with caches of its own compares and tells nothing beyond the state, and a call that wrote nothing (a
+read) tells nothing. In a process where every
+instance shares its caches (the default) the count is 0 and none of this runs: the instances share the state too.
 
 
 **Data bytes (`RecordIO::heldData()`).** A record read from a file costs about what reading 128 KiB at once does,
@@ -217,8 +270,8 @@ index is checkpointed again) are read from the data, and each of them is taken i
 
 All of it is changed in place: one more line costs what it adds, whatever is kept already. So a lookup after a write,
 and a write under a unique rule (it looks its value up), cost what the last write added, not what was written since the
-last checkpoint (`tests/Integration/TailParseTest.php`). A rollback that cuts lines and a new epoch drop it with the
-database's other caches (`invalidateDbCaches()`); a write of another process within the epoch only adds lines, so it
+last checkpoint (`tests/Integration/TailParseTest.php`). A rollback that cuts lines drops it with the other caches of
+the segments it cut, a new epoch with the database's other caches (`invalidateDbCaches()`); a write of another process within the epoch only adds lines, so it
 stays and grows. The lines of at most 65 data files are kept (one more starts over). A spatial lookup is the exception:
 it tests each row of a shard's tail against its box, though it decodes none twice.
 
@@ -252,7 +305,7 @@ back to the read by position.
 - **`// @test-begin` … `// @test-end`:** the lines between them are left out too (the fault method).
 - **`// @prod`:** a line ending with it is the production form of the `@test` line next to it, and is left out of the test build.
 
-**The test build** (`nonedb_build($root, true)`) keeps the seams. `tests/bootstrap.php` writes it to `tests/build/noneDB.php` (ignored by git) whenever `src/` changed, and the tests and their child processes load it. Both builds come from the same files; they differ only in the marked lines.
+**The test build** (`nonedb_build($root, true)`) keeps the seams and every comment (`nonedb_build($root, false, true)` is the production build with the comments, as `BuildTest` compares it). `tests/bootstrap.php` writes it to `tests/build/noneDB.php` (ignored by git) whenever `src/` changed, and the tests and their child processes load it. Both builds come from the same files; they differ only in the marked lines.
 
 **`noneDB\Tests\Support\Testing`** (`tests/Support/Testing.php`) is how tests reach internals. It reaches the engine's classes with closures bound to them, so it also works with `noneDB.php` itself: the smoke scripts load it next to the production build. The hooks and counters exist only in the test build.
 

@@ -237,8 +237,10 @@ final class ShardMeta
      * Recompute the per-shard and total counters of shards.json from the shard indexes
      * @param array|null $deleted After a rollback: the counters of deleted records as they were before the write,
      *                            ['deletedCount' => int, 'deleted' => [shard id => int]] (the data can't tell them)
+     * @param array|null $segments After a rollback: the shards the write touched ('s3' => true), the only ones counted
+     *                             again (the others keep the count of the file); null counts every shard
      */
-    public function recountMeta($dbname, ?array $deleted = null)
+    public function recountMeta($dbname, ?array $deleted = null, ?array $segments = null)
     {
         $meta = $this->getCachedMeta($dbname, true);
         if ($meta === null) {
@@ -248,12 +250,16 @@ final class ShardMeta
         $total = 0;
         $nextKey = 0;
         foreach ($meta['shards'] as $i => $shard) {
-            $index = $this->checkpoints->readJsonlIndex($dbname, (int)$shard['id']);
-            $count = $index === null ? 0 : \noneDB\Internal\Storage\KeyIndex::count($index);
-            $meta['shards'][$i]['count'] = $count;
             if (isset($deleted['deleted'][(int)$shard['id']])) {
                 $meta['shards'][$i]['deleted'] = $deleted['deleted'][(int)$shard['id']];
             }
+            if ($segments !== null && !isset($segments['s' . $shard['id']])) {
+                $total += (int)$shard['count'];
+                continue;
+            }
+            $index = $this->checkpoints->readJsonlIndex($dbname, (int)$shard['id']);
+            $count = $index === null ? 0 : \noneDB\Internal\Storage\KeyIndex::count($index);
+            $meta['shards'][$i]['count'] = $count;
             $total += $count;
             if ($index !== null) {
                 // n of a shard counts every key it ever had (deleted ones and the kept top tombstone too)

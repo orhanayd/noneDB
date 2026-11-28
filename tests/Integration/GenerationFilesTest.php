@@ -88,6 +88,81 @@ class GenerationFilesTest extends RegressionTestCase
     }
 
     /**
+     * @test The first find by a field in a new process asks the disk once for each optional file it needs (shards.json,
+     * indexes.json; a read needs no rules): with an index, its list is read without a second look at the file, and
+     * the next find looks at none. Without an index it is the same two looks and no index list.
+     * @dataProvider layouts
+     */
+    public function aFirstFindLooksOnceForEachFileItNeeds(array $config): void
+    {
+        foreach (['indexed' => true, 'plain' => false] as $name => $indexed) {
+            $db = $this->db($config);
+            $this->fill($db, $name, 12);
+            if ($indexed) {
+                $this->assertTrue($db->createFieldIndex($name, 'v')['success']);
+            }
+            \noneDB::clearStaticCache();
+            $db = $this->db($config);
+            $before = Testing::get('indexStats')['fileLooks'];
+            $this->assertSame([7], array_column($db->find($name, ['v' => 'v7']), 'key'), $name);
+            $this->assertSame(2, Testing::get('indexStats')['fileLooks'] - $before, "$name: shards.json and indexes.json, once each");
+            $this->assertSame([3], array_column($db->find($name, ['v' => 'v3']), 'key'), $name);
+            $this->assertSame(2, Testing::get('indexStats')['fileLooks'] - $before, "$name: the next find looks at none");
+            $this->assertSame($indexed ? ['v'] : [], $db->getFieldIndexes($name)['fields'], $name);
+        }
+    }
+
+    /**
+     * @test The index list is a file (STORAGE_FORMAT.md §5.1: absent = no indexes): a directory in its place is no
+     * list, as 4.0.0 reads it, and the finds answer from the records
+     * @dataProvider layouts
+     */
+    public function aDirectoryInPlaceOfTheIndexListIsNoList(array $config): void
+    {
+        $this->withoutCacheCheck('a directory is planted where indexes.json belongs');
+        $db = $this->db($config);
+        $this->fill($db, 'd', 12);
+        $this->assertTrue($db->createFieldIndex('d', 'v')['success']);
+        $list = $this->dbPath('d', 'indexes');
+        $this->assertFileExists($list);
+        unlink($list);
+        mkdir($list);
+        \noneDB::clearStaticCache();
+        $db = $this->db($config);
+        $this->assertSame([], $db->getFieldIndexes('d')['fields']);
+        $this->assertSame([7], array_column($db->find('d', ['v' => 'v7']), 'key'));
+        \noneDB::clearStaticCache();
+        $db = $this->db($config);
+        $this->assertSame([7], array_column($db->find('d', ['v' => 'v7']), 'key'));
+        $this->assertSame([], $db->getFieldIndexes('d')['fields']);
+        rmdir($list);
+    }
+
+    /**
+     * @test A directory in place of shards.json is no "not sharded" (fail-closed opening, STORAGE_FORMAT.md): the
+     * shards' metadata can't be read, and a read fails instead of answering from a main segment that is not there
+     */
+    public function aDirectoryInPlaceOfShardsJsonFailsClosed(): void
+    {
+        $this->withoutCacheCheck('a directory is planted where shards.json belongs');
+        $config = ['shardingEnabled' => true, 'shardSize' => 3];
+        $this->fill($this->db($config), 's', 8);
+        $meta = $this->dbPath('s', 'shards');
+        $this->assertFileExists($meta);
+        unlink($meta);
+        mkdir($meta);
+        \noneDB::clearStaticCache();
+        try {
+            $this->db($config)->find('s', ['v' => 'v7']);
+            $this->fail('a read of a sharded database without its metadata answered');
+        } catch (\RuntimeException $e) {
+            $this->assertStringContainsString('unreadable', $e->getMessage());
+        } finally {
+            rmdir($meta);
+        }
+    }
+
+    /**
      * @test Rules another instance of the process sets or removes apply to the very next write of this one
      * @dataProvider layouts
      */

@@ -4,7 +4,7 @@
 
 namespace noneDB\Internal\Recovery;
 
-use function basename, clearstatcache, dirname, fclose, file_exists, fopen, fread, fseek, fstat, ftruncate, strlen, strncmp, strpos, substr;
+use function array_keys, basename, clearstatcache, dirname, fclose, file_exists, fopen, fread, fseek, fstat, ftruncate, strlen, strncmp, strpos, substr;
 
 /**
  * @internal
@@ -207,6 +207,7 @@ final class RollbackScope
         $marks = $this->lockRegistry[$path]['scope']['marks'];
         $derived = $this->lockRegistry[$path]['scope']['derived'];
         $deletedBefore = $this->lockRegistry[$path]['scope']['counters'];
+        $ran = isset($this->lockRegistry[$path]['scope']['ran']);
         $this->lockRegistry[$path]['scope'] = null;
         // A write that ends before it wrote anything (an append notes its write first): nothing to undo, and the caches
         // are as the files are, whatever ended it (the data or the rules refused it, the rules can't be read, a
@@ -239,8 +240,16 @@ final class RollbackScope
                 $failed[] = $file;
             }
         }
+        // What the process holds of the segments the write appended to may describe what was cut back (a shard whose
+        // keys a failed insert reserved before it came to append there keeps its "j" flag: the next session counts it
+        // again); when the outcome is uncertain, everything goes (the next session recovers the whole database), and
+        // when work that replaces files ran in the scope (runIndependent(): it marks nothing it replaced)
+        $written = !$ran && empty($failed) && $e->getCode() !== \noneDB::OUTCOME_UNKNOWN ? $this->cache->segmentsOf($dbname, array_keys($marks)) : null;
         if (!$refused) {
-            $this->cache->invalidateDbCaches($dbname); // they may hold what was cut back
+            $this->cache->invalidateWrittenSegments($dbname, $written);
+            if ($written !== null) {
+                $this->lockRegistry[$path]['undone'] = true; // the end of the session keeps what is left (LockManager)
+            }
         }
         if (!empty($failed) || ($e->getCode() === \noneDB::OUTCOME_UNKNOWN && $this->lockRegistry[$path]['wrote'])) {
             // What is on disk is uncertain: the next session recovers the whole database ("J"). (Not a database
@@ -256,7 +265,7 @@ final class RollbackScope
         }
         if (!empty($marks) && $this->segments->isSharded($dbname)) {
             try {
-                $this->shardMeta->recountMeta($dbname, $deletedBefore); // keys reserved by the failed write stay unused
+                $this->shardMeta->recountMeta($dbname, $deletedBefore, $written); // keys reserved by the failed write stay unused
                 if ($e instanceof \noneDB\Internal\Core\WriteRejected) {
                     // A refusal is an answer, not a failure: all it wrote is cut and counted again, so the shards
                     // it had noted are left to no recovery (a write that failed leaves them: the next session looks)
@@ -313,19 +322,25 @@ final class RollbackScope
             $done = false;
         }
         $this->lockRegistry[$path]['scope'] = null;
-        $this->cache->invalidateDbCaches($dbname); // they may hold what was cut back
+        // What the process holds of the segments the write touched may describe what was cut back (all of it, when the
+        // undo did not finish: the database is pending, and when work that replaces files ran in the scope)
+        $written = $done && !isset($scope['ran']) ? $this->cache->segmentsOf($dbname, array_keys($scope['marks'])) : null;
+        $this->cache->invalidateWrittenSegments($dbname, $written);
+        $this->locks->dropElsewhere($dbname, $path); // ... and other instances of the process may hold what was cut back
         if ($done) {
             try {
                 if (!empty($scope['marks']) && $this->segments->isSharded($dbname)) {
-                    $this->shardMeta->recountMeta($dbname, $scope['counters']); // keys the write reserved stay unused
+                    $this->shardMeta->recountMeta($dbname, $scope['counters'], $written); // keys the write reserved stay unused
                 }
                 $this->txnJournal->close($dbname, $path);
             } catch (\Throwable $t) {
-                $done = false;
+                $done = false; // pending: its next session finishes the undo, and its recovery drops what is held
             }
         }
         if (!$done) {
             $this->lockRegistry[$path]['pendingRecovery'] = true;
+        } elseif ($written !== null) {
+            $this->lockRegistry[$path]['undone'] = true; // the end of the session keeps what is left (LockManager)
         }
         throw $e;
     }
@@ -491,6 +506,7 @@ final class RollbackScope
         } // @test
         $was = $this->lockRegistry[$path]['scope']['independent'];
         $this->lockRegistry[$path]['scope']['independent'] = true;
+        $this->lockRegistry[$path]['scope']['ran'] = true; // a failure of the scope forgets everything (rollbackScope())
         try {
             $result = $work();
             $this->commitIndependentStep($dbname);

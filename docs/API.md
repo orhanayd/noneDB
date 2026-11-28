@@ -360,9 +360,9 @@ all: when it throws, when a write is refused, and when the process is killed at 
   call does not end the transaction.
 - **Other instances.** The transaction belongs to the process, not to the instance it was called on: another
   instance of the same store with the same `durability`, used inside the callback, reads and writes as part of
-  the transaction, under the same rules. (A known issue of 4.1.0: after `noneDB::disableStaticCache()` use one
-  instance inside a transaction. A second one, with caches of its own, can miss what the first wrote later in
-  the transaction, and a write of it can cut that off.)
+  the transaction, under the same rules. Reads see what the transaction has written so far, whichever instance
+  wrote it, also after `noneDB::disableStaticCache()` (instances with caches of their own); a rollback reaches
+  what every instance of the process holds.
 - **A write that fails ends it.** When a write of records throws inside the callback, or the data or the rules
   refuse it, the transaction can only be rolled back. A refused write throws there: a `RuntimeException` with
   the code `noneDB::WRITE_REJECTED` and the message that `error` carries outside a transaction (no `["n" => 0,

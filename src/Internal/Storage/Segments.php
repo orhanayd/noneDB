@@ -4,8 +4,8 @@
 
 namespace noneDB\Internal\Storage;
 
-use function array_column, array_map, clearstatcache, count, file_exists, in_array, intdiv, preg_match, scandir,
-strlen, strncmp, strrpos, substr;
+use function array_column, array_map, clearstatcache, count, file_exists, in_array, intdiv, is_file, preg_match,
+scandir, strlen, strncmp, strrpos, substr;
 
 /**
  * @internal
@@ -213,8 +213,10 @@ final class Segments
         $files = $this->generationFiles[$dir] ?? 0;
         if (($files & $file) === 0) {
             $path = $dir . self::FILES[$file];
+            $this->rt->indexStats['fileLooks']++; // @test
             clearstatcache(true, $path);
-            $files |= file_exists($path) ? $file * 3 : $file;
+            // (the index list is read as a file, FieldIndex::getIndexManifest(): anything else in its place is none)
+            $files |= ($file === self::INDEXES ? is_file($path) : file_exists($path)) ? $file * 3 : $file;
             if (isset($this->rt->lockRegistry[$this->lockPaths[$dbname] ?? ''])) {
                 // Remembered under the database's lock only: its state record tells this process when the files
                 // change. A database that is not there is read without one (LockManager::withLock())

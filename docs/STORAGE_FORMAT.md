@@ -48,7 +48,8 @@ is never interpreted. Sync requirements and operation outcomes are in [DURABILIT
   .htaccess, index.html deny web access (written when the store is created)
   {locator}.ndb4/       one directory per database (§4)
   .nonedb-maintenance/  maintenance journal, migration staging (§9) and log.jsonl: store-level events
-                        (copy repaired, store restored or rebuilt; JSONL, no key material)
+                        (copy repaired, store restored or rebuilt; JSONL, no key material);
+                        txn/ (§7.4) and turnstile/ (§4.2.2)
   .nonedb-retained/     migrated source files awaiting cleanup (§9.6)
 ```
 
@@ -211,6 +212,35 @@ crc      = 8 lowercase hex digits        ; crc32 of the header or the line befor
 | any | not open | No transaction. |
 
 The area is read when `m` is set, when the record is new or damaged, when a transaction begins, by maintenance and by `checkIntegrity()`; never by an operation that finds a plain record.
+
+#### 4.2.2 Turnstile `.nonedb-maintenance/turnstile/{locator}`
+
+A process configured with `writerPriority` (CONFIGURATION.md) takes a second `flock` around the one of `LOCK`: on
+the database's **turnstile**, `.nonedb-maintenance/turnstile/{locator}` (the locator of the database's directory).
+It decides only the order in which waiting processes get `LOCK`, never what a lock holder may do: `LOCK` alone
+guards the database.
+
+- **Writer** (an exclusive lock session, and the exclusive lock an upgrade takes again): the turnstile exclusively,
+  then `LOCK` exclusively, then the turnstile is released. **Reader** (a shared session): the turnstile shared, then
+  `LOCK` shared, then the turnstile is released. While a writer waits for `LOCK` it holds the turnstile, so no new
+  reader gets `LOCK`; readers inside finish, and the writer gets `LOCK` after them.
+- Both waits share one deadline: `lockTimeout` from the first attempt (a transaction's: what is left of its own).
+  At the deadline `LOCK_FAILED`, with the turnstile released.
+- The turnstile of a database is held only while its `LOCK` is being acquired, never while that `LOCK` is held: a
+  process that holds `LOCK` (a nested session) takes no turnstile, an upgrade releases its shared `LOCK`
+  before it takes the turnstile, and `transaction()` and snapshots, which lock several databases in the order of their
+  lock paths, take each turnstile in turn (while they hold the `LOCK`s of the databases taken before it).
+- With `lockTimeout` 0 (wait for ever) both waits poll every `lockRetryDelay`, where a process without the setting
+  blocks in `flock()`: under contention such a process gets fewer turns than one without the setting.
+- The file is empty, never written and never read: created on first use with `c` (`filePermissions`, its directories
+  `directoryPermissions`), opened and kept like `LOCK` handles (close-on-exec, one per process, checked by pid and
+  inode). noneDB never removes it: like `LOCK`, it stays when the database is dropped; a turnstile whose database is
+  gone, or of a locator no key uses any more, is an empty file that nothing reads. Removing turnstile files (or the
+  directory) is harmless at any time (on Windows a file a process keeps open can't be removed: stop the processes
+  first): a process that finds its handle's inode gone opens the new file; until then
+  it and the others don't order each other, which costs fairness, never correctness.
+- A process without `writerPriority`, and noneDB 4.0.0, never looks at the directory: every process of a store
+  should use the same setting (CONFIGURATION.md).
 
 ### 4.3 CURRENT
 

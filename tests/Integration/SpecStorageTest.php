@@ -1039,6 +1039,372 @@ class SpecStorageTest extends RegressionTestCase
         $this->assertSame([['v' => 'a', 'key' => 0], ['v' => 'b', 'key' => 1]], $db->find('br', 0));
     }
 
+    /**
+     * A database with stored records (key 0, 1: the key index of main is held and verified) and one buffered record,
+     * the process's caches limited by nothing (what it holds is asserted)
+     */
+    private function bufferedOverStored(string $name): \noneDB
+    {
+        $db = $this->db(['bufferEnabled' => true, 'shardingEnabled' => false, 'cacheMemoryLimit' => 0]);
+        $db->insert($name, [['v' => 'a'], ['v' => 'b']]);
+        $this->assertSame(2, $db->flush($name)['flushed'], 'precondition: the records are stored');
+        $db->insert($name, ['v' => 'c']);
+        $this->assertFileExists($this->dbPath($name, 'buffer'), 'precondition: a record is buffered');
+        $this->assertArrayHasKey($this->dbPath($name, 'kix'), \noneDB\Tests\Support\Testing::get('staticVerifiedIndexes'), 'precondition: the process holds the key index');
+        return $db;
+    }
+
+    /** What the process holds by a path of the database's directory: key indexes (verified ones), buffer ends */
+    private function heldOf(string $name): array
+    {
+        $home = $this->dbPath($name, 'home');
+        $of = function (array $entries) use ($home): array {
+            return array_values(array_filter(array_map('strval', array_keys($entries)), function ($path) use ($home) {
+                return strncmp($path, $home, strlen($home)) === 0;
+            }));
+        };
+        return [
+            'indexes' => $of(\noneDB\Tests\Support\Testing::get('staticIndexCache')),
+            'verified' => $of(\noneDB\Tests\Support\Testing::get('staticVerifiedIndexes')),
+            'bufferEnds' => $of(\noneDB\Tests\Support\Testing::get('bufferEnds')),
+        ];
+    }
+
+    /**
+     * @test docs/ARCHITECTURE.md "Memory": a write that ends before it wrote anything keeps what the process holds of the
+     * database, whatever ended it. A flush whose rename of the buffer fails (the buffer is where it was) wrote nothing:
+     * the key index stays, nothing of the database is dropped, and the read after it, which flushes the buffer, loads
+     * no key index (the process holds it)
+     */
+    public function aFlushWhoseRenameMovedNothingKeepsWhatTheProcessHolds(): void
+    {
+        $db = $this->bufferedOverStored('bk');
+        $kix = $this->dbPath('bk', 'kix');
+        $buffer = $this->dbPath('bk', 'buffer');
+        $bytes = file_get_contents($buffer);
+        $held = $this->heldOf('bk');
+        $gen = $this->lockState('bk')['gen'];
+        $stats = \noneDB\Tests\Support\Testing::get('indexStats');
+        $this->setStatic('renameFn', function ($from, $to) {
+            return strpos($from, '/buffer/pending.jsonl') !== false ? false : rename($from, $to);
+        });
+        try {
+            $db->flush('bk');
+            $this->fail('the flush must fail');
+        } catch (\RuntimeException $e) {
+            $this->assertStringContainsString('buffer', $e->getMessage());
+        }
+        $this->setStatic('renameFn', null);
+        clearstatcache();
+        $this->assertSame($bytes, file_get_contents($buffer), 'precondition: the buffer is where it was');
+        $this->assertSame([], glob($this->dbPath('bk', 'gen') . 'buffer/flushing.*'), 'precondition: nothing was moved');
+        $this->assertSame($gen, $this->lockState('bk')['gen'], 'nothing was written: the generation stays');
+        $this->assertSame($held, $this->heldOf('bk'), 'the process holds what it held');
+        $this->assertContains($kix, $this->heldOf('bk')['verified']);
+        $this->assertSame($stats['databaseDrops'], \noneDB\Tests\Support\Testing::get('indexStats')['databaseDrops'], 'nothing of the database is dropped');
+        $this->assertSame([['v' => 'a', 'key' => 0], ['v' => 'b', 'key' => 1], ['v' => 'c', 'key' => 2]], $db->find('bk', 0));
+        $this->assertSame($stats['loads'], \noneDB\Tests\Support\Testing::get('indexStats')['loads'], 'no key index was loaded: the process holds it');
+    }
+
+    /**
+     * @test docs/ARCHITECTURE.md "Memory": what a process keeps is loaded again when it went from the cache, never
+     * while it holds it. A flush gives its records keys from the key index the process holds, and stores them through
+     * it: no key index is loaded
+     */
+    public function aFlushLoadsNoKeyIndexTheProcessHolds(): void
+    {
+        $db = $this->bufferedOverStored('bl');
+        $loads = \noneDB\Tests\Support\Testing::get('indexStats')['loads'];
+        $this->assertSame(1, $db->flush('bl')['flushed']);
+        $this->assertSame($loads, \noneDB\Tests\Support\Testing::get('indexStats')['loads'], 'no key index was loaded: the process holds it');
+        $this->assertContains($this->dbPath('bl', 'kix'), $this->heldOf('bl')['verified'], 'the key index is held after the flush');
+        $this->assertSame([['v' => 'a', 'key' => 0], ['v' => 'b', 'key' => 1], ['v' => 'c', 'key' => 2]], $db->find('bl', 0));
+        $this->assertSame($loads, \noneDB\Tests\Support\Testing::get('indexStats')['loads']);
+    }
+
+    /**
+     * @test docs/ARCHITECTURE.md "Memory": a write that fails after it wrote forgets what the process holds of the
+     * database. A rename that reports a failure after it moved the buffer (to buffer/flushing.{firstKey}.jsonl,
+     * STORAGE_FORMAT.md §5.1) changed the database's files: the process forgets the database (its key index, the end
+     * of its buffer), the generation moves (other processes check what they hold), and the records are all there
+     * once, with the keys the flush gave them
+     */
+    public function aRenameThatMovedTheBufferAndFailedForgetsTheDatabase(): void
+    {
+        $db = $this->bufferedOverStored('bm');
+        $gen = $this->lockState('bm')['gen'];
+        $drops = \noneDB\Tests\Support\Testing::get('indexStats')['databaseDrops'];
+        $this->setStatic('renameFn', function ($from, $to) {
+            if (strpos($from, '/buffer/pending.jsonl') !== false) {
+                rename($from, $to);
+                return false;
+            }
+            return rename($from, $to);
+        });
+        try {
+            $db->flush('bm');
+            $this->fail('the flush must fail');
+        } catch (\RuntimeException $e) {
+            $this->assertStringContainsString('buffer', $e->getMessage());
+        }
+        $this->setStatic('renameFn', null);
+        clearstatcache();
+        $this->assertFileDoesNotExist($this->dbPath('bm', 'buffer'), 'precondition: the buffer was moved');
+        $this->assertFileExists($this->dbPath('bm', 'flushing', 2), 'precondition: to the name of its first key');
+        $this->assertSame(['indexes' => [], 'verified' => [], 'bufferEnds' => []], $this->heldOf('bm'), 'the process forgot the database');
+        $this->assertGreaterThan($drops, \noneDB\Tests\Support\Testing::get('indexStats')['databaseDrops']);
+        $this->assertGreaterThan($gen, $this->lockState('bm')['gen'], 'a write: the generation moved');
+        $this->assertSame([['v' => 'a', 'key' => 0], ['v' => 'b', 'key' => 1], ['v' => 'c', 'key' => 2]], $db->find('bm', 0));
+        $this->assertSame(['n' => 1], $db->insert('bm', ['v' => 'd']), 'the next buffered record');
+        $this->assertSame([['v' => 'a', 'key' => 0], ['v' => 'b', 'key' => 1], ['v' => 'c', 'key' => 2], ['v' => 'd', 'key' => 3]], $db->find('bm', 0));
+    }
+
+    /**
+     * @test docs/ARCHITECTURE.md "Memory", DURABILITY.md §3: in durable mode the rename of the buffer is synced (its
+     * directory) before its records get keys. When that sync fails the flush fails (DURABILITY_FAILED) after it moved
+     * the buffer: a write that failed after it wrote, so the process forgets the database and the generation moves; the
+     * records are all there once at the next read, with the keys the name of the moved buffer gave them
+     */
+    public function aFlushWhoseRenameCannotBeSyncedForgetsTheDatabase(): void
+    {
+        $this->needsDirectorySyncs();
+        $this->setStatic('osFamily', 'Linux'); // durable mode's rules, on every platform
+        $db = $this->db(['bufferEnabled' => true, 'shardingEnabled' => false, 'durability' => 'durable', 'cacheMemoryLimit' => 0]);
+        $db->insert('bs', [['v' => 'a'], ['v' => 'b']]);
+        $this->assertSame(2, $db->flush('bs')['flushed'], 'precondition: the records are stored');
+        $db->insert('bs', ['v' => 'c']);
+        $this->assertContains($this->dbPath('bs', 'kix'), $this->heldOf('bs')['verified'], 'precondition: the process holds the key index');
+        $gen = $this->lockState('bs')['gen'];
+        $this->setStatic('syncFn', function ($handle, string $kind, $path) {
+            return !($kind === 'dir' && substr(rtrim((string)$path, '/'), -7) === '/buffer');
+        });
+        try {
+            $db->flush('bs');
+            $this->fail('the flush must fail');
+        } catch (\RuntimeException $e) {
+            $this->assertSame(\noneDB::DURABILITY_FAILED, $e->getCode());
+        }
+        $this->setStatic('syncFn', null);
+        clearstatcache();
+        $this->assertFileDoesNotExist($this->dbPath('bs', 'buffer'), 'precondition: the buffer was moved');
+        $this->assertFileExists($this->dbPath('bs', 'flushing', 2), 'precondition: to the name of its first key');
+        $this->assertSame(['indexes' => [], 'verified' => [], 'bufferEnds' => []], $this->heldOf('bs'), 'the process forgot the database');
+        $this->assertGreaterThan($gen, $this->lockState('bs')['gen'], 'a write: the generation moved');
+        $this->assertSame([['v' => 'a', 'key' => 0], ['v' => 'b', 'key' => 1], ['v' => 'c', 'key' => 2]], $db->find('bs', 0));
+    }
+
+    /**
+     * @test docs/ARCHITECTURE.md "Memory": a flush that fails after it appended its records is a write that failed
+     * after it wrote: the appends are cut back (DURABILITY.md §2), the process forgets the database, and the records
+     * are all there once at the next read (the moved buffer is flushed again, STORAGE_FORMAT.md §5.1)
+     */
+    public function aFlushThatFailsAfterItsAppendForgetsTheDatabase(): void
+    {
+        $db = $this->bufferedOverStored('bn');
+        $data = $this->dbPath('bn', 'data');
+        $bytes = file_get_contents($data);
+        $drops = \noneDB\Tests\Support\Testing::get('indexStats')['databaseDrops'];
+        $this->setFaultHook(function ($point, $ctx) {
+            if ($point === 'append:after' && substr($ctx['path'] ?? '', -20) === '/segments/main.jsonl') {
+                throw new \RuntimeException('injected after the append');
+            }
+        });
+        try {
+            $db->flush('bn');
+            $this->fail('the flush must fail');
+        } catch (\RuntimeException $e) {
+            $this->assertSame('injected after the append', $e->getMessage());
+        }
+        $this->setFaultHook(null);
+        clearstatcache();
+        $this->assertSame($bytes, file_get_contents($data), 'the append was cut back');
+        $this->assertSame(['indexes' => [], 'verified' => [], 'bufferEnds' => []], $this->heldOf('bn'), 'the process forgot the database');
+        $this->assertGreaterThan($drops, \noneDB\Tests\Support\Testing::get('indexStats')['databaseDrops']);
+        $this->assertSame([['v' => 'a', 'key' => 0], ['v' => 'b', 'key' => 1], ['v' => 'c', 'key' => 2]], $db->find('bn', 0));
+    }
+
+    /**
+     * A sharded database (shard size 2) with stored records (keys 0, 1 in shard 0, key 2 in shard 1) and one buffered
+     * record, which gets key 3 (shard 1)
+     */
+    private function bufferedOverStoredShards(string $name, array $config = []): \noneDB
+    {
+        $db = $this->db($config + ['bufferEnabled' => true, 'shardingEnabled' => true, 'shardSize' => 2, 'cacheMemoryLimit' => 0]);
+        $db->insert($name, [['v' => 'a'], ['v' => 'b'], ['v' => 'c']]);
+        $this->assertSame(3, $db->flush($name)['flushed'], 'precondition: the records are stored');
+        $this->assertFileExists($this->dbPath($name, 'shards'), 'precondition: the database is sharded');
+        $this->assertFileExists($this->dbPath($name, 'data', 1), 'precondition: key 2 is in shard 1');
+        $this->assertSame([['v' => 'a', 'key' => 0], ['v' => 'b', 'key' => 1], ['v' => 'c', 'key' => 2]], $db->find($name, 0), 'precondition: read (the process holds the key indexes)');
+        $db->insert($name, ['v' => 'd']);
+        $this->assertFileExists($this->dbPath($name, 'buffer'), 'precondition: a record is buffered');
+        $this->assertContains($this->dbPath($name, 'kix', 1), $this->heldOf($name)['verified'], 'precondition: the process holds the key index of shard 1');
+        return $db;
+    }
+
+    /**
+     * @test docs/ARCHITECTURE.md "Memory": a flush whose rename of the buffer fails and moves nothing wrote nothing, in
+     * a sharded database too: what the process holds of it stays, and the generation with it
+     */
+    public function aShardedFlushWhoseRenameMovedNothingKeepsWhatTheProcessHolds(): void
+    {
+        $db = $this->bufferedOverStoredShards('sk');
+        $held = $this->heldOf('sk');
+        $gen = $this->lockState('sk')['gen'];
+        $report = $db->getDurability()['lastOperation'];
+        $this->setStatic('renameFn', function ($from, $to) {
+            return strpos($from, '/buffer/pending.jsonl') !== false ? false : rename($from, $to);
+        });
+        try {
+            $db->flush('sk');
+            $this->fail('the flush must fail');
+        } catch (\RuntimeException $e) {
+            $this->assertStringContainsString('buffer', $e->getMessage());
+        }
+        $this->setStatic('renameFn', null);
+        clearstatcache();
+        $this->assertFileExists($this->dbPath('sk', 'buffer'), 'precondition: the buffer is where it was');
+        $this->assertSame([], glob($this->dbPath('sk', 'gen') . 'buffer/flushing.*'), 'precondition: nothing was moved');
+        $this->assertSame($gen, $this->lockState('sk')['gen'], 'nothing was written: the generation stays');
+        $this->assertSame($held, $this->heldOf('sk'), 'the process holds what it held');
+        $this->assertSame($report, $db->getDurability()['lastOperation'], 'DURABILITY.md §2: a call that wrote nothing leaves the report as it was');
+        $this->assertSame([['v' => 'a', 'key' => 0], ['v' => 'b', 'key' => 1], ['v' => 'c', 'key' => 2], ['v' => 'd', 'key' => 3]], $db->find('sk', 0));
+    }
+
+    /**
+     * @test docs/ARCHITECTURE.md "Memory", STORAGE_FORMAT.md §5.1: in a sharded database a rename that moved the buffer
+     * (to buffer/flushing.{firstKey}.jsonl, the next key of shards.json) and still reported a failure, or whose sync
+     * failed in durable mode (whatever ended it), changed the database's files: the process forgets the database, the generation moves,
+     * the flush is rolled back (DURABILITY.md §2: none of the records got a key), and the records are all there
+     * once, with the keys the name of the moved buffer gave them
+     * @dataProvider movedShardedBufferCases
+     */
+    public function aShardedFlushThatMovedTheBufferAndFailedForgetsTheDatabase(string $case): void
+    {
+        if ($case !== 'rename') {
+            $this->needsDirectorySyncs();
+            $this->setStatic('osFamily', 'Linux'); // durable mode's rules, on every platform
+        }
+        $db = $this->bufferedOverStoredShards('sm', $case !== 'rename' ? ['durability' => 'durable'] : []);
+        $gen = $this->lockState('sm')['gen'];
+        if ($case === 'rename') {
+            $this->setStatic('renameFn', function ($from, $to) {
+                if (strpos($from, '/buffer/pending.jsonl') !== false) {
+                    rename($from, $to);
+                    return false;
+                }
+                return rename($from, $to);
+            });
+        } else {
+            $this->setStatic('syncFn', function ($handle, string $kind, $path) use ($case) {
+                if ($kind === 'dir' && substr(rtrim((string)$path, '/'), -7) === '/buffer') {
+                    if ($case === 'error') {
+                        throw new \Error('injected in the sync of the rename');
+                    }
+                    return false;
+                }
+                return true;
+            });
+        }
+        try {
+            $db->flush('sm');
+            $this->fail('the flush must fail');
+        } catch (\RuntimeException | \Error $e) {
+            if ($case === 'sync') {
+                $this->assertSame(\noneDB::DURABILITY_FAILED, $e->getCode());
+            } elseif ($case === 'error') {
+                $this->assertSame('injected in the sync of the rename', $e->getMessage());
+            } else {
+                $this->assertStringContainsString('buffer', $e->getMessage());
+            }
+        }
+        $this->setStatic('renameFn', null);
+        $this->setStatic('syncFn', null);
+        clearstatcache();
+        $this->assertFileDoesNotExist($this->dbPath('sm', 'buffer'), 'precondition: the buffer was moved');
+        $this->assertFileExists($this->dbPath('sm', 'flushing', 3), 'precondition: to the name of its first key');
+        $this->assertSame(['indexes' => [], 'verified' => [], 'bufferEnds' => []], $this->heldOf('sm'), 'the process forgot the database');
+        $this->assertGreaterThan($gen, $this->lockState('sm')['gen'], 'a write: the generation moved');
+        $report = $db->getDurability()['lastOperation'];
+        $this->assertSame(['flush', 'sm', 'rolled_back'], [$report['op'], $report['db'], $report['outcome']], 'DURABILITY.md §2: failed before the commit point, no record got a key');
+        $this->assertSame([['v' => 'a', 'key' => 0], ['v' => 'b', 'key' => 1], ['v' => 'c', 'key' => 2], ['v' => 'd', 'key' => 3]], $db->find('sm', 0));
+        $this->assertSame(['n' => 1], $db->insert('sm', ['v' => 'e']), 'the next buffered record');
+        $this->assertSame(['e', 4], [$db->find('sm', 0)[4]['v'], $db->find('sm', 0)[4]['key']]);
+    }
+
+    public static function movedShardedBufferCases(): array
+    {
+        return [
+            'the rename moved it and reported a failure' => ['rename'],
+            'the sync of the rename failed' => ['sync'],
+            'the sync of the rename threw an error, not an exception' => ['error'],
+        ];
+    }
+
+    /**
+     * @test The cost of a successful flush in the state record (DURABILITY.md §3: "Buffer flush", "Sharded write
+     * session", "Set a state-record flag", "Append", "Atomic replacement"; the numbers of the engine before a failed
+     * flush that moved the buffer became a write, test-changes.md T38): the generation moves in the first write of the
+     * record (in a sharded database the one that sets "j", in a single one the one before the first append); then "b"
+     * is cleared, then "j". In durable mode the rename's directory, the record of that first write, shards.json and
+     * the data file are synced, nothing more
+     * @dataProvider flushCostCases
+     */
+    public function aSuccessfulFlushWritesAndSyncsTheLockFileAsBefore(bool $sharded, bool $durable, array $records, array $syncs): void
+    {
+        if ($durable) {
+            $this->needsDirectorySyncs();
+            $this->setStatic('osFamily', 'Linux');
+        }
+        $config = $durable ? ['durability' => 'durable'] : [];
+        $db = $sharded ? $this->bufferedOverStoredShards('fc', $config) : $this->db($config + ['bufferEnabled' => true, 'shardingEnabled' => false, 'cacheMemoryLimit' => 0]);
+        if (!$sharded) {
+            $db->insert('fc', [['v' => 'a'], ['v' => 'b']]);
+            $this->assertSame(2, $db->flush('fc')['flushed'], 'precondition: the records are stored');
+            $db->insert('fc', ['v' => 'c']);
+        }
+        $state = $this->lockState('fc');
+        $home = $this->dbPath('fc', 'home');
+        $lock = $this->dbPath('fc', 'lock');
+        $written = [];
+        $synced = [];
+        \noneDB\Tests\Support\Testing::set('writeFn', function ($fp, $bytes, $path) use ($lock, &$written) {
+            if ((string)$path === $lock) {
+                $written[] = trim(substr((string)$bytes, 0, 128), " \0");
+            }
+            return fwrite($fp, $bytes);
+        });
+        $this->setStatic('syncFn', function ($handle, string $kind, $path) use ($home, &$synced) {
+            $name = substr(rtrim((string)$path, '/'), strlen($home));
+            $synced[] = $kind . ' ' . $name;
+            return true;
+        });
+        $this->assertSame(1, $db->flush('fc')['flushed']);
+        \noneDB\Tests\Support\Testing::set('writeFn', null);
+        $this->setStatic('syncFn', null);
+        $g = ($state['gen'] + 1) . ':' . $state['epoch'];
+        $this->assertSame(array_map(function ($flags) use ($g) {
+            return rtrim($g . ' ' . $flags);
+        }, $records), $written, 'the writes of the state record');
+        $gen = substr($this->dbPath('fc', 'gen'), strlen($home), -1);
+        $this->assertSame($durable ? array_map(function ($sync) use ($gen) {
+            return str_replace('{gen}', $gen, $sync);
+        }, $syncs) : [], $synced, 'the syncs');
+        $all = $db->find('fc', 0);
+        $this->assertSame(range(0, count($all) - 1), array_column($all, 'key'));
+    }
+
+    public static function flushCostCases(): array
+    {
+        $single = ['b', ''];
+        $sharded = ['b j=s1', 'j=s1', ''];
+        return [
+            'single' => [false, false, $single, []],
+            'single, durable' => [false, true, $single, ['dir {gen}/buffer', 'file LOCK', 'file {gen}/segments/main.jsonl']],
+            'sharded' => [true, false, $sharded, []],
+            'sharded, durable' => [true, true, $sharded, ['dir {gen}/buffer', 'file LOCK', 'file {gen}/shards.json', 'dir {gen}', 'file {gen}/segments/s1.jsonl']],
+        ];
+    }
+
     // ------------------------------------------------------------------
     // JSON encoding
     // ------------------------------------------------------------------

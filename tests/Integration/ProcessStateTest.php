@@ -39,6 +39,7 @@ class ProcessStateTest extends RegressionTestCase
             'sharded' => [['shardingEnabled' => true, 'shardSize' => 20]],
             'single, buffered' => [['shardingEnabled' => false, 'bufferEnabled' => true]],
             'sharded, caches of its own' => [['shardingEnabled' => true, 'shardSize' => 20], true],
+            'sharded, writer priority' => [['shardingEnabled' => true, 'shardSize' => 20, 'writerPriority' => true]],
         ];
     }
 
@@ -115,7 +116,7 @@ class ProcessStateTest extends RegressionTestCase
             $this->assertSame([], self::mentions($home . 'generations/'), 'nothing of the files of its generations');
             foreach (self::mentions($home) as $mention) {
                 $this->assertMatchesRegularExpression(
-                    '#^(lockHandles|parsedLockStates|staticGenerations|instance \d+: (generations|lockPaths|dbHomes)): …/LOCK$|^instance \d+: dbHomes = …/$|^instance \d+: lockPaths = …/LOCK$#',
+                    '#^(lockHandles|turnstiles|parsedLockStates|staticGenerations|instance \d+: (generations|lockPaths|dbHomes)): …/LOCK$|^instance \d+: dbHomes = …/$|^instance \d+: lockPaths = …/LOCK$#',
                     $mention,
                     'what stays of the database belongs to its LOCK file'
                 );
@@ -205,7 +206,7 @@ class ProcessStateTest extends RegressionTestCase
             $this->assertSame(0, $db->count($name));
             foreach (self::mentions($this->dbPath($name, 'home')) as $mention) {
                 $this->assertMatchesRegularExpression(
-                    '#^(lockHandles|parsedLockStates|staticGenerations|instance \d+: (generations|lockPaths|dbHomes)): …/LOCK$|^instance \d+: dbHomes = …/$|^instance \d+: lockPaths = …/LOCK$#',
+                    '#^(lockHandles|turnstiles|parsedLockStates|staticGenerations|instance \d+: (generations|lockPaths|dbHomes)): …/LOCK$|^instance \d+: dbHomes = …/$|^instance \d+: lockPaths = …/LOCK$#',
                     $mention,
                     "what stays of $name belongs to its LOCK file"
                 );
@@ -1150,7 +1151,7 @@ class ProcessStateTest extends RegressionTestCase
             }
         };
         foreach (Testing::state() as $name => $value) {
-            if (preg_match('/^instance \d+: (dbHomes|lockPaths|genPaths)$|^lockHandles$|^lastSyncError$/', $name) !== 1) {
+            if (preg_match('/^instance \d+: (dbHomes|lockPaths|genPaths)$|^lockHandles$|^turnstiles$|^lastSyncError$/', $name) !== 1) {
                 $walk($name === 'pendingRecoveryEvents' ? [] : $value);
             }
         }

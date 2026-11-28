@@ -37,6 +37,7 @@ final class LockManager
     private $segWrites;
     private $cacheGrew;
     private $decodeDue;
+    private $keptHandles;
     private $lockHandles;
     private $lockRegistry;
     private $maintenanceDepth;
@@ -53,6 +54,8 @@ final class LockManager
     private $storeState;
     private $unlockedLooks;
     private $tailCache;
+    private $turnstiles;
+    private $writerPriority;
     private $buffer;
     private $cache;
     private $checkpoints;
@@ -87,7 +90,14 @@ final class LockManager
         $this->formatRecords = &$this->k->formatRecords;
         $this->durable = &$this->k->durable;
         $this->generations = &$this->k->generations;
-        $this->ownCaches = empty($this->k->linked); // made while the static cache was off: nothing is shared
+        if (empty($this->k->linked)) {
+            $this->ownCaches = true; // made while the static cache was off: nothing is shared
+            $this->rt->ownCacheLocks++;
+        } else {
+            // Shares the process's caches: it compares when it enters a session only while an instance with caches of
+            // its own lives (their number)
+            $this->ownCaches = &$this->rt->ownCacheLocks;
+        }
         $this->globalSkip = &$this->k->globalSkip;
         $this->globalSpatialIndexCache = &$this->k->globalSpatialIndexCache;
         $this->lockPaths = &$this->k->lockPaths;
@@ -97,6 +107,14 @@ final class LockManager
         $this->cacheGrew = &$this->rt->cacheGrew;
         $this->decodeDue = &$this->rt->decodeDue;
         $this->lockHandles = &$this->rt->lockHandles;
+        $this->writerPriority = &$this->k->writerPriority;
+        if ($this->writerPriority) {
+            // lockFile() finds no kept handle where it looks first: it takes the turnstile with every LOCK (§4.2.2)
+            $this->keptHandles = [];
+            $this->turnstiles = &$this->rt->turnstiles;
+        } else {
+            $this->keptHandles = &$this->rt->lockHandles;
+        }
         $this->lockRegistry = &$this->rt->lockRegistry;
         $this->maintenanceDepth = &$this->rt->maintenanceDepth;
         $this->metrics = &$this->rt->metrics;
@@ -140,6 +158,10 @@ final class LockManager
         $this->store = null;
         $this->sync = null;
         $this->txnJournal = null;
+        if ($this->ownCaches === true) {
+            $this->rt->ownCacheLocks--;
+            $this->ownCaches = false;
+        }
         $this->k = null;
         $this->rt = null;
     }
@@ -197,7 +219,11 @@ final class LockManager
                 flock($this->lockRegistry[$path]['fp'], LOCK_UN);
                 $this->recovery->fault('upgrade:released', ['db' => $dbname]); // @test
                 try {
-                    $this->acquireFlock($this->lockRegistry[$path]['fp'], LOCK_EX, $dbname);
+                    if ($this->writerPriority) {
+                        $this->acquireGated($this->lockRegistry[$path]['fp'], $path, LOCK_EX, $dbname);
+                    } else {
+                        $this->acquireFlock($this->lockRegistry[$path]['fp'], LOCK_EX, $dbname);
+                    }
                 } catch (\Throwable $e) {
                     $this->lockRegistry[$path]['lost'] = true; // never continue reading without a lock
                     throw $e;
@@ -209,8 +235,8 @@ final class LockManager
                     ($this->rt->sessionHook)('upgrade', $dbname, $path, null); // @test
                 } // @test
             }
-            if ($this->ownCaches && ($this->generations[$path] ?? null) !== $this->lockRegistry[$path]['state']) {
-                $this->joinSession($dbname, $path);
+            if ($this->ownCaches) {
+                return $this->joinSession($dbname, $path, $exclusive, $fn, $op);
             }
             $this->lockRegistry[$path]['depth']++;
             try {
@@ -376,10 +402,11 @@ final class LockManager
                 unset($this->lockRegistry[$path]['flags']['j']);
                 $this->saveLockState($path);
             }
-        } elseif (empty($this->lockRegistry[$path]['refused'])) {
+        } elseif (empty($this->lockRegistry[$path]['refused']) && empty($this->lockRegistry[$path]['undone'])) {
             // Partial failure: forget in-memory state, the files are the source of truth.
             // A journal entry stays, so the next lock holder rebuilds what may be half-written.
-            // (A write that ended before it wrote anything keeps them: RollbackScope::rollbackScope().)
+            // (A write that ended before it wrote anything keeps them, and one whose undo finished keeps what the undo
+            // left: RollbackScope::rollbackScope().)
             $this->cache->invalidateDbCaches($dbname);
         }
     }
@@ -395,40 +422,59 @@ final class LockManager
     {
         $pid = getmypid();
         for ($attempt = 0; ; $attempt++) {
-            $kept = $this->lockHandles[$path] ?? null;
-            unset($this->lockHandles[$path]);
+            $kept = $this->keptHandles[$path] ?? null;
+            unset($this->keptHandles[$path]);
             if ($kept !== null && $kept['pid'] === $pid) {
                 $fp = $kept['fp'];
+                try {
+                    $this->acquireFlock($fp, $mode, $dbname);
+                } catch (\Throwable $e) {
+                    fclose($fp);
+                    throw $e;
+                }
             } else {
-                if ($kept !== null) {
-                    @fclose($kept['fp']);
+                if ($this->writerPriority) {
+                    // The kept handles of an instance with writer priority: looked up here, beside the turnstile
+                    $kept = $this->lockHandles[$path] ?? null;
+                    unset($this->lockHandles[$path]);
                 }
-                // A database directory that is a link is no database: no link is followed (§3.4)
-                if (is_link(dirname($path))) {
-                    throw new \RuntimeException("noneDB: the directory of database '{$dbname}' is a symbolic link, not a database (docs/STORAGE_FORMAT.md §3.4)", \noneDB::UNSUPPORTED_FORMAT);
-                }
-                // "e": close-on-exec. A kept handle must not leak into programs this process starts:
-                // an inherited copy would keep a lock alive after this process died holding it.
-                $created = !is_file($path);
-                $fp = is_dir(dirname($path)) ? @fopen($path, 'c+be') : false;
-                if ($fp !== false && $created) {
-                    $this->io->setPermissions($path);
-                }
-                if ($fp === false) {
-                    clearstatcache(true, dirname($path));
-                    if (!is_dir(dirname($path))) {
-                        // The database directory is gone (dropped store, rotated key): the caller takes
-                        // the missing-database path, which re-validates the store
-                        throw new \RuntimeException("noneDB: database '{$dbname}' has no directory", self::DB_GONE);
+                if ($kept !== null && $kept['pid'] === $pid) {
+                    $fp = $kept['fp'];
+                } else {
+                    if ($kept !== null) {
+                        @fclose($kept['fp']);
                     }
-                    throw new \RuntimeException("noneDB: cannot open lock file for database '{$dbname}'", \noneDB::LOCK_FAILED);
+                    // A database directory that is a link is no database: no link is followed (§3.4)
+                    if (is_link(dirname($path))) {
+                        throw new \RuntimeException("noneDB: the directory of database '{$dbname}' is a symbolic link, not a database (docs/STORAGE_FORMAT.md §3.4)", \noneDB::UNSUPPORTED_FORMAT);
+                    }
+                    // "e": close-on-exec. A kept handle must not leak into programs this process starts:
+                    // an inherited copy would keep a lock alive after this process died holding it.
+                    $created = !is_file($path);
+                    $fp = is_dir(dirname($path)) ? @fopen($path, 'c+be') : false;
+                    if ($fp !== false && $created) {
+                        $this->io->setPermissions($path);
+                    }
+                    if ($fp === false) {
+                        clearstatcache(true, dirname($path));
+                        if (!is_dir(dirname($path))) {
+                            // The database directory is gone (dropped store, rotated key): the caller takes
+                            // the missing-database path, which re-validates the store
+                            throw new \RuntimeException("noneDB: database '{$dbname}' has no directory", self::DB_GONE);
+                        }
+                        throw new \RuntimeException("noneDB: cannot open lock file for database '{$dbname}'", \noneDB::LOCK_FAILED);
+                    }
                 }
-            }
-            try {
-                $this->acquireFlock($fp, $mode, $dbname);
-            } catch (\Throwable $e) {
-                fclose($fp);
-                throw $e;
+                try {
+                    if ($this->writerPriority) {
+                        $this->acquireGated($fp, $path, $mode, $dbname);
+                    } else {
+                        $this->acquireFlock($fp, $mode, $dbname);
+                    }
+                } catch (\Throwable $e) {
+                    fclose($fp);
+                    throw $e;
+                }
             }
             $own = fstat($fp);
             clearstatcache(true, $path);
@@ -443,6 +489,103 @@ final class LockManager
                 throw new \RuntimeException("noneDB: the lock file of database '{$dbname}' keeps being replaced", \noneDB::LOCK_FAILED);
             }
         }
+    }
+
+    /**
+     * writerPriority (STORAGE_FORMAT.md §4.2.2): the database's turnstile in $mode, then its LOCK in $mode, then the
+     * turnstile released. A waiting writer holds the turnstile exclusively, so no new reader gets the LOCK before it.
+     * One deadline for both (lockTimeout; a transaction's: what is left of it).
+     * @throws \RuntimeException LOCK_FAILED at the deadline (the turnstile released)
+     */
+    private function acquireGated($fp, $path, $mode, $dbname)
+    {
+        $this->metrics['locks']++;
+        $until = $this->lockTimeout <= 0 ? INF : min(microtime(true) + $this->lockTimeout, $this->txn['deadline'] ?? INF);
+        $gate = $this->turnstile($path, $dbname);
+        $this->waitFlock($gate, $mode, $until, $dbname);
+        $this->rt->turnstileFlocks++; // @test
+        try {
+            $this->waitFlock($fp, $mode, $until, $dbname);
+        } finally {
+            flock($gate, LOCK_UN);
+            $this->rt->turnstileFlocks++; // @test
+        }
+    }
+
+    /**
+     * flock until $until (INF: as long as it takes), tried every lockRetryDelay
+     * @throws \RuntimeException LOCK_FAILED at $until
+     */
+    private function waitFlock($fp, $mode, $until, $dbname)
+    {
+        if (flock($fp, $mode | LOCK_NB)) {
+            return;
+        }
+        $this->metrics['lockWaits']++;
+        $start = microtime(true);
+        try {
+            while (!flock($fp, $mode | LOCK_NB)) {
+                if (microtime(true) >= $until) {
+                    $this->metrics['lockTimeouts']++;
+                    throw new \RuntimeException("noneDB: timed out after {$this->lockTimeout}s waiting for the lock on database '{$dbname}'", \noneDB::LOCK_FAILED);
+                }
+                usleep($this->lockRetryDelay); // @prod
+                $this->rt->sleepFn !== null ? ($this->rt->sleepFn)($this->lockRetryDelay) : usleep($this->lockRetryDelay); // @test
+            }
+        } finally {
+            $this->metrics['lockWaitSeconds'] += microtime(true) - $start;
+        }
+    }
+
+    /**
+     * The turnstile of a database (STORAGE_FORMAT.md §4.2.2): a kept handle while it is this process's and the path
+     * still names its file, else the file opened (created on first use, with its directories)
+     * @return resource
+     */
+    private function turnstile($path, $dbname)
+    {
+        $kept = $this->turnstiles[$path] ?? null;
+        $file = dirname($path, 2) . '/.nonedb-maintenance/turnstile/' . basename(dirname($path), '.ndb4');
+        if ($kept !== null) {
+            $own = fstat($kept['fp']);
+            clearstatcache(true, $file);
+            $named = @stat($file);
+            if ($kept['pid'] === getmypid() && $named !== false && ($own === false || !$own['ino'] || !$named['ino']
+                || ($own['ino'] === $named['ino'] && $own['dev'] === $named['dev']))) {
+                return $kept['fp'];
+            }
+            @fclose($kept['fp']);
+            unset($this->turnstiles[$path]);
+        }
+        $fp = $this->openTurnstile($file);
+        if ($fp === false) {
+            throw new \RuntimeException("noneDB: cannot open the turnstile of database '{$dbname}' ({$file})", \noneDB::LOCK_FAILED);
+        }
+        $this->turnstiles[$path] = ['fp' => $fp, 'pid' => getmypid()];
+        if (count($this->turnstiles) > self::LOCK_HANDLE_LIMIT) {
+            reset($this->turnstiles);
+            $oldest = key($this->turnstiles);
+            @fclose($this->turnstiles[$oldest]['fp']);
+            unset($this->turnstiles[$oldest]);
+        }
+        return $fp;
+    }
+
+    /**
+     * Open (create on first use) a turnstile file: empty, never written, a file of no database (§4.2.2)
+     * @return resource|false
+     */
+    private function openTurnstile($file)
+    {
+        if (!is_dir(dirname($file)) && !$this->io->makeDirectory(dirname($file), false)) {
+            return false;
+        }
+        $created = !is_file($file);
+        $fp = @fopen($file, 'c+be'); // close-on-exec, as a LOCK handle
+        if ($fp !== false && $created) {
+            $this->io->setPermissions($file);
+        }
+        return $fp;
     }
 
     /**
@@ -531,7 +674,7 @@ final class LockManager
                 // (the search reads every key the process keeps, of every database). A name it asked while there
                 // was no database is not such a first time (withMissingDatabase() noted it). An instance with
                 // caches of its own searches: what the process keeps by path beside them may be another instance's.
-                if ($this->ownCaches || array_key_exists($path, $this->generations) || $this->unlockedLooks === false || isset($this->unlockedLooks[$path])) {
+                if ($this->ownCaches === true || array_key_exists($path, $this->generations) || $this->unlockedLooks === false || isset($this->unlockedLooks[$path])) {
                     $this->cache->invalidateDbCaches($dbname);
                     if ($this->unlockedLooks !== false) {
                         unset($this->unlockedLooks[$path]);
@@ -561,24 +704,115 @@ final class LockManager
     }
 
     /**
-     * An instance with caches of its own enters a lock session it finds open with another state than the one its
-     * caches were checked against: another instance of the process opened the session (code of the application
-     * that runs inside one: an error handler, a callback), or wrote inside it. What loadLockState() does for the
-     * instance that opens a session is done here for this one: another epoch (or a record without one) drops what
-     * it holds, another generation of the same epoch keeps what only grew. (Instances that share their caches share
-     * the state they were checked against too: for them the states never differ, and nothing is compared.)
+     * An instance enters a lock session that is open, in a process where not every instance shares its caches (one
+     * with caches of its own lives: disableStaticCache()). Another instance of the process may have opened the
+     * session (a transaction() callback, code of the application that runs inside one), or written inside it. The
+     * state record is no version of that: it moves with a session's first write only. So:
+     *
+     *  - At the entry, what loadLockState() does for the instance that opens a session is done for this one when it
+     *    was checked against another state: another epoch (or a record without one) drops what it holds, the same
+     *    epoch keeps what only grew (it is compared with the files when it is used).
+     *  - While it runs, the session's `wrote` says what this call wrote: every write to a file of the database notes
+     *    it (noteWrite(): data, buffer, rules, index lists, shards.json, replaced files) and so does every write of the
+     *    state record (saveLockState(): a new epoch too). The session's is put back when the call leaves (a scope
+     *    reads it at its end only, and a scope this call opens sets it itself).
+     *  - When it leaves and other caches of the process hold the database, a call that wrote is told to them at once,
+     *    as a write of another process is: a new epoch drops what they hold, the same epoch keeps what only grew; and
+     *    the state they and this instance were checked against is marked (`~`): believed by none of their next entries
+     *    and sessions, since an operation on its way may write after the call has left, and nothing tells. (This
+     *    instance's only once the session's state record has moved, its `bumped`: before that, the session's first
+     *    write moves it, and that tells.)
+     *  - An undo of a journaled write cuts back what every instance may hold (dropElsewhere(), called by RollbackScope).
+     *
+     * (An instance alone with caches of its own, the only holder of the database, compares and tells nothing.)
      */
-    private function joinSession($dbname, $path)
+    private function joinSession($dbname, $path, $exclusive, callable $fn, $op)
     {
         $state = $this->lockRegistry[$path]['state'];
-        // ":epoch" of each, false without one
-        if (strstr((string)($this->generations[$path] ?? ''), ':') !== strstr($state, ':')) {
-            $this->cache->invalidateDbCaches($dbname);
-            $this->layout->forgetDatabaseLayout($dbname);
-        } else {
-            $this->cache->refreshDbCaches($dbname);
+        $seen = $this->generations[$path] ?? null;
+        if ($seen !== $state) {
+            // ":epoch" of each, false without one
+            if (strstr((string)$seen, ':') !== strstr($state, ':')) {
+                $this->cache->invalidateDbCaches($dbname);
+                $this->layout->forgetDatabaseLayout($dbname);
+            } else {
+                $this->cache->refreshDbCaches($dbname);
+            }
+            $this->generations[$path] = $state;
         }
-        $this->generations[$path] = $state;
+        $wrote = $this->lockRegistry[$path]['wrote'];
+        $this->lockRegistry[$path]['wrote'] = false;
+        $this->lockRegistry[$path]['depth']++;
+        try {
+            if ($exclusive && $this->lockRegistry[$path]['scope'] === null) {
+                return $this->scope->runWriteScope($dbname, $path, $fn, $op);
+            }
+            if ($op === 'read' && ($this->lockRegistry[$path]['epoch'] === null || !empty($this->lockRegistry[$path]['flags']['b']))) {
+                $this->buffer->flushPendingBuffers($dbname); // a read sees what the buffer holds (withReadLock())
+            }
+            return $fn();
+        } finally {
+            $this->lockRegistry[$path]['depth']--;
+            $did = $this->lockRegistry[$path]['wrote'];
+            // What the call wrote is the session's too: its scope undoes it, and its operation reports it
+            $this->lockRegistry[$path]['wrote'] = $wrote || $did;
+            $others = $this->otherHolders($path);
+            if ($others !== []) {
+                $now = $this->lockRegistry[$path]['state'];
+                if ($did) {
+                    $epoch = strstr($now, ':') !== strstr($state, ':');
+                    foreach ($others as $kernel) {
+                        if ($epoch) {
+                            $kernel->cache->invalidateDbCaches($dbname);
+                            $kernel->layout->forgetDatabaseLayout($dbname);
+                        } else {
+                            $kernel->cache->refreshDbCaches($dbname);
+                        }
+                        if (($kernel->generations[$path] ?? null) === $now) {
+                            $kernel->generations[$path] = '~' . $now;
+                        }
+                    }
+                }
+                // Only once the session's state record has moved: until then its first write moves it, and so every
+                // next entry and session compares (a call that wrote nothing in a session that wrote nothing keeps all)
+                if ($this->lockRegistry[$path]['bumped'] && ($this->generations[$path] ?? null) === $now) {
+                    $this->generations[$path] = '~' . $now;
+                }
+            }
+        }
+    }
+
+    /**
+     * The kernels of the other caches of the process that hold something of a database (a state they were checked
+     * against): every instance with caches of its own, and one of the instances that share the process's caches
+     * @return \noneDB\Internal\Core\Kernel[]
+     */
+    private function otherHolders($path): array
+    {
+        $holders = [];
+        $shared = $this->ownCaches !== true; // this instance's caches are the shared ones
+        foreach (\noneDB\Internal\Core\Kernel::$instances as $kernel) {
+            if ($kernel !== $this->k && array_key_exists($path, $kernel->generations) && (empty($kernel->linked) || !$shared)) {
+                $holders[] = $kernel;
+                $shared = $shared || !empty($kernel->linked);
+            }
+        }
+        return $holders;
+    }
+
+    /**
+     * An undo of this instance cut lines of a database back: no other instance of the process goes on with what it
+     * holds of the database (RollbackScope; nothing to do while every instance shares its caches)
+     */
+    public function dropElsewhere($dbname, $path): void
+    {
+        if (!$this->ownCaches) {
+            return;
+        }
+        foreach ($this->otherHolders($path) as $kernel) {
+            $kernel->cache->invalidateDbCaches($dbname);
+            $kernel->layout->forgetDatabaseLayout($dbname);
+        }
     }
 
     /**

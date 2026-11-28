@@ -290,10 +290,11 @@ final class FileIO
 
     /**
      * Create a directory and its missing parents. In durable mode each new directory's parent is synced,
-     * so the new entries survive a power loss with what is written into them.
+     * so the new entries survive a power loss with what is written into them; not for a directory of no database
+     * file ($sync false: the turnstiles, STORAGE_FORMAT.md §4.2.2).
      * @throws \RuntimeException DURABILITY_FAILED
      */
-    public function makeDirectory($dir)
+    public function makeDirectory($dir, bool $sync = true)
     {
         $dir = rtrim($dir, '/');
         $missing = [];
@@ -305,7 +306,9 @@ final class FileIO
                 return false;
             }
             $this->setPermissions($new, true);
-            $this->sync->requireSync(null, dirname($new), 'dir');
+            if ($sync) {
+                $this->sync->requireSync(null, dirname($new), 'dir');
+            }
         }
         return true;
     }

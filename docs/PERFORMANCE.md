@@ -323,7 +323,8 @@ same in each.
   overlap can keep a writer out until its `lockTimeout` ends in `LOCK_FAILED`. With two nonstop readers on 2 million
   records and a 16 MiB cache, 216 of 1.26 million updates timed out at a `lockTimeout` of 30 s; on 1.8 million records with
   the data held in the cache, none of 22 million. A writer under such a load retries `LOCK_FAILED`;
-  `getMetrics()` counts them in `locks.timeouts`.
+  `getMetrics()` counts them in `locks.timeouts`. `writerPriority` (CONFIGURATION.md, off by default) gives a waiting
+  writer a turnstile that stops new readers, for two more `flock()` calls per operation.
 - **The gate's findings and budgeted costs** (§2).
 - **Field indexes built at first use after a bulk load** (§4).
 - **A cache limit below the working set** makes queries load indexes again. `getMetrics()` shows it as evictions

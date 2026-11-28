@@ -172,6 +172,10 @@ final class CacheManager
             @fclose($handle['fp']);
         }
         \noneDB\Internal\Cache\Runtime::get()->lockHandles = [];
+        foreach (\noneDB\Internal\Cache\Runtime::get()->turnstiles as $handle) {
+            @fclose($handle['fp']);
+        }
+        \noneDB\Internal\Cache\Runtime::get()->turnstiles = [];
     }
 
     /**
@@ -516,6 +520,78 @@ final class CacheManager
         $lockPath = $this->locks->getLockPath($dbname);
         unset($this->globalSkip[$lockPath], $this->segWrites[$lockPath]);
         // (a buffer this process flushed has an end, 0, and no count)
+        foreach (array_keys($this->bufferCounts + $this->bufferEnds) as $key) {
+            if (strncmp((string)$key, $prefix, $len) === 0) {
+                unset($this->bufferCounts[$key], $this->bufferEnds[$key]);
+            }
+        }
+    }
+
+    /**
+     * The segments of the active generation whose data files these are ('main', 's3' => true), or null when one of
+     * them is no such file (a buffer, a file of another generation)
+     * @param string[] $files
+     */
+    public function segmentsOf($dbname, array $files)
+    {
+        $gen = $this->layout->genDir($dbname);
+        $len = strlen($gen);
+        $names = [];
+        foreach ($files as $file) {
+            if (strncmp((string)$file, $gen, $len) !== 0 || preg_match('~\Gsegments/(main|s\d+)\.jsonl$~D', (string)$file, $m, 0, $len) !== 1) {
+                return null;
+            }
+            $names[$m[1]] = true;
+        }
+        return $names;
+    }
+
+    /**
+     * After the undo of a write (RollbackScope): what invalidateDbCaches() drops, but for the entries of the files of
+     * every segment the write did not touch (data, key index and its marks, field and spatial indexes, the data held,
+     * sizes, epochs, checks, parsed tails, times of last use): those files are what they were, since a write changes
+     * a data file only by appends to the files it marked, a derived file of a segment it did not append to describes
+     * committed lines, and work that replaces a data file never runs inside it. Everything that is not of one
+     * segment goes (the shard list, the global indexes and their exact maps, the buffers, what was looked for).
+     * @param array|null $written The segments the write touched ('s3' => true); null: everything goes
+     */
+    public function invalidateWrittenSegments($dbname, ?array $written)
+    {
+        if ($written === null) {
+            $this->invalidateDbCaches($dbname);
+            return;
+        }
+        $prefix = $this->layout->dbHome($dbname);
+        $len = strlen($prefix);
+        $gen = $this->layout->genDir($dbname);
+        $genLen = strlen($gen);
+        $caches = [
+            &$this->indexCache, &$this->verifiedIndexes, &$this->generationFiles, &$this->metaCache,
+            &$this->fieldIndexCache, &$this->spatialIndexCache,
+            &$this->globalSpatialIndexCache, &$this->dataSizes, &$this->dataEpochs, &$this->shardFilesUpTo,
+            &$this->secondaryChecked, &$this->tailCache, &$this->cacheTouch, &$this->writableIndexes, &$this->staticFileExistsCache,
+        ];
+        foreach ($caches as &$cache) {
+            foreach (array_keys($cache) as $key) {
+                // A file of one segment (STORAGE_FORMAT.md §5): segments/{seg}.jsonl|.kix, indexes/{seg}.{token}.fx,
+                // spatial/{seg}.{token}.rx, with what its entries add after "#" (a global index is {token}.gfx|.grx)
+                if (strncmp((string)$key, $prefix, $len) === 0
+                    && (strncmp((string)$key, $gen, $genLen) !== 0
+                        || preg_match('~\G(?:segments|indexes|spatial)/(main|s\d+)\.(?:jsonl|kix|[^./#]+\.(?:fx|rx))(?:#|$)~', (string)$key, $m, 0, $genLen) !== 1
+                        || isset($written[$m[1]]))) {
+                    unset($cache[$key]);
+                }
+            }
+        }
+        unset($cache);
+        // (The key indexes due for decoding stay listed: the next operation skips one that is not held)
+        $lockPath = $this->locks->getLockPath($dbname);
+        foreach ($this->uncheckpointed[$lockPath] ?? [] as $name => $shardId) {
+            if (isset($written[\noneDB\Internal\Storage\Layout::segmentName($shardId)])) {
+                unset($this->uncheckpointed[$lockPath][$name]);
+            }
+        }
+        unset($this->globalSkip[$lockPath], $this->segWrites[$lockPath]);
         foreach (array_keys($this->bufferCounts + $this->bufferEnds) as $key) {
             if (strncmp((string)$key, $prefix, $len) === 0) {
                 unset($this->bufferCounts[$key], $this->bufferEnds[$key]);

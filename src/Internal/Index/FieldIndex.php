@@ -9,7 +9,7 @@ use noneDB\Internal\Storage\Segments;
 use function abs, array_fill_keys, array_flip, array_intersect, array_intersect_key, array_key_exists, array_keys,
 array_map, array_merge, array_multisort, array_search, array_slice, array_sum, array_unique, array_values, bin2hex,
 clearstatcache, count, fclose, fgets, file_exists, file_get_contents, filesize, fopen, fread, fseek, fstat, hex2bin,
-in_array, intdiv, is_array, is_file, is_float, is_int, is_nan, is_null, is_numeric, is_scalar, is_string, json_decode,
+in_array, intdiv, is_array, is_float, is_int, is_nan, is_null, is_numeric, is_scalar, is_string, json_decode,
 ksort, max, random_bytes, sort, strcmp, strlen, strpos, substr, time, unpack;
 
 use const SORT_NUMERIC, SORT_STRING;
@@ -131,8 +131,8 @@ final class FieldIndex
             $this->cacheTouch[$path] = ++$this->cacheTick;
             return $this->fieldIndexCache[$path];
         }
-        clearstatcache(true, $path);
-        $content = is_file($path) ? @file_get_contents($path) : false;
+        // Whether the file is there is what the generation's optional files say (looked for once, Segments::has())
+        $content = $this->segments->has($dbname, Segments::INDEXES) ? @file_get_contents($path) : false;
         $manifest = $content === false ? [] : json_decode($content, true);
         if (!is_array($manifest) || ($content !== false && ($manifest['kind'] ?? null) !== 'indexes')) {
             $manifest = $this->deriveIndexManifest($dbname);

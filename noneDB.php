@@ -13,9 +13,9 @@
  */
 namespace noneDB\Internal\Cache {
 
-/**
- * @internal
- */
+
+
+
 final class Runtime
 {
     private static $instance = null;
@@ -26,15 +26,15 @@ final class Runtime
     }
 
 
-    // Configuration file name
+
     public $configFile = '.nonedb';
     public $configLoaded = false;
     public $configData = null;
-    public $configFilePath = null;    // Path of the loaded config file (null = none / dev mode)
-    public $configFileDir = null;     // Directory relative dbDir paths in the file resolve against
-    public $scriptDirs = [];          // SCRIPT_FILENAME + cwd -> resolved entry script directory
+    public $configFilePath = null;
+    public $configFileDir = null;
+    public $scriptDirs = [];
 
-    // Placeholder keys shipped in the docs/templates; never accepted as a real secret
+
     public $placeholderKeys = [
         'CHANGE_THIS_TO_A_SECURE_RANDOM_STRING',
         'YOUR_SECURE_RANDOM_STRING',
@@ -42,21 +42,21 @@ final class Runtime
         'GENERATE_UNIQUE_64_CHAR_STRING',
         'your_secure_key',
         'your_key',
-        'nonedb_123', // a default key that was published: as public as the examples
+        'nonedb_123',
     ];
 
-    // secretKey values live outside the object so print_r/var_export/serialize can't leak them
-    public $secretKeys = [];
-    public $bufferCounts = [];          // bufferPath => [size, count] so limits don't need a re-read per insert
-    public $bufferEnds = [];            // bufferPath => size the buffer had after this process's last append
-    public $flushingNow = [];           // database base path => true while its buffer is being flushed
 
-    // Static caches for cross-instance sharing
+    public $secretKeys = [];
+    public $bufferCounts = [];
+    public $bufferEnds = [];
+    public $flushingNow = [];
+
+
     public $staticIndexCache = [];
     public $staticVerifiedIndexes = [];
-    public $pendingRecoveryEvents = []; // lock path -> event id -> event found by a reader, logged by the next writer
-    public $uncheckpointed = [];        // lock path -> segments loaded without a checkpoint, written by the next writer
-    public $decodeDue = [];             // lock path -> key index paths decoded at the start of the database's next operation
+    public $pendingRecoveryEvents = [];
+    public $uncheckpointed = [];
+    public $decodeDue = [];
     public $staticGenerationFiles = [];
     public $staticMetaCache = [];
     public $staticHashCache = [];
@@ -65,59 +65,61 @@ final class Runtime
     public $staticFieldIndexCache = [];
     public $staticSpatialIndexCache = [];
     public $staticGlobalSpatialIndexCache = [];
-    public $staticGenerations = [];     // lock path -> generation the caches were validated against
-    public $staticCacheEnabled = true;  // Enable/disable static caching
+    public $staticGenerations = [];
+    public $staticCacheEnabled = true;
 
-    // Process-wide lock registry (shared by every instance so two instances never self-deadlock)
-    public $lockRegistry = [];          // lock path -> ['fp', 'mode' => LOCK_SH|LOCK_EX, 'depth', 'dbname', 'gen', 'flags', 'bumped', 'pending', 'scope', 'rolledBack', 'refused', 'sid'] while locked
-    public $lockHandles = [];           // lock path -> ['fp' => resource, 'pid' => int]: unlocked handles kept open for the next operation
-    public $sessionCounter = 0;         // id of the latest lock session ('sid' in the registry)
-    public $sessionLimit = null;        // the cache limit in that session, null until it is needed (segments read it, memory_limit once)
-    public $sessionNear = null;         // where the process's peak is near memory_limit in that session, null until it is needed
+
+    public $lockRegistry = [];
+    public $lockHandles = [];
+    public $turnstiles = [];
+    public $sessionCounter = 0;
+    public $sessionLimit = null;
+    public $sessionNear = null;
     public $shutdownCleanupRegistered = false;
     public $syncStats = ['file' => 0, 'dir' => 0, 'failed' => 0];
-    // getMetrics() (docs/OPERATIONS.md §1): counters of the process, each counted where its work is done
+
     public $metrics = ['hits' => 0, 'misses' => 0, 'evictions' => 0, 'pages' => 0, 'bytes' => 0, 'checkpoints' => 0,
         'checkpointSeconds' => 0.0, 'compactions' => 0, 'compactionSeconds' => 0.0, 'locks' => 0, 'lockWaits' => 0,
         'lockWaitSeconds' => 0.0, 'lockTimeouts' => 0, 'recoveryEvents' => 0, 'recoveryActions' => []];
-    public $integrityChecks = [];       // databaseId -> summary of its last checkIntegrity()
-    public $lastIntegrity = null;       // summary of the process's last checkIntegrity()
+    public $integrityChecks = [];
+    public $lastIntegrity = null;
     public $lastSyncError = null;
-    public $lastOperation = null;       // outcome of the last write operation of the process (getDurability())
-    public $noWrites = 0;               // > 0 while checkIntegrity() runs: no recovery, no repair, no file written
-    public $multiLock = 0;              // > 0 inside withSnapshot(): no exclusive lock may be waited for
-    public $txn = null;                // the transaction of the process while transaction() runs (Core\Transaction::run())
+    public $lastOperation = null;
+    public $noWrites = 0;
+    public $multiLock = 0;
+    public $txn = null;
+    public $ownCacheLocks = 0;
 
-    // Static caches are dropped while the process uses more memory than this: when the last lock is released
-    // and between the segments of an operation (CacheManager::evictCaches())
-    public $cacheMemoryLimit = null;  // bytes, 0 = no limit, null = automatic (cacheLimitBytes); the last instance's setting counts
-    public $memoryLimitSetting = null; // the memory_limit value memoryLimitHalf was worked out from
-    public $memoryLimitHalf = 0;      // half of it in bytes (the automatic cache limit), 0 = no limit
-    public $cacheTouch = [];          // cache key -> tick of its last use
+
+
+    public $cacheMemoryLimit = null;
+    public $memoryLimitSetting = null;
+    public $memoryLimitHalf = 0;
+    public $cacheTouch = [];
     public $cacheTick = 0;
-    public $cacheGrew = false;        // something was loaded into a cache since evictCaches() last looked
-    public $databasesKept = 0;       // databases the process still knew when it last forgot the idle ones (CacheManager::forgetIdleDatabases())
-    public $exactFloats = false;      // serialize_precision is -1 for the batch being encoded (withExactFloats)
+    public $cacheGrew = false;
+    public $databasesKept = 0;
+    public $exactFloats = false;
     public $staticDataSizes = [];
     public $staticGlobalSkip = [];
     public $staticSegWrites = [];
     public $staticDataEpochs = [];
     public $staticShardFilesUpTo = [];
-    public $secondaryChecked = [];    // data path -> "epoch:bytes:crc" a secondary index or global entry was checked against
-    public $tailCache = [];           // data path -> [from, to, rows, ..., tick of its last use]: the rows decoded last and the values of the lines after its indexes (SecondaryFiles::holdTail)
-    public $indexTokens = [];         // field -> its index file name part (indexToken)
+    public $secondaryChecked = [];
+    public $tailCache = [];
+    public $indexTokens = [];
     public $staticWritableIndexes = [];
 
     public $devModeNoticeShown = false;
 
-    public $storeState = [];  // dbDir => keyCheck => true: the key is registered (store opened)
-    public $storeLocks = [];  // dbDir => ['fp' => resource, 'mode' => LOCK_SH|LOCK_EX, 'depth' => int]
-    public $maintenanceDepth = 0; // > 0 while this process runs maintenance (its own journal is open)
+    public $storeState = [];
+    public $storeLocks = [];
+    public $maintenanceDepth = 0;
     public $staticCurrentGenerations = [];
     public $staticFormatRecords = [];
 
-    public $parsedLockStates = [];   // lock path => [raw record, state, flags, damaged] of its last read
-    public $unlockedLooks = [];      // lock path => true: names asked while they had no database (no lock, nothing checked); false: more than are kept
+    public $parsedLockStates = [];
+    public $unlockedLooks = [];
 
 }
 }
@@ -127,201 +129,202 @@ use function array_fill_keys, get_object_vars, is_object;
 
 use noneDB\Internal\Cache\Runtime;
 
-/**
- * @internal
- */
+
+
+
 final class Kernel
 {
-    /** @var Runtime */
+
     public $rt;
-    /** @var array<string, true> values linked to the process-wide caches (shared by every instance) */
+
     public $linked = [];
-    /** @var \noneDB\Internal\Config\Configuration */
+
     public $config;
-    /** @var \noneDB\Internal\Cache\CacheManager */
+
     public $cache;
-    /** @var \noneDB\Internal\Storage\StoreRecord */
+
     public $store;
-    /** @var \noneDB\Internal\Storage\Layout */
+
     public $layout;
-    /** @var \noneDB\Internal\Storage\Segments */
+
     public $segments;
-    /** @var \noneDB\Internal\Storage\Checkpoints */
+
     public $checkpoints;
-    /** @var \noneDB\Internal\Storage\RecordIO */
+
     public $records;
-    /** @var \noneDB\Internal\Storage\Writer */
+
     public $writer;
-    /** @var \noneDB\Internal\Storage\Buffer */
+
     public $buffer;
-    /** @var \noneDB\Internal\Concurrency\LockManager */
+
     public $locks;
-    /** @var \noneDB\Internal\Concurrency\Snapshot */
+
     public $snapshot;
-    /** @var \noneDB\Internal\Recovery\RollbackScope */
+
     public $scope;
-    /** @var \noneDB\Internal\Recovery\RecoveryLog */
+
     public $recoveryLog;
-    /** @var \noneDB\Internal\Recovery\Recovery */
+
     public $recovery;
-    /** @var \noneDB\Internal\Recovery\TxnJournal */
+
     public $txnJournal;
-    /** @var \noneDB\Internal\Durability\FileIO */
+
     public $io;
-    /** @var \noneDB\Internal\Durability\Sync */
+
     public $sync;
-    /** @var \noneDB\Internal\Sharding\ShardMeta */
+
     public $shardMeta;
-    /** @var \noneDB\Internal\Sharding\ShardRouter */
+
     public $shardRouter;
-    /** @var \noneDB\Internal\Sharding\LayoutSwitch */
+
     public $layoutSwitch;
-    /** @var \noneDB\Internal\Sharding\ShardInfo */
+
     public $shardInfo;
-    /** @var \noneDB\Internal\Index\SecondaryFiles */
+
     public $secondary;
-    /** @var \noneDB\Internal\Index\FieldIndex */
+
     public $fieldIndex;
-    /** @var \noneDB\Internal\Index\GlobalFieldIndex */
+
     public $globalFieldIndex;
-    /** @var \noneDB\Internal\Index\FieldIndexApi */
+
     public $fieldIndexApi;
-    /** @var \noneDB\Internal\Index\Spatial\GeoJson */
+
     public $geoJson;
-    /** @var \noneDB\Internal\Index\Spatial\Geometry */
+
     public $geometry;
-    /** @var \noneDB\Internal\Index\Spatial\RTree */
+
     public $rtree;
-    /** @var \noneDB\Internal\Index\Spatial\SpatialIndexApi */
+
     public $spatialIndexApi;
-    /** @var \noneDB\Internal\Query\FindFilter */
+
     public $findFilter;
-    /** @var \noneDB\Internal\Query\Values */
+
     public $values;
-    /** @var \noneDB\Internal\Query\Planner */
+
     public $planner;
-    /** @var \noneDB\Internal\Query\QueryMethods */
+
     public $queryMethods;
-    /** @var \noneDB\Internal\Query\Aggregation */
+
     public $aggregation;
-    /** @var \noneDB\Internal\Query\Utility */
+
     public $utility;
-    /** @var \noneDB\Internal\Query\SpatialQueries */
+
     public $spatialQueries;
-    /** @var \noneDB\Internal\Core\Crud */
+
     public $crud;
-    /** @var \noneDB\Internal\Core\Transaction */
+
     public $transaction;
-    /** @var \noneDB\Internal\Core\DatabaseOps */
+
     public $db;
-    /** @var \noneDB\Internal\Diagnostics\Integrity */
+
     public $integrity;
-    /** @var \noneDB\Internal\Diagnostics\Metrics */
+
     public $metrics;
-    /** @var \noneDB\Internal\Maintenance\Maintenance */
+
     public $maintenance;
-    /** @var \noneDB\Internal\Maintenance\Compaction */
+
     public $compaction;
-    /** @var \noneDB\Internal\Maintenance\KeyMaintenance */
+
     public $keyMaintenance;
-    /** @var \noneDB\Internal\Maintenance\BackupRestore */
+
     public $backupRestore;
-    /** @var \noneDB\Internal\Rules\Rules */
+
     public $rules;
-    /** @var \noneDB\Internal\Rules\Unique */
+
     public $unique;
-    /** @var \noneDB\Internal\Rules\Ttl */
+
     public $ttl;
 
 
-    public $dbDir = null;      // Set via .nonedb config file or constructor
+    public $dbDir = null;
     public $autoCreateDB = true;
     public $devMode = false;
 
-    // Sharding configuration
-    public $shardingEnabled = true;   // A database switches to the sharded layout once it has assigned shardSize keys
-    public $shardSize = 10000;         // Records per shard of databases created from now on (each keeps the size in its FORMAT)
 
-    // File locking configuration
-    public $lockTimeout = 5;           // Max seconds to wait for a database lock (0 = wait forever)
-    public $lockRetryDelay = 10000;    // Microseconds between lock attempts (10ms)
+    public $shardingEnabled = true;
+    public $shardSize = 10000;
 
-    // Write buffer configuration (off by default: direct writes are faster and always visible)
-    public $bufferEnabled = false;             // Enable/disable write buffering
-    public $bufferSizeLimit = 1048576;         // 1MB buffer size limit per buffer
-    public $bufferCountLimit = 10000;          // Max records per buffer (safety limit)
-    public $bufferFlushInterval = 30;          // Seconds between auto-flush (0 = disabled)
-    public $bufferAutoFlushOnShutdown = true;  // Register shutdown handler for flush
 
-    // Buffer state tracking (runtime)
-    public $bufferLastFlush = [];              // Track last flush time per DB/shard
-    public $shutdownHandlerRegistered = false; // Track if shutdown handler is registered
+    public $lockTimeout = 5;
+    public $lockRetryDelay = 10000;
+    public $writerPriority = false;
 
-    // Performance caches (runtime). All keys are full file paths (or key-fingerprint|dbname for hashes),
-    // so instances with different dbDir/secretKey never see each other's entries.
-    public $hashCache = [];                    // keyFingerprint|dbname -> locator
-    public $metaCache = [];                    // metadata records read (shards.json, rules): path -> record
 
-    // Index configuration
-    public $indexCache = [];                   // checkpoint path -> key index of the segment (Checkpoints, KeyIndex)
-    public $verifiedIndexes = [];              // checkpoint path -> true: the cached index covers the data file as it is
-    public $generationFiles = [];              // generation directory -> what is known of its optional files (Segments)
+    public $bufferEnabled = false;
+    public $bufferSizeLimit = 1048576;
+    public $bufferCountLimit = 10000;
+    public $bufferFlushInterval = 30;
+    public $bufferAutoFlushOnShutdown = true;
 
-    // JSONL Storage Engine
-    public $autoCompactThreshold = 0.3;       // Trigger compaction when garbage > 30% of live records
-    public $generations = [];                  // per-instance view of $staticGenerations
 
-    // Durability mode (docs/DURABILITY.md): true = 'durable', every sync of §3 is done and required
+    public $bufferLastFlush = [];
+    public $shutdownHandlerRegistered = false;
+
+
+
+    public $hashCache = [];
+    public $metaCache = [];
+
+
+    public $indexCache = [];
+    public $verifiedIndexes = [];
+    public $generationFiles = [];
+
+
+    public $autoCompactThreshold = 0.3;
+    public $generations = [];
+
+
     public $durable = false;
 
-    // Permissions of what noneDB creates in dbDir, whatever the umask (docs/STORAGE_FORMAT.md §3)
+
     public $filePermissions = 0640;
     public $directoryPermissions = 0750;
 
-    // Field indexing configuration
-    public $fieldIndexEnabled = true;        // Enable field-based indexing
-    public $fieldIndexCache = [];            // field index path -> index
 
-    // Spatial indexing configuration
-    public $spatialIndexEnabled = true;      // Enable spatial R-tree indexing
-    public $spatialIndexCache = [];          // spatial index path -> index
-    public $globalSpatialIndexCache = [];    // global spatial index path -> index
-    public $rtreeNodeSize = 32;              // Max entries per R-tree node
-    public $appendMismatch = false;          // appendToFile(): the file didn't have the expected size
-    public $dataSizes = [];                  // data path -> size, until another process writes (global index skips)
-    public $dataEpochs = [];                 // data path -> segment epoch read from its checkpoint (global index entries)
-    public $shardFilesUpTo = [];             // database file prefix -> highest shard number with files (setOrphanShardsAside)
-    public $globalSkip = [];                 // lock path -> global field index path -> shards a lookup checks (globalCheckShards)
-    public $segWrites = [];                  // lock path -> ['seq' => n, 'paths' => [data path => seq]]: data files this process wrote
-    public $writableIndexes = [];            // checkpoint path -> true: a writer of this process has compared the index with its data file (writableSegmentIndex)
-    public $indexedCandidates = [];          // key => true: the last spatialCandidates() found it in an R-tree (valid geometry)
+    public $fieldIndexEnabled = true;
+    public $fieldIndexCache = [];
 
-    public $keyFingerprint = null;           // HMAC of the secret, used to bind caches to the key
+
+    public $spatialIndexEnabled = true;
+    public $spatialIndexCache = [];
+    public $globalSpatialIndexCache = [];
+    public $rtreeNodeSize = 32;
+    public $appendMismatch = false;
+    public $dataSizes = [];
+    public $dataEpochs = [];
+    public $shardFilesUpTo = [];
+    public $globalSkip = [];
+    public $segWrites = [];
+    public $writableIndexes = [];
+    public $indexedCandidates = [];
+
+    public $keyFingerprint = null;
 
     public $cloneSourceId = null;
-    // ==========================================
-    // DATABASE DIRECTORY (docs/STORAGE_FORMAT.md §4, §5, §8)
-    // ==========================================
-    //
-    // {dbDir}{locator}.ndb4/ holds FORMAT (identity), LOCK (lock + state record), CURRENT (active
-    // generation) and generations/{N}/ (metadata, shards.json, indexes.json, segments/, indexes/,
-    // spatial/, buffer/). The generation number of a database is read from CURRENT once per lock epoch.
 
-    public $currentGenerations = [];         // lock path => active generation number
-    public $formatRecords = [];              // lock path => FORMAT record of a present database
 
-    public $dbHomes = [];                    // database name => its directory (dbDir and key are fixed per instance)
-    public $lockPaths = [];                  // database name => its LOCK file
-    public $genPaths = [];                   // database name => paths of its active generation (genDir())
 
-    /**
-     * Kernels of the live noneDB instances by the instance's id. The instance holds only that id: a dump of
-     * it (var_export, json_encode) shows nothing internal, and no reference cycle is reachable from it.
-     * @var array<int, Kernel>
-     */
+
+
+
+
+
+    public $currentGenerations = [];
+    public $formatRecords = [];
+
+    public $dbHomes = [];
+    public $lockPaths = [];
+    public $genPaths = [];
+
+
+
+
+
+
     public static $instances = [];
 
-    /** The services: kernel property => class (created on first use) */
+
     public const SERVICES = [
         'config' => \noneDB\Internal\Config\Configuration::class,
         'cache' => \noneDB\Internal\Cache\CacheManager::class,
@@ -381,10 +384,10 @@ final class Kernel
         $this->config->initialize($config);
     }
 
-    /**
-     * A service, created on first use: it binds the kernel's values by reference (after linkCaches(), so
-     * its references follow the links)
-     */
+
+
+
+
     public function __get(string $name)
     {
         $class = self::SERVICES[$name] ?? null;
@@ -397,12 +400,12 @@ final class Kernel
         return $service;
     }
 
-    /**
-     * Link the instance's caches to the process-wide ones (static cache sharing): before any service exists
-     */
+
+
+
     private function linkCaches(): void
     {
-        // Link instance caches to static caches for cross-instance sharing
+
         if ($this->rt->staticCacheEnabled) {
             $this->indexCache = &$this->rt->staticIndexCache;
             $this->verifiedIndexes = &$this->rt->staticVerifiedIndexes;
@@ -430,15 +433,15 @@ final class Kernel
         unset($this->config, $this->cache, $this->store, $this->layout, $this->segments, $this->checkpoints, $this->records, $this->writer, $this->buffer, $this->locks, $this->snapshot, $this->scope, $this->recoveryLog, $this->recovery, $this->txnJournal, $this->io, $this->sync, $this->shardMeta, $this->shardRouter, $this->layoutSwitch, $this->shardInfo, $this->secondary, $this->fieldIndex, $this->globalFieldIndex, $this->fieldIndexApi, $this->geoJson, $this->geometry, $this->rtree, $this->spatialIndexApi, $this->findFilter, $this->values, $this->planner, $this->queryMethods, $this->aggregation, $this->utility, $this->spatialQueries, $this->crud, $this->transaction, $this->db, $this->integrity, $this->metrics, $this->maintenance, $this->compaction, $this->keyMaintenance, $this->backupRestore, $this->rules, $this->unique, $this->ttl);
     }
 
-    /**
-     * A copy for a cloned noneDB instance: its own values (settings, per-instance caches), the same links to
-     * the process-wide caches, its own services
-     */
+
+
+
+
     public function cloneKernel(): self
     {
         $copy = clone $this;
-        // The services hold the kernel's values by reference, so a plain clone would share every value with
-        // this kernel. Only the caches linked to the process-wide ones are shared; everything else is copied.
+
+
         foreach (get_object_vars($this) as $name => $value) {
             if ($name === 'rt' || is_object($value) || isset($this->linked[$name])) {
                 continue;
@@ -451,11 +454,11 @@ final class Kernel
         return $copy;
     }
 
-    /**
-     * Drop the handles between the services and this kernel (the noneDB instance is gone): without the
-     * cycles the memory is freed at once, not by the cycle collector later. Values bound by reference
-     * (settings, caches, hooks) are not touched; only handles to engine objects are cleared.
-     */
+
+
+
+
+
     public function release(): void
     {
         foreach (self::SERVICES as $name => $class) {
@@ -466,9 +469,9 @@ final class Kernel
         }
     }
 
-    /**
-     * The kernel of a noneDB instance
-     */
+
+
+
     public static function of(\noneDB $db): self
     {
         static $id = null;
@@ -487,14 +490,14 @@ strtolower, substr, trim, usort;
 
 use const PHP_INT_MAX;
 
-/**
- * @internal
- */
+
+
+
 final class CacheManager
 {
-    /** @var \noneDB\Internal\Core\Kernel */
+
     private $k;
-    /** @var \noneDB\Internal\Cache\Runtime */
+
     private $rt;
 
     private $dataEpochs;
@@ -538,10 +541,10 @@ final class CacheManager
         unset($this->config, $this->layout, $this->locks);
     }
 
-    /**
-     * Bind what this service uses: the instance's values and the process-wide ones by reference, the
-     * other services by handle (Kernel calls it once every service exists)
-     */
+
+
+
+
     public function bind(): void
     {
         $this->dataEpochs = &$this->k->dataEpochs;
@@ -576,17 +579,17 @@ final class CacheManager
         $this->tailCache = &$this->rt->tailCache;
     }
 
-    /**
-     * A handle to another service, bound on first use
-     */
+
+
+
     public function __get(string $name)
     {
         return $this->$name = $this->k->$name;
     }
 
-    /**
-     * Drop the handles to the kernel and the other services (the instance is gone)
-     */
+
+
+
     public function unbind(): void
     {
         $this->config = null;
@@ -596,9 +599,9 @@ final class CacheManager
         $this->rt = null;
     }
 
-    /**
-     * HMAC fingerprint of the secret; binds caches to the key without revealing it
-     */
+
+
+
     public function getKeyFingerprint()
     {
         if ($this->keyFingerprint === null) {
@@ -607,10 +610,10 @@ final class CacheManager
         return $this->keyFingerprint;
     }
 
-    /**
-     * Clear all static caches (useful for testing or memory management)
-     * @return void
-     */
+
+
+
+
     public static function clearStaticCache()
     {
         \noneDB\Internal\Cache\Runtime::get()->staticIndexCache = [];
@@ -647,33 +650,37 @@ final class CacheManager
             @fclose($handle['fp']);
         }
         \noneDB\Internal\Cache\Runtime::get()->lockHandles = [];
+        foreach (\noneDB\Internal\Cache\Runtime::get()->turnstiles as $handle) {
+            @fclose($handle['fp']);
+        }
+        \noneDB\Internal\Cache\Runtime::get()->turnstiles = [];
     }
 
-    /**
-     * Disable static caching (each instance uses its own cache)
-     * @return void
-     */
+
+
+
+
     public static function disableStaticCache()
     {
         \noneDB\Internal\Cache\Runtime::get()->staticCacheEnabled = false;
     }
 
-    /**
-     * Enable static caching (default)
-     * @return void
-     */
+
+
+
+
     public static function enableStaticCache()
     {
         \noneDB\Internal\Cache\Runtime::get()->staticCacheEnabled = true;
     }
 
-    /**
-     * Cached file_exists check. Entries are dropped whenever another process writes the database
-     * (see withLock), so the cache can't go stale across processes.
-     *
-     * @param string $path File path to check
-     * @return bool True if file exists
-     */
+
+
+
+
+
+
+
     public function cachedFileExists($path)
     {
         if (!$this->staticCacheEnabled) {
@@ -689,10 +696,10 @@ final class CacheManager
         return $exists;
     }
 
-    /**
-     * Mark file as existing in cache (call after creating file)
-     * @param string $path File path
-     */
+
+
+
+
     public function markFileExists($path)
     {
         if ($this->staticCacheEnabled) {
@@ -700,10 +707,10 @@ final class CacheManager
         }
     }
 
-    /**
-     * Mark file as not existing in cache (call after deleting file)
-     * @param string $path File path
-     */
+
+
+
+
     public function markFileNotExists($path)
     {
         if ($this->staticCacheEnabled) {
@@ -711,26 +718,26 @@ final class CacheManager
         }
     }
 
-    /**
-     * The cache limit in bytes, 0 = none: the cacheMemoryLimit setting, or by default half of PHP's
-     * memory_limit (no limit without one): the cache doesn't make a process run out of
-     * memory, and doesn't slow down one that may use all the memory it needs
-     */
+
+
+
+
+
     public static function cacheLimitBytes()
     {
         $rt = \noneDB\Internal\Cache\Runtime::get();
         return $rt->cacheMemoryLimit ?? self::memoryLimitHalf();
     }
 
-    /**
-     * Half of PHP's memory_limit in bytes, 0 without one
-     */
+
+
+
     private static function memoryLimitHalf()
     {
         $rt = \noneDB\Internal\Cache\Runtime::get();
         $setting = (string)ini_get('memory_limit');
         if ($setting !== $rt->memoryLimitSetting) {
-            // Worked out once per value of memory_limit: this runs between the segments of every operation
+
             $ini = strtolower(trim($setting));
             $bytes = (int)$ini;
             $unit = substr($ini, -1);
@@ -741,17 +748,17 @@ final class CacheManager
         return $rt->memoryLimitHalf;
     }
 
-    /**
-     * Keep the process under cacheMemoryLimit by dropping cached indexes: the process's memory
-     * (memory_get_usage()) is what counts, the caches are what can be dropped. Runs when the last lock of the
-     * process is released and between the segments of an operation (evictBetweenSegments()); while the process
-     * uses less memory than the limit it does nothing. Least recently used entries go first, until the process
-     * is under the limit (three quarters of it between segments) or nothing is left to drop. Every evicted
-     * entry is loaded again when needed. A global index a write session changed stays: it is written when the
-     * session ends (GlobalFieldIndex::deferGlobalWrite()). When the last lock is released, the databases the process
-     * holds nothing else of are forgotten too (forgetIdleDatabases()).
-     * @param bool $within Between the segments of an operation (evictBetweenSegments())
-     */
+
+
+
+
+
+
+
+
+
+
+
     public function evictCaches($within = false)
     {
         $limit = self::cacheLimitBytes();
@@ -763,10 +770,10 @@ final class CacheManager
         foreach ($this->lockRegistry as $entry) {
             $pending += $entry['globals'];
         }
-        // What is derived from the data of a segment and can be derived again: the indexes. (The records of a
-        // generation, its shard list and its rules, are not among them: every step of an operation over many
-        // segments needs them, and a process over its limit would read the shard list again for every segment. They
-        // go with the database: forgetIdleDatabases().)
+
+
+
+
         $entries = [];
         foreach (self::INDEXES as $name) {
             foreach ($this->rt->$name as $key => $unused) {
@@ -775,8 +782,8 @@ final class CacheManager
                 }
             }
         }
-        // ... and the lines parsed after an index's checkpoint (SecondaryFiles::holdTail()), each with the tick of
-        // its last use
+
+
         foreach ($this->tailCache as $key => $tail) {
             $entries[] = [$tail[7], 'tailCache', $key];
         }
@@ -789,33 +796,33 @@ final class CacheManager
                 unset($this->staticVerifiedIndexes[$key], $this->staticWritableIndexes[$key]);
             }
             if ($name !== 'tailCache') {
-                unset($this->cacheTouch[$key]); // (a parsed tail has its tick with it: its key is the data file's)
+                unset($this->cacheTouch[$key]);
             }
             $this->metrics['evictions']++;
             if (memory_get_usage() <= $target) {
                 break;
             }
         }
-        // ... and what the process knows of the databases themselves, of those it holds nothing else of: looked at
-        // once it knows many (and twice as many as the last time left: the pass reads every key the process keeps;
-        // not between the segments of an operation, whose database is locked)
+
+
+
         if (!$within && count($this->rt->staticGenerations) >= max(self::DATABASES_KNOWN, 2 * $this->rt->databasesKept)) {
             $this->forgetIdleDatabases();
         }
     }
 
-    /** The caches of indexes (process-wide values, by name): their entries go one by one, least recently used first */
+
     private const INDEXES = ['staticIndexCache', 'staticFieldIndexCache', 'staticSpatialIndexCache', 'staticGlobalSpatialIndexCache'];
 
-    /** A process over its limit that knows this many databases forgets those it holds nothing of */
+
     private const DATABASES_KNOWN = 2 * \noneDB\Internal\Concurrency\LockManager::LOCK_HANDLE_LIMIT;
 
-    /**
-     * What the process keeps by a path inside a database's directory beside the entries evictCaches() drops one by
-     * one (process-wide values, by name): the state of its LOCK file, its FORMAT and CURRENT records, the records of
-     * its generation (shard list, rules), which files were looked for, what was checked against the data, what waits
-     * for its next session
-     */
+
+
+
+
+
+
     private const OF_A_DATABASE = [
         'parsedLockStates', 'staticGenerations', 'staticCurrentGenerations', 'staticFormatRecords', 'staticMetaCache',
         'staticGenerationFiles', 'staticFileExistsCache', 'staticShardFilesUpTo', 'staticVerifiedIndexes',
@@ -823,21 +830,21 @@ final class CacheManager
         'staticGlobalSkip', 'staticSegWrites', 'bufferCounts', 'bufferEnds', 'cacheTouch', 'uncheckpointed', 'decodeDue',
     ];
 
-    /**
-     * Forget every database the process holds nothing of that it could use again: no index (they went least
-     * recently used first) and no open LOCK file (LockManager keeps those of the databases used last). Of such a
-     * database everything goes, as in a process that has never seen it: its next operation reads its LOCK, FORMAT
-     * and CURRENT again. One pass over every key the process keeps, however many databases. No database is locked
-     * when the last lock has been released, which is when evictCaches() comes here.
-     */
+
+
+
+
+
+
+
     private function forgetIdleDatabases()
     {
         $rt = $this->rt;
-        $kept = []; // database directory => true
+        $kept = [];
         foreach ($rt->lockHandles as $lockPath => $unused) {
             $kept[substr($lockPath, 0, -4)] = true;
         }
-        // Every key is a path inside a database's directory: {dbDir}{locator}.ndb4/...
+
         foreach (self::INDEXES as $name) {
             foreach ($rt->$name as $key => $unused) {
                 $kept[substr($key, 0, strrpos($key, '.ndb4/') + 6)] = true;
@@ -850,8 +857,8 @@ final class CacheManager
                 }
             }
         }
-        // ... and what each instance worked out from the names of those databases: their directories, their paths
-        // (some KiB a name, kept for thousands of names otherwise)
+
+
         foreach (\noneDB\Internal\Core\Kernel::$instances as $kernel) {
             foreach ($kernel->dbHomes as $dbname => $home) {
                 if (!isset($kept[$home])) {
@@ -867,44 +874,44 @@ final class CacheManager
         $rt->databasesKept = count($rt->staticGenerations);
     }
 
-    /**
-     * Bytes read from an index file, and the 4 KiB pages they are (getMetrics(), docs/OPERATIONS.md §1.1)
-     */
+
+
+
     public function noteIndexRead($bytes, $pages = null)
     {
         $this->metrics['bytes'] += $bytes;
         $this->metrics['pages'] += $pages ?? intdiv($bytes + 4095, 4096);
     }
 
-    /**
-     * True when an index may be decoded into a larger in-memory form of about $bytes: no limit, or the
-     * process stays under half of cacheMemoryLimit with it (room left before eviction starts)
-     */
+
+
+
+
     public static function decodeFits($bytes)
     {
         $limit = self::cacheLimitBytes();
         return $limit <= 0 || memory_get_usage() + $bytes <= intdiv($limit, 2);
     }
 
-    /** Memory of the process after the last eviction between segments */
+
     private $betweenFloor = 0;
 
-    /** Memory PHP held for the process after it */
+
     private $heldFloor = 0;
 
-    /**
-     * Between the segments of an operation over many segments (a read, an aggregation, a write by filter, an
-     * index build, compaction), once a segment is done: when the process uses more memory than cacheMemoryLimit,
-     * least recently used entries go until the estimate is under three quarters of the limit; the next eviction waits
-     * until the process has grown by another quarter (counted from where it is now if it has freed memory since). A
-     * process whose peak came within an eighth of memory_limit (what PHP held for it, what memory_limit counts: a
-     * segment's batches leave more of it behind than the process uses) measures that too, and gives back what it
-     * freed. Not sooner: a warm query loses what it would load again. One operation over a large database holds the
-     * cache and the segment it works on (the segments it finished go first), without a scan of the cache at every
-     * segment. Under the exclusive lock too: what a write session changed is in its files, except the
-     * global indexes it defers (they stay); a segment index it changed that goes is checkpointed by the
-     * next reader that loads it (Checkpoints::checkpointTouchedSegments()).
-     */
+
+
+
+
+
+
+
+
+
+
+
+
+
     public function evictBetweenSegments()
     {
         if (!$this->staticCacheEnabled) {
@@ -936,22 +943,22 @@ final class CacheManager
         }
     }
 
-    /**
-     * Where a process's peak is near memory_limit: seven eighths of it. Never without one
-     */
+
+
+
     private static function nearMemoryLimit()
     {
         $half = self::memoryLimitHalf();
         return $half > 0 ? intdiv(7 * $half, 4) : PHP_INT_MAX;
     }
 
-    /**
-     * Drop everything this process holds of a database: its cached entries (indexes, records of the generation,
-     * what was looked for and checked), and with them the marks, the times of last use and the lists that only
-     * mean something for those entries. Nothing of a database that is gone stays behind.
-     * @param bool $grew refreshDbCaches(): the key indexes, field indexes and R-trees come back, so what belongs
-     *                   to them stays (their marks, their times of last use, what is due for them)
-     */
+
+
+
+
+
+
+
     public function invalidateDbCaches($dbname, bool $grew = false)
     {
         $prefix = $this->layout->dbHome($dbname);
@@ -971,7 +978,7 @@ final class CacheManager
         }
         unset($cache);
         if (!$grew) {
-            // The marks and the times of last use of the entries that went, and what waited for them
+
             foreach ([&$this->cacheTouch, &$this->writableIndexes] as &$cache) {
                 foreach (array_keys($cache) as $key) {
                     if (strncmp((string)$key, $prefix, $len) === 0) {
@@ -988,7 +995,7 @@ final class CacheManager
         }
         $lockPath = $this->locks->getLockPath($dbname);
         unset($this->globalSkip[$lockPath], $this->segWrites[$lockPath]);
-        // (a buffer this process flushed has an end, 0, and no count)
+
         foreach (array_keys($this->bufferCounts + $this->bufferEnds) as $key) {
             if (strncmp((string)$key, $prefix, $len) === 0) {
                 unset($this->bufferCounts[$key], $this->bufferEnds[$key]);
@@ -996,14 +1003,86 @@ final class CacheManager
         }
     }
 
-    /**
-     * Drop what this process still holds of shards whose files were removed (a compaction that found them empty):
-     * their key indexes with their marks, the bytes held of their data files, the times of last use of all their
-     * files, and that this process wrote them. (The removal's other steps took the rest: the new epoch the segment
-     * epochs, the checks and the parsed lines, each removed file its size and its index.) One pass, however many
-     * shards.
-     * @param int[] $shardIds
-     */
+
+
+
+
+
+    public function segmentsOf($dbname, array $files)
+    {
+        $gen = $this->layout->genDir($dbname);
+        $len = strlen($gen);
+        $names = [];
+        foreach ($files as $file) {
+            if (strncmp((string)$file, $gen, $len) !== 0 || preg_match('~\Gsegments/(main|s\d+)\.jsonl$~D', (string)$file, $m, 0, $len) !== 1) {
+                return null;
+            }
+            $names[$m[1]] = true;
+        }
+        return $names;
+    }
+
+
+
+
+
+
+
+
+
+
+    public function invalidateWrittenSegments($dbname, ?array $written)
+    {
+        if ($written === null) {
+            $this->invalidateDbCaches($dbname);
+            return;
+        }
+        $prefix = $this->layout->dbHome($dbname);
+        $len = strlen($prefix);
+        $gen = $this->layout->genDir($dbname);
+        $genLen = strlen($gen);
+        $caches = [
+            &$this->indexCache, &$this->verifiedIndexes, &$this->generationFiles, &$this->metaCache,
+            &$this->fieldIndexCache, &$this->spatialIndexCache,
+            &$this->globalSpatialIndexCache, &$this->dataSizes, &$this->dataEpochs, &$this->shardFilesUpTo,
+            &$this->secondaryChecked, &$this->tailCache, &$this->cacheTouch, &$this->writableIndexes, &$this->staticFileExistsCache,
+        ];
+        foreach ($caches as &$cache) {
+            foreach (array_keys($cache) as $key) {
+
+
+                if (strncmp((string)$key, $prefix, $len) === 0
+                    && (strncmp((string)$key, $gen, $genLen) !== 0
+                        || preg_match('~\G(?:segments|indexes|spatial)/(main|s\d+)\.(?:jsonl|kix|[^./#]+\.(?:fx|rx))(?:#|$)~', (string)$key, $m, 0, $genLen) !== 1
+                        || isset($written[$m[1]]))) {
+                    unset($cache[$key]);
+                }
+            }
+        }
+        unset($cache);
+
+        $lockPath = $this->locks->getLockPath($dbname);
+        foreach ($this->uncheckpointed[$lockPath] ?? [] as $name => $shardId) {
+            if (isset($written[\noneDB\Internal\Storage\Layout::segmentName($shardId)])) {
+                unset($this->uncheckpointed[$lockPath][$name]);
+            }
+        }
+        unset($this->globalSkip[$lockPath], $this->segWrites[$lockPath]);
+        foreach (array_keys($this->bufferCounts + $this->bufferEnds) as $key) {
+            if (strncmp((string)$key, $prefix, $len) === 0) {
+                unset($this->bufferCounts[$key], $this->bufferEnds[$key]);
+            }
+        }
+    }
+
+
+
+
+
+
+
+
+
     public function forgetShards($dbname, array $shardIds)
     {
         $gen = $this->layout->genDir($dbname);
@@ -1012,12 +1091,12 @@ final class CacheManager
         $caches = [&$this->indexCache, &$this->verifiedIndexes, &$this->writableIndexes, &$this->fieldIndexCache, &$this->cacheTouch];
         $lockPath = $this->locks->getLockPath($dbname);
         if (isset($this->segWrites[$lockPath]['paths'])) {
-            $caches[] = &$this->segWrites[$lockPath]['paths']; // the removal itself is a write
+            $caches[] = &$this->segWrites[$lockPath]['paths'];
         }
         foreach ($caches as &$cache) {
             foreach (array_keys($cache) as $key) {
-                // A file of shard N (STORAGE_FORMAT.md §5): segments/sN.*, indexes/sN.*, spatial/sN.*. (The global
-                // index of a field called s1 has such a name too: it is made again right after.)
+
+
                 if (strncmp((string)$key, $gen, $len) === 0
                     && preg_match('~\G(?:segments|indexes|spatial)/s(\d+)\.~', (string)$key, $file, 0, $len) === 1 && isset($gone[(int)$file[1]])) {
                     unset($cache[$key]);
@@ -1027,17 +1106,17 @@ final class CacheManager
         unset($cache);
     }
 
-    /**
-     * Caches of a database after another process wrote it without replacing a data file (same epoch):
-     * everything is dropped but the key indexes, which are checked again (the data only grew: the new lines
-     * are replayed on the next read)
-     */
+
+
+
+
+
     public function refreshDbCaches($dbname)
     {
         $prefix = $this->layout->dbHome($dbname);
         $len = strlen($prefix);
-        // Kept (they describe data bytes that didn't change, the new lines are replayed when used): key
-        // indexes, field indexes and R-trees, what was checked against the data, parsed tails, epochs
+
+
         $keep = [];
         foreach (['indexCache' => &$this->indexCache, 'fieldIndexCache' => &$this->fieldIndexCache,
                  'spatialIndexCache' => &$this->spatialIndexCache, 'dataEpochs' => &$this->dataEpochs,
@@ -1081,14 +1160,14 @@ trim, usleep;
 
 use const INF, LOCK_EX, LOCK_NB, LOCK_SH, LOCK_UN;
 
-/**
- * @internal
- */
+
+
+
 final class LockManager
 {
-    /** @var \noneDB\Internal\Core\Kernel */
+
     private $k;
-    /** @var \noneDB\Internal\Cache\Runtime */
+
     private $rt;
 
     private $dataEpochs;
@@ -1107,6 +1186,7 @@ final class LockManager
     private $segWrites;
     private $cacheGrew;
     private $decodeDue;
+    private $keptHandles;
     private $lockHandles;
     private $lockRegistry;
     private $maintenanceDepth;
@@ -1123,6 +1203,8 @@ final class LockManager
     private $storeState;
     private $unlockedLooks;
     private $tailCache;
+    private $turnstiles;
+    private $writerPriority;
     private $buffer;
     private $cache;
     private $checkpoints;
@@ -1144,10 +1226,10 @@ final class LockManager
         unset($this->buffer, $this->cache, $this->checkpoints, $this->globalFieldIndex, $this->io, $this->layout, $this->recovery, $this->rtree, $this->scope, $this->store, $this->sync, $this->txnJournal);
     }
 
-    /**
-     * Bind what this service uses: the instance's values and the process-wide ones by reference, the
-     * other services by handle (Kernel calls it once every service exists)
-     */
+
+
+
+
     public function bind(): void
     {
         $this->dataEpochs = &$this->k->dataEpochs;
@@ -1157,7 +1239,14 @@ final class LockManager
         $this->formatRecords = &$this->k->formatRecords;
         $this->durable = &$this->k->durable;
         $this->generations = &$this->k->generations;
-        $this->ownCaches = empty($this->k->linked); // made while the static cache was off: nothing is shared
+        if (empty($this->k->linked)) {
+            $this->ownCaches = true;
+            $this->rt->ownCacheLocks++;
+        } else {
+
+
+            $this->ownCaches = &$this->rt->ownCacheLocks;
+        }
         $this->globalSkip = &$this->k->globalSkip;
         $this->globalSpatialIndexCache = &$this->k->globalSpatialIndexCache;
         $this->lockPaths = &$this->k->lockPaths;
@@ -1167,6 +1256,14 @@ final class LockManager
         $this->cacheGrew = &$this->rt->cacheGrew;
         $this->decodeDue = &$this->rt->decodeDue;
         $this->lockHandles = &$this->rt->lockHandles;
+        $this->writerPriority = &$this->k->writerPriority;
+        if ($this->writerPriority) {
+
+            $this->keptHandles = [];
+            $this->turnstiles = &$this->rt->turnstiles;
+        } else {
+            $this->keptHandles = &$this->rt->lockHandles;
+        }
         $this->lockRegistry = &$this->rt->lockRegistry;
         $this->maintenanceDepth = &$this->rt->maintenanceDepth;
         $this->metrics = &$this->rt->metrics;
@@ -1185,17 +1282,17 @@ final class LockManager
         $this->tailCache = &$this->rt->tailCache;
     }
 
-    /**
-     * A handle to another service, bound on first use
-     */
+
+
+
     public function __get(string $name)
     {
         return $this->$name = $this->k->$name;
     }
 
-    /**
-     * Drop the handles to the kernel and the other services (the instance is gone)
-     */
+
+
+
     public function unbind(): void
     {
         $this->buffer = null;
@@ -1210,21 +1307,25 @@ final class LockManager
         $this->store = null;
         $this->sync = null;
         $this->txnJournal = null;
+        if ($this->ownCaches === true) {
+            $this->rt->ownCacheLocks--;
+            $this->ownCaches = false;
+        }
         $this->k = null;
         $this->rt = null;
     }
 
 
-    // Rollback scope. The outermost exclusive withLock() call of a database opens one scope; nested
-    // exclusive calls on the same database join it. There are no nested scopes: cutting a file back to an
-    // earlier size can't drop an earlier outer append and keep a later inner one. Every append to a data or
-    // buffer file records the size the file had before the scope's first append to it (a "mark"). When an
-    // exception leaves the outermost call, every marked file is cut back to its mark.
-    // Work that must not depend on the caller's success (buffer flush, the switch to shards) runs in place only
-    // while the scope has no appends yet, committing its own appends step by step (runIndependent);
-    // requested later, it is deferred until the scope committed, like compaction, which replaces whole files.
-    // A deferred job that fails doesn't fail the operation that committed before it: it is logged and runs
-    // again on a later operation.
+
+
+
+
+
+
+
+
+
+
 
     public function getLockPath($dbname)
     {
@@ -1234,23 +1335,23 @@ final class LockManager
         return $this->lockPaths[$dbname];
     }
 
-    /**
-     * Run $fn while holding the database lock: shared for reads, exclusive for writes.
-     *
-     * The lock is process-wide and re-entrant. A nested exclusive request upgrades a shared lock.
-     *
-     * @param string $dbname Database name (already normalized)
-     * @param bool $exclusive
-     * @param callable $fn
-     * @param string $op The operation an exclusive call is (getDurability()['lastOperation'])
-     * @return mixed Whatever $fn returns
-     */
+
+
+
+
+
+
+
+
+
+
+
     public function withLock($dbname, $exclusive, callable $fn, $op = 'write')
     {
         $path = $this->getLockPath($dbname);
         if ($exclusive && $this->multiLock > 0) {
-            // A snapshot holds shared locks of several databases: waiting for an exclusive one here could
-            // deadlock with another snapshot. withSnapshot() does that work alone first and tries again.
+
+
             throw new \RuntimeException("noneDB: database '{$dbname}' needs maintenance before the snapshot", self::SNAPSHOT_RETRY);
         }
 
@@ -1259,24 +1360,28 @@ final class LockManager
                 throw new \RuntimeException("noneDB: the lock on database '{$dbname}' was lost (timed out while upgrading)", \noneDB::LOCK_FAILED);
             }
             if ($exclusive && $this->lockRegistry[$path]['mode'] !== LOCK_EX) {
-                // flock can't upgrade atomically. On BSD/macOS a failed non-blocking upgrade keeps the shared
-                // lock, so two processes upgrading at once would wait for each other until lockTimeout: release
-                // first, then wait for the exclusive lock. Another writer may run in between, so the state is
-                // read again and whatever it left half-done is recovered.
-                $this->flushPendingGlobals($dbname, $path); // while what they describe still holds
+
+
+
+
+                $this->flushPendingGlobals($dbname, $path);
                 flock($this->lockRegistry[$path]['fp'], LOCK_UN);
                 try {
-                    $this->acquireFlock($this->lockRegistry[$path]['fp'], LOCK_EX, $dbname);
+                    if ($this->writerPriority) {
+                        $this->acquireGated($this->lockRegistry[$path]['fp'], $path, LOCK_EX, $dbname);
+                    } else {
+                        $this->acquireFlock($this->lockRegistry[$path]['fp'], LOCK_EX, $dbname);
+                    }
                 } catch (\Throwable $e) {
-                    $this->lockRegistry[$path]['lost'] = true; // never continue reading without a lock
+                    $this->lockRegistry[$path]['lost'] = true;
                     throw $e;
                 }
                 $this->lockRegistry[$path]['mode'] = LOCK_EX;
                 $this->loadLockState($dbname, $path);
                 $this->prepareDb($dbname, $path);
             }
-            if ($this->ownCaches && ($this->generations[$path] ?? null) !== $this->lockRegistry[$path]['state']) {
-                $this->joinSession($dbname, $path);
+            if ($this->ownCaches) {
+                return $this->joinSession($dbname, $path, $exclusive, $fn, $op);
             }
             $this->lockRegistry[$path]['depth']++;
             try {
@@ -1284,7 +1389,7 @@ final class LockManager
                     return $this->scope->runWriteScope($dbname, $path, $fn, $op);
                 }
                 if ($op === 'read' && ($this->lockRegistry[$path]['epoch'] === null || !empty($this->lockRegistry[$path]['flags']['b']))) {
-                    $this->buffer->flushPendingBuffers($dbname); // a read sees what the buffer holds (withReadLock())
+                    $this->buffer->flushPendingBuffers($dbname);
                 }
                 return $fn();
             } finally {
@@ -1293,12 +1398,12 @@ final class LockManager
         }
 
         if ($this->txn !== null && !isset($this->txn['locks'][$path])) {
-            // A transaction holds every database it named before its callback runs: this one is none of them
+
             throw \noneDB\Internal\Core\Transaction::notNamed($dbname);
         }
-        // Outermost call. A database this process doesn't know to be present takes the missing-database
-        // path (STORAGE_FORMAT.md §3.3): store re-validated, dbDir listed for foreign entries, STORE.LOCK
-        // held shared, so no maintenance can run while it is created or answered as missing.
+
+
+
         if (!isset($this->formatRecords[$path]) && !isset($this->storeLocks[$this->dbDir])) {
             $this->store->openStore(false);
             clearstatcache(true, dirname($path) . '/FORMAT');
@@ -1316,11 +1421,11 @@ final class LockManager
         }
     }
 
-    /**
-     * The missing-database path: under STORE.LOCK (shared) after the store was re-read and dbDir checked
-     * for foreign entries. A read of a database without a directory runs $fn without any lock (nothing is
-     * created); a write creates the directory and locks it.
-     */
+
+
+
+
+
     private function withMissingDatabase($dbname, $exclusive, callable $fn, $op)
     {
         $path = $this->getLockPath($dbname);
@@ -1328,9 +1433,9 @@ final class LockManager
             clearstatcache(true, dirname($path));
             if (!is_dir(dirname($path))) {
                 if (!$exclusive || !$this->store->storeExists()) {
-                    // absent: reads create nothing. What this call keeps of the name (no shards, no indexes) is
-                    // checked against no lock state: the name is noted, so that the first session of a database
-                    // of that name drops it (loadLockState()). More names than are kept: every first look drops.
+
+
+
                     if ($this->unlockedLooks !== false) {
                         if (count($this->unlockedLooks) >= \noneDB\Internal\Storage\StoreRecord::NAMES_KEPT) {
                             $this->unlockedLooks = false;
@@ -1349,10 +1454,10 @@ final class LockManager
         });
     }
 
-    /**
-     * One lock session of a database (outermost withLock call). $recheck: the session didn't come through
-     * the missing-database path, so finding the database absent means going there (DB_ABSENT).
-     */
+
+
+
+
     private function lockSession($dbname, $path, $exclusive, callable $fn, $recheck, $op)
     {
         $mode = $exclusive ? LOCK_EX : LOCK_SH;
@@ -1364,8 +1469,8 @@ final class LockManager
             'gen' => 0, 'epoch' => null, 'flags' => [], 'bumped' => false, 'pending' => [],
             'scope' => null, 'rolledBack' => false, 'sid' => ++$this->sessionCounter, 'globals' => [], 'wrote' => false,
         ];
-        // 14 members, and a write session adds two (state, touched): 16, the size a PHP array holds without growing
-        // again. A member more here costs every write session a second table (and a refusal sets its own: refused)
+
+
 
         $ok = false;
         try {
@@ -1373,27 +1478,27 @@ final class LockManager
             try {
                 $this->prepareDb($dbname, $path);
             } catch (\RuntimeException $e) {
-                // restore() is the way out of a damaged database (STORAGE_FORMAT.md §10.3 step 2): what recovery
-                // can't resolve is handed to it instead of failing
+
+
                 if ($op !== 'restore' || $e->getCode() !== \noneDB::FORMAT_DAMAGED) {
                     throw $e;
                 }
                 if ($this->txnJournal->unsettled($path)) {
-                    // A transaction that can't be undone, or one beside a lost state record: no write of this
-                    // session moves the generation first (noteWrite()). The state record is written once CURRENT
-                    // names the restored generation, and closes the header: until then the database stays stopped.
+
+
+
                     $this->lockRegistry[$path]['bumped'] = true;
                 }
             }
             if (isset($this->decodeDue[$path]) && $op !== 'rebuildIndex') {
-                // §6.4: loaded by an earlier operation, decoded now (not by one that makes them again)
+
                 $this->checkpoints->decodeDueIndexes($path);
             }
-            if ($recheck && !isset($this->formatRecords[$path]) && !$this->layout->dbPresent($dbname)) { // a cached FORMAT: present
+            if ($recheck && !isset($this->formatRecords[$path]) && !$this->layout->dbPresent($dbname)) {
                 throw new \RuntimeException("noneDB: database '{$dbname}' is absent", self::DB_ABSENT);
             }
             if ($op === 'read' && ($this->lockRegistry[$path]['epoch'] === null || !empty($this->lockRegistry[$path]['flags']['b']))) {
-                $this->buffer->flushPendingBuffers($dbname); // a read sees what the buffer holds (withReadLock())
+                $this->buffer->flushPendingBuffers($dbname);
             }
             $result = $exclusive ? $this->scope->runWriteScope($dbname, $path, $fn, $op) : $fn();
             $ok = true;
@@ -1409,7 +1514,7 @@ final class LockManager
                 unset($this->lockRegistry[$path]);
                 flock($fp, LOCK_UN);
                 $this->keepLockHandle($path, $fp);
-                // The cache size is looked at only after something new was cached
+
                 if ($this->cacheGrew && empty($this->lockRegistry)) {
                     $this->cacheGrew = false;
                     if ($this->staticCacheEnabled && \noneDB\Internal\Cache\CacheManager::cacheLimitBytes() > 0) {
@@ -1420,75 +1525,95 @@ final class LockManager
         }
     }
 
-    /**
-     * End of an exclusive session: write pending spatial indexes, close the journal entries of this
-     * session, and make sure the generation moved so other processes drop their caches
-     */
+
+
+
+
     private function finishWriteSession($dbname, $path, $ok)
     {
         if ($ok) {
             if (empty($this->lockRegistry[$path]['rolledBack'])) {
                 $this->checkpoints->checkpointTouchedSegments($dbname, $path);
             }
-            // After a rollback (of a deferred job) the journal stays: the next lock holder rebuilds
+
             if (!empty($this->lockRegistry[$path]['flags']['j']) && empty($this->lockRegistry[$path]['rolledBack'])) {
-                // Data, indexes and meta of every journaled segment are written
+
                 unset($this->lockRegistry[$path]['flags']['j']);
                 $this->saveLockState($path);
             }
-        } elseif (empty($this->lockRegistry[$path]['refused'])) {
-            // Partial failure: forget in-memory state, the files are the source of truth.
-            // A journal entry stays, so the next lock holder rebuilds what may be half-written.
-            // (A write that ended before it wrote anything keeps them: RollbackScope::rollbackScope().)
+        } elseif (empty($this->lockRegistry[$path]['refused']) && empty($this->lockRegistry[$path]['undone'])) {
+
+
+
+
             $this->cache->invalidateDbCaches($dbname);
         }
     }
 
-    /**
-     * Open (or reuse) a lock file and lock it.
-     * A kept handle is only used in the process that opened it (a forked child would share the parent's
-     * locks), and any handle is only trusted while the path still names the same file: if the file was
-     * deleted or replaced meanwhile, the file the path names now is locked instead.
-     * @return resource
-     */
+
+
+
+
+
+
+
     private function lockFile($path, $mode, $dbname)
     {
         $pid = getmypid();
         for ($attempt = 0; ; $attempt++) {
-            $kept = $this->lockHandles[$path] ?? null;
-            unset($this->lockHandles[$path]);
+            $kept = $this->keptHandles[$path] ?? null;
+            unset($this->keptHandles[$path]);
             if ($kept !== null && $kept['pid'] === $pid) {
                 $fp = $kept['fp'];
+                try {
+                    $this->acquireFlock($fp, $mode, $dbname);
+                } catch (\Throwable $e) {
+                    fclose($fp);
+                    throw $e;
+                }
             } else {
-                if ($kept !== null) {
-                    @fclose($kept['fp']);
+                if ($this->writerPriority) {
+
+                    $kept = $this->lockHandles[$path] ?? null;
+                    unset($this->lockHandles[$path]);
                 }
-                // A database directory that is a link is no database: no link is followed (§3.4)
-                if (is_link(dirname($path))) {
-                    throw new \RuntimeException("noneDB: the directory of database '{$dbname}' is a symbolic link, not a database (docs/STORAGE_FORMAT.md §3.4)", \noneDB::UNSUPPORTED_FORMAT);
-                }
-                // "e": close-on-exec. A kept handle must not leak into programs this process starts:
-                // an inherited copy would keep a lock alive after this process died holding it.
-                $created = !is_file($path);
-                $fp = is_dir(dirname($path)) ? @fopen($path, 'c+be') : false;
-                if ($fp !== false && $created) {
-                    $this->io->setPermissions($path);
-                }
-                if ($fp === false) {
-                    clearstatcache(true, dirname($path));
-                    if (!is_dir(dirname($path))) {
-                        // The database directory is gone (dropped store, rotated key): the caller takes
-                        // the missing-database path, which re-validates the store
-                        throw new \RuntimeException("noneDB: database '{$dbname}' has no directory", self::DB_GONE);
+                if ($kept !== null && $kept['pid'] === $pid) {
+                    $fp = $kept['fp'];
+                } else {
+                    if ($kept !== null) {
+                        @fclose($kept['fp']);
                     }
-                    throw new \RuntimeException("noneDB: cannot open lock file for database '{$dbname}'", \noneDB::LOCK_FAILED);
+
+                    if (is_link(dirname($path))) {
+                        throw new \RuntimeException("noneDB: the directory of database '{$dbname}' is a symbolic link, not a database (docs/STORAGE_FORMAT.md §3.4)", \noneDB::UNSUPPORTED_FORMAT);
+                    }
+
+
+                    $created = !is_file($path);
+                    $fp = is_dir(dirname($path)) ? @fopen($path, 'c+be') : false;
+                    if ($fp !== false && $created) {
+                        $this->io->setPermissions($path);
+                    }
+                    if ($fp === false) {
+                        clearstatcache(true, dirname($path));
+                        if (!is_dir(dirname($path))) {
+
+
+                            throw new \RuntimeException("noneDB: database '{$dbname}' has no directory", self::DB_GONE);
+                        }
+                        throw new \RuntimeException("noneDB: cannot open lock file for database '{$dbname}'", \noneDB::LOCK_FAILED);
+                    }
                 }
-            }
-            try {
-                $this->acquireFlock($fp, $mode, $dbname);
-            } catch (\Throwable $e) {
-                fclose($fp);
-                throw $e;
+                try {
+                    if ($this->writerPriority) {
+                        $this->acquireGated($fp, $path, $mode, $dbname);
+                    } else {
+                        $this->acquireFlock($fp, $mode, $dbname);
+                    }
+                } catch (\Throwable $e) {
+                    fclose($fp);
+                    throw $e;
+                }
             }
             $own = fstat($fp);
             clearstatcache(true, $path);
@@ -1505,9 +1630,103 @@ final class LockManager
         }
     }
 
-    /**
-     * Keep an unlocked lock file handle open for the next operation (the oldest is closed past the limit)
-     */
+
+
+
+
+
+
+    private function acquireGated($fp, $path, $mode, $dbname)
+    {
+        $this->metrics['locks']++;
+        $until = $this->lockTimeout <= 0 ? INF : min(microtime(true) + $this->lockTimeout, $this->txn['deadline'] ?? INF);
+        $gate = $this->turnstile($path, $dbname);
+        $this->waitFlock($gate, $mode, $until, $dbname);
+        try {
+            $this->waitFlock($fp, $mode, $until, $dbname);
+        } finally {
+            flock($gate, LOCK_UN);
+        }
+    }
+
+
+
+
+
+    private function waitFlock($fp, $mode, $until, $dbname)
+    {
+        if (flock($fp, $mode | LOCK_NB)) {
+            return;
+        }
+        $this->metrics['lockWaits']++;
+        $start = microtime(true);
+        try {
+            while (!flock($fp, $mode | LOCK_NB)) {
+                if (microtime(true) >= $until) {
+                    $this->metrics['lockTimeouts']++;
+                    throw new \RuntimeException("noneDB: timed out after {$this->lockTimeout}s waiting for the lock on database '{$dbname}'", \noneDB::LOCK_FAILED);
+                }
+                usleep($this->lockRetryDelay);
+            }
+        } finally {
+            $this->metrics['lockWaitSeconds'] += microtime(true) - $start;
+        }
+    }
+
+
+
+
+
+
+    private function turnstile($path, $dbname)
+    {
+        $kept = $this->turnstiles[$path] ?? null;
+        $file = dirname($path, 2) . '/.nonedb-maintenance/turnstile/' . basename(dirname($path), '.ndb4');
+        if ($kept !== null) {
+            $own = fstat($kept['fp']);
+            clearstatcache(true, $file);
+            $named = @stat($file);
+            if ($kept['pid'] === getmypid() && $named !== false && ($own === false || !$own['ino'] || !$named['ino']
+                || ($own['ino'] === $named['ino'] && $own['dev'] === $named['dev']))) {
+                return $kept['fp'];
+            }
+            @fclose($kept['fp']);
+            unset($this->turnstiles[$path]);
+        }
+        $fp = $this->openTurnstile($file);
+        if ($fp === false) {
+            throw new \RuntimeException("noneDB: cannot open the turnstile of database '{$dbname}' ({$file})", \noneDB::LOCK_FAILED);
+        }
+        $this->turnstiles[$path] = ['fp' => $fp, 'pid' => getmypid()];
+        if (count($this->turnstiles) > self::LOCK_HANDLE_LIMIT) {
+            reset($this->turnstiles);
+            $oldest = key($this->turnstiles);
+            @fclose($this->turnstiles[$oldest]['fp']);
+            unset($this->turnstiles[$oldest]);
+        }
+        return $fp;
+    }
+
+
+
+
+
+    private function openTurnstile($file)
+    {
+        if (!is_dir(dirname($file)) && !$this->io->makeDirectory(dirname($file), false)) {
+            return false;
+        }
+        $created = !is_file($file);
+        $fp = @fopen($file, 'c+be');
+        if ($fp !== false && $created) {
+            $this->io->setPermissions($file);
+        }
+        return $fp;
+    }
+
+
+
+
     private function keepLockHandle($path, $fp)
     {
         $this->lockHandles[$path] = ['fp' => $fp, 'pid' => getmypid()];
@@ -1519,18 +1738,18 @@ final class LockManager
         }
     }
 
-    /**
-     * Parse a state record by the grammar of STORAGE_FORMAT.md §4.2: [state, flags, damaged]. An empty
-     * record is a new one (state ''); anything that doesn't match the grammar is damaged and read as J.
-     */
+
+
+
+
     private static function parseLockState($raw)
     {
         $tokens = explode(' ', trim($raw, " \0"));
-        $state = (string)array_shift($tokens); // "{generation}:{epoch}"
+        $state = (string)array_shift($tokens);
         $flags = [];
         $damaged = false;
         if ($state === '') {
-            $tokens = []; // a new record: written with an epoch by the next exclusive session
+            $tokens = [];
         } elseif (preg_match('/^[0-9]{1,18}:[0-9a-f]{8}$/', $state) !== 1) {
             $damaged = true;
         }
@@ -1550,24 +1769,24 @@ final class LockManager
             }
         }
         if ($damaged) {
-            // Not a record of this format: everything it could have said is recovered from the data (J);
-            // a generation that isn't CURRENT is never removed on this path (STORAGE_FORMAT.md §4.2)
+
+
             $state = 'damaged';
             $flags = ['j' => ['*' => true], 'damaged' => true];
         }
         return [$state, $flags, $damaged];
     }
 
-    /**
-     * Read the state record (caller holds the lock). If another process wrote the database since this
-     * process last looked, all cached state of the database is dropped.
-     */
+
+
+
+
     private function loadLockState($dbname, $path)
     {
         $fp = $this->lockRegistry[$path]['fp'];
         fseek($fp, 0);
         $raw = (string)fread($fp, self::LOCK_STATE_SIZE);
-        // The last record parsed per lock file: an unchanged record (the usual case) is not parsed again
+
         $parsed = $this->parsedLockStates[$path] ?? null;
         if ($parsed !== null && $parsed[0] === $raw) {
             [, $state, $flags, $damaged] = $parsed;
@@ -1578,8 +1797,8 @@ final class LockManager
             }
             $this->parsedLockStates[$path] = [$raw, $state, $flags, $damaged];
         }
-        // The caches were checked against this exact state: nothing to do (the usual case, one comparison;
-        // the epoch is parsed when needed: false = the valid one of the state)
+
+
         $seen = $this->generations[$path] ?? null;
         $epoch = false;
         if ($seen !== $state) {
@@ -1587,24 +1806,24 @@ final class LockManager
             $epoch = $colon === false ? null : substr($state, $colon + 1);
             $seenEpoch = $seen === null || strpos($seen, ':') === false ? null : substr($seen, strpos($seen, ':') + 1);
             if ($seen === null || $epoch === null || $seenEpoch !== $epoch) {
-                // A database the process looks at for the first time has nothing in its caches: nothing is searched
-                // (the search reads every key the process keeps, of every database). A name it asked while there
-                // was no database is not such a first time (withMissingDatabase() noted it). An instance with
-                // caches of its own searches: what the process keeps by path beside them may be another instance's.
-                if ($this->ownCaches || array_key_exists($path, $this->generations) || $this->unlockedLooks === false || isset($this->unlockedLooks[$path])) {
+
+
+
+
+                if ($this->ownCaches === true || array_key_exists($path, $this->generations) || $this->unlockedLooks === false || isset($this->unlockedLooks[$path])) {
                     $this->cache->invalidateDbCaches($dbname);
                     if ($this->unlockedLooks !== false) {
                         unset($this->unlockedLooks[$path]);
                     }
                 }
                 $this->layout->forgetDatabaseLayout($dbname);
-                // Another process replaced files or ran maintenance: the store is read again (§3.3)
+
                 unset($this->storeState[$this->dbDir]);
                 if ($seen !== null && $this->maintenanceDepth === 0) {
                     $this->checkStoreAfterEpochChange();
                 }
             } else {
-                $this->cache->refreshDbCaches($dbname); // same epoch, another generation: the files only grew
+                $this->cache->refreshDbCaches($dbname);
             }
             $this->generations[$path] = $epoch === null ? null : $state;
         }
@@ -1613,38 +1832,129 @@ final class LockManager
         $this->lockRegistry[$path]['epoch'] = $epoch;
         $this->lockRegistry[$path]['flags'] = $flags;
         if ($this->durable) {
-            // Durable mode: flags read from the record are synced again with this session's first record
-            // (another process may have written them unsynced); the epoch protects nothing of this session
+
+
             $current = $this->registryEpoch($path);
             $this->lockRegistry[$path]['synced'] = $current === null ? [] : ['e' . $current => true];
         }
     }
 
-    /**
-     * An instance with caches of its own enters a lock session it finds open with another state than the one its
-     * caches were checked against: another instance of the process opened the session (code of the application
-     * that runs inside one: an error handler, a callback), or wrote inside it. What loadLockState() does for the
-     * instance that opens a session is done here for this one: another epoch (or a record without one) drops what
-     * it holds, another generation of the same epoch keeps what only grew. (Instances that share their caches share
-     * the state they were checked against too: for them the states never differ, and nothing is compared.)
-     */
-    private function joinSession($dbname, $path)
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+    private function joinSession($dbname, $path, $exclusive, callable $fn, $op)
     {
         $state = $this->lockRegistry[$path]['state'];
-        // ":epoch" of each, false without one
-        if (strstr((string)($this->generations[$path] ?? ''), ':') !== strstr($state, ':')) {
-            $this->cache->invalidateDbCaches($dbname);
-            $this->layout->forgetDatabaseLayout($dbname);
-        } else {
-            $this->cache->refreshDbCaches($dbname);
+        $seen = $this->generations[$path] ?? null;
+        if ($seen !== $state) {
+
+            if (strstr((string)$seen, ':') !== strstr($state, ':')) {
+                $this->cache->invalidateDbCaches($dbname);
+                $this->layout->forgetDatabaseLayout($dbname);
+            } else {
+                $this->cache->refreshDbCaches($dbname);
+            }
+            $this->generations[$path] = $state;
         }
-        $this->generations[$path] = $state;
+        $wrote = $this->lockRegistry[$path]['wrote'];
+        $this->lockRegistry[$path]['wrote'] = false;
+        $this->lockRegistry[$path]['depth']++;
+        try {
+            if ($exclusive && $this->lockRegistry[$path]['scope'] === null) {
+                return $this->scope->runWriteScope($dbname, $path, $fn, $op);
+            }
+            if ($op === 'read' && ($this->lockRegistry[$path]['epoch'] === null || !empty($this->lockRegistry[$path]['flags']['b']))) {
+                $this->buffer->flushPendingBuffers($dbname);
+            }
+            return $fn();
+        } finally {
+            $this->lockRegistry[$path]['depth']--;
+            $did = $this->lockRegistry[$path]['wrote'];
+
+            $this->lockRegistry[$path]['wrote'] = $wrote || $did;
+            $others = $this->otherHolders($path);
+            if ($others !== []) {
+                $now = $this->lockRegistry[$path]['state'];
+                if ($did) {
+                    $epoch = strstr($now, ':') !== strstr($state, ':');
+                    foreach ($others as $kernel) {
+                        if ($epoch) {
+                            $kernel->cache->invalidateDbCaches($dbname);
+                            $kernel->layout->forgetDatabaseLayout($dbname);
+                        } else {
+                            $kernel->cache->refreshDbCaches($dbname);
+                        }
+                        if (($kernel->generations[$path] ?? null) === $now) {
+                            $kernel->generations[$path] = '~' . $now;
+                        }
+                    }
+                }
+
+
+                if ($this->lockRegistry[$path]['bumped'] && ($this->generations[$path] ?? null) === $now) {
+                    $this->generations[$path] = '~' . $now;
+                }
+            }
+        }
     }
 
-    /**
-     * A database's epoch changed under its lock: re-read the store (read only; no repair, which would
-     * take STORE.LOCK after a database lock) and re-check the key and the maintenance journal
-     */
+
+
+
+
+
+    private function otherHolders($path): array
+    {
+        $holders = [];
+        $shared = $this->ownCaches !== true;
+        foreach (\noneDB\Internal\Core\Kernel::$instances as $kernel) {
+            if ($kernel !== $this->k && array_key_exists($path, $kernel->generations) && (empty($kernel->linked) || !$shared)) {
+                $holders[] = $kernel;
+                $shared = $shared || !empty($kernel->linked);
+            }
+        }
+        return $holders;
+    }
+
+
+
+
+
+    public function dropElsewhere($dbname, $path): void
+    {
+        if (!$this->ownCaches) {
+            return;
+        }
+        foreach ($this->otherHolders($path) as $kernel) {
+            $kernel->cache->invalidateDbCaches($dbname);
+            $kernel->layout->forgetDatabaseLayout($dbname);
+        }
+    }
+
+
+
+
+
     private function checkStoreAfterEpochChange()
     {
         $this->store->checkMaintenanceJournal();
@@ -1660,16 +1970,16 @@ final class LockManager
         $this->storeState[$this->dbDir][$this->store->keyCheck()] = true;
     }
 
-    /**
-     * Write the state record of a database held exclusively. $bump: a file is about to be written, so the
-     * generation moves (once per session; noteWrite()): even a writer that dies half-way makes other
-     * processes check their caches. A record without epoch gets one.
-     * Durable mode (DURABILITY.md §3): a flag or an epoch that protects the change that follows is synced
-     * before the record returns (clearing one needs no sync); $sync forces a sync.
-     * @param string $tail Bytes of the transaction area (§4.2.1) that go out with the record in the same write:
-     *                     the header, the header and the first line, or a header of spaces
-     * @throws \RuntimeException DURABILITY_FAILED when that sync fails
-     */
+
+
+
+
+
+
+
+
+
+
     public function saveLockState($path, $bump = false, $sync = false, $tail = '')
     {
         if ($bump && !$this->lockRegistry[$path]['bumped']) {
@@ -1708,8 +2018,8 @@ final class LockManager
             unset($this->parsedLockStates[$path]);
             throw new \RuntimeException("noneDB: cannot write the lock file of database '" . $this->lockRegistry[$path]['dbname'] . "'");
         }
-        // The next session of this process reads this record: parsed already (what parseLockState() would
-        // return; "J" alone stands for all segments, so such a record is parsed again)
+
+
         if (strpos($state, ' J') === false) {
             unset($flags['damaged']);
             $this->parsedLockStates[$path] = [$raw, $gen . ':' . $epoch, $flags, false];
@@ -1717,7 +2027,7 @@ final class LockManager
             unset($this->parsedLockStates[$path]);
         }
         if ($this->durable) {
-            // What this record protects: its epoch and flags; what is durable already needs no new sync
+
             $tokens = ['e' . $epoch => true];
             foreach (explode(' ', $state) as $i => $token) {
                 if ($i > 0) {
@@ -1742,11 +2052,11 @@ final class LockManager
         }
     }
 
-    /**
-     * Write bytes into the transaction area of a database held exclusively (a journal line, §4.2.1); durable mode
-     * syncs them before the write they stand for begins
-     * @throws \RuntimeException DURABILITY_FAILED when that sync fails
-     */
+
+
+
+
+
     public function writeLockArea($path, $offset, $bytes)
     {
         $fp = $this->lockRegistry[$path]['fp'];
@@ -1758,11 +2068,11 @@ final class LockManager
         $this->sync->requireSync($fp, $path);
     }
 
-    /**
-     * Durable mode: sync the lock file of a database held exclusively after the write that committed a transaction
-     * (the record without "m": the mark is not durable any more, whatever becomes of this sync)
-     * @throws \RuntimeException OUTCOME_UNKNOWN when the sync fails
-     */
+
+
+
+
+
     public function syncLockState($path)
     {
         unset($this->lockRegistry[$path]['synced']['m']);
@@ -1771,9 +2081,9 @@ final class LockManager
         }
     }
 
-    /**
-     * Change the state flag 'b' (write buffer may hold records); caller holds the exclusive lock
-     */
+
+
+
     public function setBufferFlag($dbname, $on)
     {
         $path = $this->getLockPath($dbname);
@@ -1788,11 +2098,11 @@ final class LockManager
         $this->saveLockState($path);
     }
 
-    /**
-     * After taking the lock: maintenance, an interrupted generation switch, creation or drop, a damaged
-     * directory and a crashed writer's journal are handled before any data is returned (STORAGE_FORMAT.md
-     * §4.2, §5.2, §8.3). The usual case (a present database, no flag but b) costs one isset.
-     */
+
+
+
+
+
     private function prepareDb($dbname, $path)
     {
         $flags = $this->lockRegistry[$path]['flags'];
@@ -1800,7 +2110,7 @@ final class LockManager
             if (!$this->pendingTransaction($dbname, $path)) {
                 throw new \RuntimeException("noneDB: database '{$dbname}' is under maintenance", \noneDB::MAINTENANCE_IN_PROGRESS);
             }
-            $flags = $this->lockRegistry[$path]['flags']; // undone or completed (a read-only check: as it was)
+            $flags = $this->lockRegistry[$path]['flags'];
         }
         $quiet = empty($flags['g']) && empty($flags['c']) && empty($flags['d']) && empty($flags['j'])
             && $this->lockRegistry[$path]['epoch'] !== null;
@@ -1808,12 +2118,12 @@ final class LockManager
             return;
         }
         if ($this->lockRegistry[$path]['epoch'] === null && $this->txnJournal->headerOf($path) !== null && $this->layout->restoreTargetState($dbname) !== 'absent') {
-            // A new or damaged state record over an open transaction (§4.2.1): nothing says whether it was undone.
-            // (An absent database has none, §7.4 step 0: its new record is written with a header of spaces, below.)
+
+
             throw new \RuntimeException("noneDB: database '{$dbname}' is damaged: its state record is lost and a transaction is open (docs/STORAGE_FORMAT.md §7.4)", \noneDB::FORMAT_DAMAGED);
         }
         if ($this->noWrites > 0) {
-            // checkIntegrity(), explain(): nothing is recovered or written; a state that can't be read is reported
+
             if (!empty($flags['g'])) {
                 throw new \RuntimeException("noneDB: database '{$dbname}' has an interrupted generation switch (recovered by the next write)", \noneDB::FORMAT_DAMAGED);
             }
@@ -1825,24 +2135,24 @@ final class LockManager
             return;
         }
         $this->withLock($dbname, true, function () use ($dbname, $path) {
-            // Re-read under the exclusive lock: another process may have done it meanwhile
+
             if (!empty($this->lockRegistry[$path]['flags']['g'])) {
                 $this->layout->recoverGenerationSwitch($dbname, $path);
             }
             $this->layout->resolveDatabaseState($dbname, $path);
             if ($this->lockRegistry[$path]['epoch'] === null) {
-                // A new lock record: whatever the lost one said is recovered from the data
+
                 if ($this->layout->dbPresent($dbname)) {
                     $this->lockRegistry[$path]['flags']['j']['*'] = true;
-                    // ... and from the write buffer: the records in its files were acknowledged, and nothing but
-                    // "b" has a session flush them (STORAGE_FORMAT.md §4.2)
+
+
                     if ($this->layout->bufferHoldsFile($this->layout->genDir($dbname))) {
                         $this->lockRegistry[$path]['flags']['b'] = true;
                     }
                 }
                 $this->saveLockState($path, false, true, $this->txnJournal->headerOf($path) === null ? '' : \noneDB\Internal\Recovery\TxnJournal::closedHeader());
-                // 1:{new epoch} (§4.2): no cache can match a new epoch, so this session's writes need no
-                // further generation
+
+
                 $this->lockRegistry[$path]['bumped'] = true;
             }
             if (!empty($this->lockRegistry[$path]['flags']['j']) && $this->layout->dbPresent($dbname)) {
@@ -1854,12 +2164,12 @@ final class LockManager
         }, 'recovery');
     }
 
-    /**
-     * "m" in the state record of a database this process is not maintaining: true when it marks a pending
-     * transaction (the header of the transaction area is open and has the record's epoch, §4.2.1), which is undone
-     * or completed here, under the exclusive lock, before anything else; a read-only check (checkIntegrity(),
-     * explain(), getMetrics()) leaves it and reports it. False: maintenance.
-     */
+
+
+
+
+
+
     private function pendingTransaction($dbname, $path)
     {
         $state = $this->txnJournal->state($path);
@@ -1868,18 +2178,18 @@ final class LockManager
         }
         if ($this->noWrites === 0) {
             $this->withLock($dbname, true, function () use ($dbname, $path) {
-                $this->txnJournal->recover($dbname, $path); // it looks again: another process may have done it
+                $this->txnJournal->recover($dbname, $path);
             }, 'recovery');
         }
         return true;
     }
 
-    /**
-     * Called before a segment's data changes. The journal is needed only for shard meta counters (sharded)
-     * and switches to shards ($always): field and spatial indexes follow the data by themselves.
-     * @param bool $reserving The caller writes counters of the shard before its first append to the shard's file (an
-     *                        insert reserves its keys in shards.json first)
-     */
+
+
+
+
+
+
     public function markIndexesPending($dbname, $shardId, $always = false, $reserving = false)
     {
         $path = $this->getLockPath($dbname);
@@ -1891,9 +2201,9 @@ final class LockManager
         }
         if (!$always && isset($this->lockRegistry[$path]['scope']['journal']) && !$this->lockRegistry[$path]['scope']['independent']
             && (!$reserving || $this->scope->noteSegment($dbname, $shardId))) {
-            // A journaled write (bulkWrite(), a transaction): the line of the shard's file in its journal stands for
-            // the flag, and its recovery counts the shard again (STORAGE_FORMAT.md §7.4). The line is written before
-            // the first append to the file; where counters are written before that, it has been written just now.
+
+
+
             return;
         }
         $segment = \noneDB\Internal\Storage\Layout::segmentName($shardId);
@@ -1902,31 +2212,31 @@ final class LockManager
         }
         $this->lockRegistry[$path]['pending'][$segment] = true;
         $this->lockRegistry[$path]['flags']['j'][$segment] = true;
-        $this->saveLockState($path, true); // the data write follows
+        $this->saveLockState($path, true);
     }
 
-    /**
-     * A refused write is undone completely (RollbackScope::rollbackScope()): the shards it had noted before it
-     * changed their data need no recovery. (The session ends with the refusal; what it remembers of having noted
-     * them, `pending`, ends with it.)
-     */
+
+
+
+
+
     public function closePendingIndexes($path)
     {
         unset($this->lockRegistry[$path]['flags']['j']);
         $this->saveLockState($path);
     }
 
-    /**
-     * flock with timeout (lockTimeout seconds; 0 waits forever)
-     * @throws \RuntimeException on timeout
-     */
+
+
+
+
     public function acquireFlock($fp, $mode, $dbname)
     {
         $this->metrics['locks']++;
         if (flock($fp, $mode | LOCK_NB)) {
             return;
         }
-        // Held by another process: wait, up to lockTimeout (0: as long as it takes)
+
         $this->metrics['lockWaits']++;
         $start = microtime(true);
         try {
@@ -1936,7 +2246,7 @@ final class LockManager
                 }
                 return;
             }
-            // A transaction has one lockTimeout for all its locks together: what is left of it
+
             $until = min($start + $this->lockTimeout, $this->txn['deadline'] ?? INF);
             while (!flock($fp, $mode | LOCK_NB)) {
                 if (microtime(true) >= $until) {
@@ -1950,22 +2260,22 @@ final class LockManager
         }
     }
 
-    /**
-     * A file is about to be written: the first write of an exclusive session bumps the generation of the
-     * database the file belongs to (see saveLockState). A database file written without its database's
-     * exclusive lock is a bug: LogicException. Files of no database (dbDir housekeeping) pass.
-     * @param bool $append The caller is FileIO::appendToFile() with a database: the scope's mark follows at once.
-     *                     When that mark begins the journal of a journaled write, the Begin write carries the
-     *                     generation (TxnJournal::noteFile()): one write to the lock file, not two.
-     * @throws \LogicException
-     */
+
+
+
+
+
+
+
+
+
     public function noteWrite($file, $append = false)
     {
         $file = (string)$file;
-        unset($this->dataSizes[$file]); // a size cached for global index checks
+        unset($this->dataSizes[$file]);
         $owner = null;
         foreach ($this->lockRegistry as $path => $entry) {
-            // Files of a database are inside its directory: the lock path without "LOCK"
+
             $prefix = substr($path, 0, -4);
             if (strncmp($file, $prefix, strlen($prefix)) === 0) {
                 $owner = $path;
@@ -1974,7 +2284,7 @@ final class LockManager
         }
         if ($owner !== null) {
             if (substr($file, -6) === '.jsonl' && strpos($file, '/segments/') !== false) {
-                // A data file: global index lookups check its shard's newer lines (globalCheckShards)
+
                 $writes = &$this->segWrites[$owner];
                 $writes['seq'] = ($writes['seq'] ?? 0) + 1;
                 $writes['paths'][$file] = $writes['seq'];
@@ -1984,7 +2294,7 @@ final class LockManager
                 throw new \LogicException("noneDB: write to " . basename($file) . " under a shared lock of database '" . $this->lockRegistry[$owner]['dbname'] . "'");
             }
             $this->lockRegistry[$owner]['wrote'] = true;
-            // (a journal that is open has moved the generation: only the Begin write is ever waited for here)
+
             if (!$this->lockRegistry[$owner]['bumped']
                 && !($append && isset($this->lockRegistry[$owner]['scope']['journal']) && !$this->lockRegistry[$owner]['scope']['independent'])) {
                 $this->saveLockState($owner, true);
@@ -1994,31 +2304,31 @@ final class LockManager
         }
     }
 
-    /**
-     * Epoch of a locked database's state record (null: none or invalid)
-     */
+
+
+
     public function registryEpoch($path)
     {
         $epoch = $this->lockRegistry[$path]['epoch'] ?? null;
         if ($epoch === false) {
             $state = $this->lockRegistry[$path]['state'];
-            $epoch = substr($state, strpos($state, ':') + 1); // a state with a valid epoch (see loadLockState)
+            $epoch = substr($state, strpos($state, ':') + 1);
             $this->lockRegistry[$path]['epoch'] = $epoch;
         }
         return $epoch;
     }
 
-    /**
-     * A data file of the database is about to be replaced or removed (compaction, the switch to shards, drop): new
-     * epoch, so every other process drops all its caches of the database (caller holds the exclusive lock)
-     */
-    /**
-     * Global field and spatial index files changed in memory during this lock session (a checkpoint per
-     * shard updates them): written once here, at the end of the session, at an epoch change or before the
-     * lock is upgraded, instead of once per shard (O(shards²) for an operation that checkpoints every
-     * shard). Not written when the session failed or the epoch changed since: a missing entry only means
-     * the shard is never skipped.
-     */
+
+
+
+
+
+
+
+
+
+
+
     private function flushPendingGlobals($dbname, $path, $ok = true)
     {
         $pending = $this->lockRegistry[$path]['globals'] ?? [];
@@ -2044,7 +2354,7 @@ final class LockManager
                 if ($e->getCode() === \noneDB::LOCK_FAILED) {
                     throw $e;
                 }
-                // never needed for correctness: a shard without a fitting entry is never skipped
+
             }
         }
     }
@@ -2055,20 +2365,20 @@ final class LockManager
         if (!isset($this->lockRegistry[$path]) || $this->lockRegistry[$path]['mode'] !== LOCK_EX) {
             throw new \LogicException("noneDB: new epoch of database '{$dbname}' without its exclusive lock");
         }
-        $this->flushPendingGlobals($dbname, $path); // under the epoch their entries belong to
-        // "m" beside an open header of the record's epoch is a pending transaction (STORAGE_FORMAT.md §4.2.1): the one
-        // this write has open, one its undo is taking back, one the recovery of this session found. Its header goes
-        // out with the new epoch, in the same write: "m" with a header of another epoch would be maintenance, and
-        // stay so when the process dies before the End write
+        $this->flushPendingGlobals($dbname, $path);
+
+
+
+
         $header = empty($this->lockRegistry[$path]['flags']['m']) ? null : $this->txnJournal->headerOf($path);
         $pending = $header !== null && $header['epoch'] === $this->registryEpoch($path);
         $epoch = $this->lockRegistry[$path]['epoch'] = bin2hex(random_bytes(4));
         $this->saveLockState($path, true, false, $pending ? \noneDB\Internal\Recovery\TxnJournal::headerBytes($header['id'], $epoch, $header['generation']) : '');
         unset($this->globalSkip[$path], $this->segWrites[$path]);
-        // What this process remembers of the data files no longer holds for the one being replaced: its epoch (the
-        // only thing that tells an entry of the old file from the new one, which may be as long and end in the same
-        // bytes; the checkpoint that would bring the new epoch may fail to be written), the checks made under it,
-        // its parsed lines. Not the sizes: noteWrite() drops the size of every file as it is written.
+
+
+
+
         $prefix = $this->layout->dbHome($dbname);
         foreach ([&$this->dataEpochs, &$this->secondaryChecked, &$this->tailCache] as &$cache) {
             foreach (array_keys($cache) as $key) {
@@ -2080,61 +2390,61 @@ final class LockManager
         unset($cache);
     }
 
-    /**
-     * Run a read operation: shared lock while the database exists, no lock (and no files created)
-     * when it doesn't (withLock's missing-database path). Buffered records are flushed first.
-     */
+
+
+
+
     public function withReadLock($dbname, callable $fn)
     {
         return $this->withLock($dbname, false, $fn, 'read');
     }
 
-    /**
-     * Inside a lock session of the database: true when its write buffer may hold records. The state record says so
-     * (flag b: set before a buffer gets records, cleared after they are flushed; the session that replaces a lost
-     * record sets it from the buffer's files, prepareDb()). A record that is still new or damaged here belongs to a
-     * session that writes nothing (checkIntegrity()): it says nothing, and the buffer looks at its files. False
-     * without a session. A caller inside a session asks this before it asks the buffer: the usual operation then
-     * never touches the buffer service.
-     */
+
+
+
+
+
+
+
+
     public function bufferFlagged($dbname)
     {
         $entry = $this->lockRegistry[$this->lockPaths[$dbname] ?? ''] ?? null;
         return $entry !== null && ($entry['epoch'] === null || !empty($entry['flags']['b']));
     }
-    // ==========================================
-    // DATABASE LOCKING AND STATE
-    // ==========================================
-    //
-    // Every database has a lock file {locator}.ndb4/LOCK. Besides being the flock target it holds a small
-    // state record (docs/STORAGE_FORMAT.md §4.2). It is read on every lock acquisition anyway, so the
-    // checks below cost no extra I/O:
-    //
-    //   "{generation}:{epoch}[ b][ c][ d][ m][ g=N>X][ j=main,s0,s3 | J]"   space padded to LOCK_STATE_SIZE bytes
-    //
-    //   generation  bumped by the first file write of a write session (sessions that write nothing keep
-    //               it). A value other than the one this process last saw means another process changed
-    //               the database: its caches are checked again (key indexes: only the new data).
-    //   epoch       8 hex digits, new before a file a process may have cached is replaced or removed
-    //               (compaction, generation switch, drop, maintenance) and for a new lock record: another
-    //               epoch drops every cache of the database and makes the process read the store again.
-    //   b           the write buffer may hold records; they are flushed before the next read or write.
-    //   c / d       creation / drop in progress (completed or undone by the next exclusive session).
-    //   m           maintenance in progress: MAINTENANCE_IN_PROGRESS.
-    //   g=N>X       generation switch from N to X in progress: recovered before any data is returned.
-    //   j=... / J   journal: shard counters of these segments (J: all) may lag behind the data because a
-    //               writer died; the next lock holder recounts them. Key, field and spatial indexes need
-    //               none: they replay the data after their checkpoint.
-    //
-    // The record is overwritten in place with a fixed size (one small write: no truncate, no rename).
-    // Lock files are never deleted (dropDB keeps them), and their handles stay open between operations.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
     public const LOCK_STATE_SIZE = 128;
     public const LOCK_HANDLE_LIMIT = 64;
-    /** Exception code (internal): an exclusive lock was needed while a snapshot holds several shared ones */
+
     public const SNAPSHOT_RETRY = 3303;
-    public const DB_GONE = 3399;      // internal: the database directory vanished under a kept path
-    public const DB_ABSENT = 3398;    // internal: found absent without the missing-database path
+    public const DB_GONE = 3399;
+    public const DB_ABSENT = 3398;
 }
 }
 namespace noneDB\Internal\Concurrency {
@@ -2143,14 +2453,14 @@ use function array_values, basename, count, dirname, implode, ksort, microtime, 
 
 use const SORT_STRING;
 
-/**
- * @internal
- */
+
+
+
 final class Snapshot
 {
-    /** @var \noneDB\Internal\Core\Kernel */
+
     private $k;
-    /** @var \noneDB\Internal\Cache\Runtime */
+
     private $rt;
 
     private $lockRetryDelay;
@@ -2170,10 +2480,10 @@ final class Snapshot
         unset($this->cache, $this->checkpoints, $this->layout, $this->locks, $this->recovery, $this->segments);
     }
 
-    /**
-     * Bind what this service uses: the instance's values and the process-wide ones by reference, the
-     * other services by handle (Kernel calls it once every service exists)
-     */
+
+
+
+
     public function bind(): void
     {
         $this->lockRetryDelay = &$this->k->lockRetryDelay;
@@ -2181,17 +2491,17 @@ final class Snapshot
         $this->multiLock = &$this->rt->multiLock;
     }
 
-    /**
-     * A handle to another service, bound on first use
-     */
+
+
+
     public function __get(string $name)
     {
         return $this->$name = $this->k->$name;
     }
 
-    /**
-     * Drop the handles to the kernel and the other services (the instance is gone)
-     */
+
+
+
     public function unbind(): void
     {
         $this->cache = null;
@@ -2205,12 +2515,12 @@ final class Snapshot
     }
 
 
-    /**
-     * Run $fn with shared locks on several databases at once (joins): every read sees the same
-     * state of all of them. Locks are taken in one canonical order (by lock file path), so two snapshots
-     * never wait for each other in a circle, and no exclusive lock is ever waited for while several are
-     * held: work that needs one (recovery, an index repair) is done for each database alone first.
-     */
+
+
+
+
+
+
     public function withSnapshot(array $dbnames, callable $fn)
     {
         $names = [];
@@ -2228,9 +2538,9 @@ final class Snapshot
         $started = microtime(true);
         while (true) {
             foreach ($names as $name) {
-                // Alone: recovery, buffer flush and key index repairs happen here, not under the snapshot
+
                 $this->locks->withReadLock($name, function () use ($name) {
-                    $done = false; // a segment was read: the cache may drop what it loaded before the next one
+                    $done = false;
                     foreach ($this->segments->listSegments($name) as $segment) {
                         if ($done) {
                             $this->cache->evictBetweenSegments();
@@ -2281,19 +2591,19 @@ strtolower, substr, trigger_error, trim;
 use const DIRECTORY_SEPARATOR;
 use const E_USER_NOTICE, LOCK_UN, NAN, PHP_OS_FAMILY, PHP_SAPI;
 
-/**
- * @internal
- */
+
+
+
 final class Configuration
 {
-    /** The settings (docs/CONFIGURATION.md "Settings"), in the order the documentation lists them */
+
     public const SETTINGS = ['secretKey', 'dbDir', 'autoCreateDB', 'shardingEnabled', 'shardSize', 'autoCompactThreshold', 'lockTimeout',
-        'lockRetryDelay', 'bufferEnabled', 'fieldIndexEnabled', 'spatialIndexEnabled', 'durability', 'cacheMemoryLimit', 'filePermissions',
+        'lockRetryDelay', 'writerPriority', 'bufferEnabled', 'fieldIndexEnabled', 'spatialIndexEnabled', 'durability', 'cacheMemoryLimit', 'filePermissions',
         'directoryPermissions'];
 
-    /** @var \noneDB\Internal\Core\Kernel */
+
     private $k;
-    /** @var \noneDB\Internal\Cache\Runtime */
+
     private $rt;
 
     private $autoCreateDB;
@@ -2312,6 +2622,7 @@ final class Configuration
     private $shardSize;
     private $shardingEnabled;
     private $spatialIndexEnabled;
+    private $writerPriority;
     private $cacheMemoryLimit;
     private $configData;
     private $configFileDir;
@@ -2328,10 +2639,10 @@ final class Configuration
         $this->rt = $k->rt;
     }
 
-    /**
-     * Bind what this service uses: the instance's values and the process-wide ones by reference, the
-     * other services by handle (Kernel calls it once every service exists)
-     */
+
+
+
+
     public function bind(): void
     {
         $this->autoCreateDB = &$this->k->autoCreateDB;
@@ -2350,6 +2661,7 @@ final class Configuration
         $this->shardSize = &$this->k->shardSize;
         $this->shardingEnabled = &$this->k->shardingEnabled;
         $this->spatialIndexEnabled = &$this->k->spatialIndexEnabled;
+        $this->writerPriority = &$this->k->writerPriority;
         $this->cacheMemoryLimit = &$this->rt->cacheMemoryLimit;
         $this->configData = &$this->rt->configData;
         $this->configFileDir = &$this->rt->configFileDir;
@@ -2361,9 +2673,9 @@ final class Configuration
         $this->shutdownCleanupRegistered = &$this->rt->shutdownCleanupRegistered;
     }
 
-    /**
-     * Drop the handles to the kernel and the other services (the instance is gone)
-     */
+
+
+
     public function unbind(): void
     {
         $this->k = null;
@@ -2371,12 +2683,12 @@ final class Configuration
     }
 
 
-    /**
-     * Load the configuration of the instance (Kernel::__construct, after the caches are linked)
-     * @param array|null $config Optional config array; merged over the .nonedb file when one exists
-     * @throws \RuntimeException If no configuration can be found outside dev mode
-     * @throws \InvalidArgumentException If secretKey is missing, empty, not a string or a placeholder
-     */
+
+
+
+
+
+
     public function initialize($config = null)
     {
         $this->loadConfig($config);
@@ -2390,15 +2702,15 @@ final class Configuration
         }
     }
 
-    /**
-     * Shutdown: a fatal error (memory_limit, max_execution_time) or exit() inside an operation skips
-     * its finally blocks, so its locks would stay registered and later shutdown code would continue the
-     * half-done session. Release them and drop every cache instead: the next operation takes the lock
-     * again and recovers from the files like after a crash.
-     */
+
+
+
+
+
+
     private static function releaseInterruptedSessions()
     {
-        // (a transaction holds no database lock while it still waits for its first one, or for the store's)
+
         if (empty(\noneDB\Internal\Cache\Runtime::get()->lockRegistry) && \noneDB\Internal\Cache\Runtime::get()->txn === null) {
             return;
         }
@@ -2407,8 +2719,8 @@ final class Configuration
             @fclose($entry['fp']);
         }
         \noneDB\Internal\Cache\Runtime::get()->lockRegistry = [];
-        // A transaction it was inside is over, as for a killed process: what it wrote is undone by the next session
-        // of each database (the journal in its lock file), also one of this very shutdown (a buffer that is flushed)
+
+
         \noneDB\Internal\Cache\Runtime::get()->txn = null;
         foreach (\noneDB\Internal\Cache\Runtime::get()->storeLocks as $held) {
             @flock($held['fp'], LOCK_UN);
@@ -2418,10 +2730,10 @@ final class Configuration
         \noneDB\Internal\Cache\CacheManager::clearStaticCache();
     }
 
-    /**
-     * Never expose the secret in debug output
-     * @return array
-     */
+
+
+
+
     public function debugInfo()
     {
         return [
@@ -2447,7 +2759,7 @@ final class Configuration
 
     public function destroyed()
     {
-        // Anything still dirty belongs to a lock we no longer hold; it was flushed on release.
+
         unset($this->secretKeys[spl_object_id($this->k)]);
     }
 
@@ -2463,26 +2775,26 @@ final class Configuration
         $this->keyFingerprint = null;
     }
 
-    /**
-     * Load configuration.
-     *
-     * The .nonedb file is searched in: the entry script's directory, noneDB.php's directory,
-     * the Composer project root (when installed under vendor/) and the current working directory.
-     * A config array passed to the constructor is merged over the file (file is optional when the
-     * array already contains secretKey and dbDir).
-     *
-     * @param array|null $config Optional config array
-     * @throws \RuntimeException If config is missing and not in dev mode
-     */
+
+
+
+
+
+
+
+
+
+
+
     private function loadConfig($config = null)
     {
         $arrayConfig = is_array($config) ? $config : [];
-        // A secretKey given in the array is used (and validated) as given, also null/false/'':
-        // never replaced by the file's key or the dev mode key
+
+
         $keyGiven = array_key_exists('secretKey', $arrayConfig);
         $arrayIsComplete = $keyGiven && isset($arrayConfig['dbDir']);
 
-        // Load (and cache) the file config once per process
+
         if (!$this->configLoaded) {
             $this->configData = null;
             $this->configFilePath = null;
@@ -2515,7 +2827,7 @@ final class Configuration
             self::checkNames($this->configData, self::SETTINGS, 'setting', " in {$this->configFilePath}");
             $fileConfig = $this->configData;
             if (isset($arrayConfig['dbDir'])) {
-                unset($fileConfig['dbDir']); // overridden below; no need to resolve the file's one
+                unset($fileConfig['dbDir']);
             }
             $this->applyConfig($fileConfig, $this->configFileDir);
         }
@@ -2534,7 +2846,7 @@ final class Configuration
                 $this->dbDir = $projectRoot . '/db/';
             }
             if (!$keyGiven) {
-                // Deterministic: a development database stays readable from one run to the next
+
                 $this->setSecretKey('nonedb_dev_mode_key_' . md5(__DIR__));
             }
             if (PHP_SAPI !== 'cli' && !$this->devModeNoticeShown) {
@@ -2552,10 +2864,10 @@ final class Configuration
         );
     }
 
-    /**
-     * Candidate config file locations, in priority order
-     * @return array
-     */
+
+
+
+
     private static function configSearchPaths(): array
     {
         $dirs = [self::scriptDir(), __DIR__];
@@ -2584,14 +2896,14 @@ final class Configuration
         return null;
     }
 
-    /**
-     * Absolute directory of the entry script (falls back to the working directory)
-     */
+
+
+
     private static function scriptDir(): string
     {
         $script = $_SERVER['SCRIPT_FILENAME'] ?? '';
         $cwd = getcwd();
-        // A relative SCRIPT_FILENAME depends on the working directory: both are part of the memo key
+
         $memoKey = $script . "\0" . $cwd;
         if (isset(\noneDB\Internal\Cache\Runtime::get()->scriptDirs[$memoKey])) {
             return \noneDB\Internal\Cache\Runtime::get()->scriptDirs[$memoKey];
@@ -2617,9 +2929,9 @@ final class Configuration
         return \noneDB\Internal\Cache\Runtime::get()->scriptDirs[$memoKey] = $dir;
     }
 
-    /**
-     * Project root: the directory that contains vendor/ when installed with Composer, else noneDB.php's directory
-     */
+
+
+
     private static function projectRoot(): string
     {
         $dir = str_replace('\\', '/', __DIR__);
@@ -2642,11 +2954,11 @@ final class Configuration
         return $path !== '' && ($path[0] === '/' || $path[0] === '\\' || preg_match('/^[A-Za-z]:[\\\\\/]/', $path) === 1);
     }
 
-    /**
-     * Apply configuration values to instance properties
-     * @param array $config Configuration array
-     * @param string|null $baseDir Directory that relative dbDir values resolve against (null: the entry script's)
-     */
+
+
+
+
+
     private function applyConfig(array $config, ?string $baseDir)
     {
         if (array_key_exists('secretKey', $config)) {
@@ -2662,7 +2974,7 @@ final class Configuration
             $this->autoCreateDB = self::configBool('autoCreateDB', $config['autoCreateDB']);
         }
 
-        // Sharding settings
+
         if (array_key_exists('shardingEnabled', $config)) {
             $this->shardingEnabled = self::configBool('shardingEnabled', $config['shardingEnabled']);
         }
@@ -2674,7 +2986,7 @@ final class Configuration
             $this->shardSize = $shardSize;
         }
 
-        // Compaction settings
+
         if (array_key_exists('autoCompactThreshold', $config)) {
             $threshold = self::configNumber($config['autoCompactThreshold'], false) ?? 0.0;
             if ($threshold <= 0) {
@@ -2683,9 +2995,9 @@ final class Configuration
             $this->autoCompactThreshold = $threshold;
         }
 
-        // Lock settings
+
         if (array_key_exists('lockTimeout', $config)) {
-            // Seconds, fractions allowed (0.5 used to become 0 = wait forever)
+
             $timeout = $config['lockTimeout'];
             if (!is_int($timeout) && !is_float($timeout) && !(is_string($timeout) && is_numeric($timeout))) {
                 $timeout = null;
@@ -2703,13 +3015,16 @@ final class Configuration
             }
             $this->lockRetryDelay = $delay;
         }
+        if (array_key_exists('writerPriority', $config)) {
+            $this->writerPriority = self::configBool('writerPriority', $config['writerPriority']);
+        }
 
-        // Write buffer
+
         if (array_key_exists('bufferEnabled', $config)) {
             $this->bufferEnabled = self::configBool('bufferEnabled', $config['bufferEnabled']);
         }
 
-        // Use indexes for queries (indexes are always kept up to date)
+
         if (array_key_exists('fieldIndexEnabled', $config)) {
             $this->fieldIndexEnabled = self::configBool('fieldIndexEnabled', $config['fieldIndexEnabled']);
         }
@@ -2737,12 +3052,12 @@ final class Configuration
         }
     }
 
-    /**
-     * The 'durability' setting: 'performance' or 'durable' (true). Durable mode is never downgraded: where
-     * the platform can't provide it, the instance is not created (docs/DURABILITY.md §1).
-     * @throws \InvalidArgumentException a value other than the two modes
-     * @throws \RuntimeException UNSUPPORTED_DURABILITY
-     */
+
+
+
+
+
+
     public static function durabilityMode($value): bool
     {
         self::durabilityValue($value);
@@ -2753,10 +3068,10 @@ final class Configuration
         return $value === 'durable';
     }
 
-    /**
-     * A durability value: 'performance' or 'durable', whatever the platform
-     * @throws \InvalidArgumentException
-     */
+
+
+
+
     public static function durabilityValue($value): void
     {
         if ($value !== 'performance' && $value !== 'durable') {
@@ -2764,19 +3079,19 @@ final class Configuration
         }
     }
 
-    /** The platform durable mode is checked against */
+
     public static function osFamily(): string
     {
         return PHP_OS_FAMILY;
     }
 
-    /** Durable mode is supported on Linux only (docs/DURABILITY.md §1) */
+
     public static function durableSupported(): bool
     {
         return self::osFamily() === 'Linux';
     }
 
-    /** Why durable mode is not available on a platform ('' where it is) */
+
     public static function platformNote(string $os): string
     {
         switch ($os) {
@@ -2790,11 +3105,11 @@ final class Configuration
         return 'only Linux is supported for durable mode.';
     }
 
-    /**
-     * A numeric setting: an int, a finite float or a numeric string (an integer when $integer); anything
-     * else (booleans, arrays, "10abc", NAN) is null, and the caller rejects it
-     * @return int|float|null
-     */
+
+
+
+
+
     private static function configNumber($value, bool $integer)
     {
         if (is_string($value) && is_numeric(trim($value))) {
@@ -2809,13 +3124,13 @@ final class Configuration
         return null;
     }
 
-    /**
-     * Every key of $given must be one of $known (settings, or a method's options): an unknown one is an error that
-     * names it, suggests the known name that differs only in letter case or by up to two letters, and lists them
-     * @param string $noun 'setting' or 'option'
-     * @param string $where Where they come from: " in {file}", " of {method}()"
-     * @throws \InvalidArgumentException
-     */
+
+
+
+
+
+
+
     public static function checkNames(array $given, array $known, string $noun, string $where = ''): void
     {
         foreach (array_keys($given) as $name) {
@@ -2837,10 +3152,10 @@ final class Configuration
         }
     }
 
-    /**
-     * An option that is true or false (an option is given in PHP: a boolean, nothing else)
-     * @throws \InvalidArgumentException
-     */
+
+
+
+
     public static function optionBool(string $name, $value): bool
     {
         if (!is_bool($value)) {
@@ -2849,11 +3164,11 @@ final class Configuration
         return $value;
     }
 
-    /**
-     * A boolean setting: true/false, 1/0, "1"/"0", "true"/"false" (any case). Anything else is an error,
-     * so that a string like "false" or "no" never means true.
-     * @throws \InvalidArgumentException
-     */
+
+
+
+
+
     private static function configBool(string $name, $value): bool
     {
         if (is_bool($value)) {
@@ -2874,11 +3189,11 @@ final class Configuration
         throw new \InvalidArgumentException("noneDB: '{$name}' must be true or false");
     }
 
-    /**
-     * Permission bits of a setting: an integer or an octal string ('0640'); the owner must have $owner (read and
-     * write, and search for directories), and the world no write access
-     * @throws \InvalidArgumentException
-     */
+
+
+
+
+
     private static function permissions(string $name, $value, int $owner): int
     {
         $mode = is_int($value) ? $value : (is_string($value) && preg_match('/^0?[0-7]{3}$/D', $value) === 1 ? (int)octdec($value) : -1);
@@ -2889,11 +3204,11 @@ final class Configuration
         return $mode;
     }
 
-    /**
-     * Resolve a configured dbDir to its canonical absolute path ending with a slash (STORAGE_FORMAT.md §3).
-     * Relative paths (with or without a leading ./) are relative to the config file's directory
-     * (file config) or to the entry script's directory (array config).
-     */
+
+
+
+
+
     private function resolveDbDir(string $dbDir, ?string $baseDir): string
     {
         if (!self::isAbsolutePath($dbDir)) {
@@ -2904,10 +3219,10 @@ final class Configuration
         return rtrim(self::canonicalPath($dbDir), '/\\') . '/';
     }
 
-    /**
-     * A path with its links and its "." and ".." resolved: the nearest existing part by realpath(), the parts
-     * after it (that don't exist yet) by their names
-     */
+
+
+
+
     public static function canonicalPath(string $path): string
     {
         $missing = [];
@@ -2929,10 +3244,10 @@ final class Configuration
         return $resolved === '' ? DIRECTORY_SEPARATOR : $resolved;
     }
 
-    /**
-     * Reject missing, empty, non-string and placeholder secret keys
-     * @throws \InvalidArgumentException
-     */
+
+
+
+
     private function validateSecretKey()
     {
         $key = $this->getSecretKey();
@@ -2954,29 +3269,29 @@ final class Configuration
         }
     }
 
-    /**
-     * Check if config file exists
-     * @return bool
-     */
+
+
+
+
     public static function configExists(): bool
     {
         return self::findConfigFile() !== null;
     }
 
-    /**
-     * Get the config file template path
-     * @return string|null
-     */
+
+
+
+
     public static function getConfigTemplate(): ?string
     {
         $templatePath = __DIR__ . '/.nonedb.example';
         return file_exists($templatePath) ? $templatePath : null;
     }
 
-    /**
-     * Clear config cache (useful for testing)
-     * @return void
-     */
+
+
+
+
     public static function clearConfigCache(): void
     {
         \noneDB\Internal\Cache\Runtime::get()->configLoaded = false;
@@ -2985,21 +3300,21 @@ final class Configuration
         \noneDB\Internal\Cache\Runtime::get()->configFileDir = null;
     }
 
-    /**
-     * True when development mode is enabled (NONEDB_DEV_MODE constant or environment variable)
-     * @return bool
-     */
+
+
+
+
     public static function isDevMode(): bool
     {
         return self::isDevModeEnabled();
     }
 
-    /**
-     * Set development mode programmatically
-     * Useful for testing or when env vars are not available
-     * @param bool $enabled
-     * @return void
-     */
+
+
+
+
+
+
     public static function setDevMode(bool $enabled): void
     {
         if ($enabled && !defined('NONEDB_DEV_MODE')) {
@@ -3020,14 +3335,14 @@ is_string;
 
 use const JSON_PRESERVE_ZERO_FRACTION;
 
-/**
- * @internal
- */
+
+
+
 final class Crud
 {
-    /** @var \noneDB\Internal\Core\Kernel */
+
     private $k;
-    /** @var \noneDB\Internal\Cache\Runtime */
+
     private $rt;
 
     private $autoCreateDB;
@@ -3051,10 +3366,10 @@ final class Crud
         unset($this->buffer, $this->findFilter, $this->io, $this->layout, $this->locks, $this->rules, $this->scope, $this->segments, $this->transaction, $this->writer);
     }
 
-    /**
-     * Bind what this service uses: the instance's values and the process-wide ones by reference, the
-     * other services by handle (Kernel calls it once every service exists)
-     */
+
+
+
+
     public function bind(): void
     {
         $this->autoCreateDB = &$this->k->autoCreateDB;
@@ -3062,17 +3377,17 @@ final class Crud
         $this->txn = &$this->rt->txn;
     }
 
-    /**
-     * A handle to another service, bound on first use
-     */
+
+
+
     public function __get(string $name)
     {
         return $this->$name = $this->k->$name;
     }
 
-    /**
-     * Drop the handles to the kernel and the other services (the instance is gone)
-     */
+
+
+
     public function unbind(): void
     {
         $this->buffer = null;
@@ -3089,13 +3404,13 @@ final class Crud
         $this->rt = null;
     }
 
-    /**
-     * The records matching the filters, in key order (a "key" filter: in its order)
-     * @param string $dbname
-     * @param mixed $filters 0/null/[] for all records, or an array of field => value (strict ===);
-     *                       a "key" entry selects by record key (int or list of ints)
-     * @return array|false False when the database doesn't exist and autoCreateDB is off, or for invalid filters
-     */
+
+
+
+
+
+
+
     public function find($dbname, $filters = 0)
     {
         $dbname = $this->layout->normalizeDbName($dbname);
@@ -3113,16 +3428,16 @@ final class Crud
     public function findUnlocked($dbname, array $filters)
     {
         if (!$this->segments->dbExists($dbname)) {
-            // Reads never create databases
+
             return $this->autoCreateDB ? [] : false;
         }
         return array_values($this->findFilter->selectRecords($dbname, $filters));
     }
 
-    /**
-     * Check if a non-empty array is a list of records: sequential 0..n-1 keys, every element an array
-     * @return bool
-     */
+
+
+
+
     private function isRecordList(array $data)
     {
         $i = 0;
@@ -3134,12 +3449,12 @@ final class Crud
         return true;
     }
 
-    /**
-     * Validate insert data
-     * @param bool $keep Give the encoding of every record too, as a record is stored (FileIO::encodeRecord()): the
-     *                   write buffer takes its lines from it
-     * @return array [items, error|null, encodings|null]
-     */
+
+
+
+
+
+
     private function validateInsertData($data, bool $keep = false)
     {
         if (!is_array($data)) {
@@ -3151,7 +3466,7 @@ final class Crud
         $keys = array_keys($data);
         $looksLikeList = is_int($keys[0]) && is_array($data[$keys[0]]);
         if (!$looksLikeList) {
-            return $this->validItems([$data], $keep); // one record: its encoding takes care of the floats itself
+            return $this->validItems([$data], $keep);
         }
         if (!$this->isRecordList($data)) {
             return [[], "insert data must be either one record or a list of records", null];
@@ -3162,9 +3477,9 @@ final class Crud
         });
     }
 
-    /**
-     * @return array [items, error|null, encodings|null] (validateInsertData())
-     */
+
+
+
     private function validItems(array $items, bool $keep): array
     {
         $encodings = $keep ? [] : null;
@@ -3183,17 +3498,17 @@ final class Crud
         return [$items, null, $encodings];
     }
 
-    /**
-     * Insert one record or a list of records: each gets the next key
-     * @param string $dbname
-     * @param array $data One record, or a list of records
-     * @return array ['n' => inserted count, 'keys' => their keys, ascending] (written through the write buffer: ['n'
-     *               => inserted count], the keys are given at the flush) or ['n' => 0, 'error' => message]
-     */
+
+
+
+
+
+
+
     public function insert($dbname, $data)
     {
         if ($this->txn !== null && !$this->txn['in']) {
-            // Inside a transaction: an answer with an error is thrown, and a failure ends the transaction
+
             return $this->transaction->write($dbname, function () use ($dbname, $data) {
                 return $this->insert($dbname, $data);
             });
@@ -3204,8 +3519,8 @@ final class Crud
             return array("n" => 0, "error" => $error);
         }
         return $this->refusable($dbname, function () use ($dbname, $items, $encodings) {
-            // A unique rule needs the records in the data (the buffer holds no index): they are written directly;
-            // so are the records of a transaction, which commits them with its other writes
+
+
             if ($encodings !== null) {
                 $ruled = $this->segments->has($dbname, Segments::RULES);
                 if (!$ruled || $this->rules->rulesOf($dbname)['unique'] === []) {
@@ -3222,12 +3537,12 @@ final class Crud
         }, 'insert');
     }
 
-    /**
-     * Delete the records matching the filters
-     * @param string $dbname
-     * @param array $data Filters (same rules as find); [] deletes every record
-     * @return array ['n' => deleted count]
-     */
+
+
+
+
+
+
     public function delete($dbname, $data)
     {
         if ($this->txn !== null && !$this->txn['in']) {
@@ -3239,7 +3554,7 @@ final class Crud
         if (!is_array($data)) {
             return array("n" => 0, "error" => "Please check your delete parameters");
         }
-        Matcher::checkFilter($data); // an invalid operator throws before the lock
+        Matcher::checkFilter($data);
         return $this->locks->withLock($dbname, true, function () use ($dbname, $data) {
             return $this->deleteUnlocked($dbname, $data);
         }, 'delete');
@@ -3260,15 +3575,15 @@ final class Crud
         return array("n" => $deleted);
     }
 
-    /**
-     * Change the records matching a filter with update operators (docs/API.md "update()"); with
-     * ['upsert' => true] insert one record when nothing matches
-     * @param string $dbname
-     * @param array $data [filter, operators]
-     * @param array $options ['upsert' => bool]
-     * @return array ['n' => matching records] (+ 'upserted' => the new record's key) or ['n' => 0, 'error' => message]
-     * @throws \InvalidArgumentException for an invalid filter or option
-     */
+
+
+
+
+
+
+
+
+
     public function update($dbname, $data, $options = [])
     {
         if ($this->txn !== null && !$this->txn['in']) {
@@ -3287,10 +3602,10 @@ final class Crud
         }, 'update');
     }
 
-    /**
-     * Add an amount to a field of the records matching a filter (decrement: subtract it): update() with "inc"
-     * @return array As update()
-     */
+
+
+
+
     public function increment($dbname, $filter, $field, $by, bool $decrement)
     {
         if ($this->txn !== null && !$this->txn['in']) {
@@ -3304,10 +3619,10 @@ final class Crud
         return $this->update($dbname, [$filter, ['inc' => [$field => $decrement ? UpdateOps::negated($by) : $by]]]);
     }
 
-    /**
-     * The upsert option of a write's options
-     * @throws \InvalidArgumentException
-     */
+
+
+
+
     public function upsertOption($options, string $method): bool
     {
         if ($options === []) {
@@ -3320,11 +3635,11 @@ final class Crud
         return isset($options['upsert']) ? Configuration::optionBool('upsert', $options['upsert']) : false;
     }
 
-    /**
-     * Why update data can't be applied, or null: [filter (an array), operators] with valid operators; with upsert
-     * the filter must not name "key"
-     * @throws \InvalidArgumentException for an invalid filter (before any lock)
-     */
+
+
+
+
+
     public function updateError($data, bool $upsert, &$set = null)
     {
         $set = null;
@@ -3344,9 +3659,9 @@ final class Crud
         return $error;
     }
 
-    /**
-     * Why update operators can't be applied (UpdateOps::check(), a value JSON can't encode), or null
-     */
+
+
+
     public function opsError($ops, bool $upsert)
     {
         $error = UpdateOps::check($ops, $upsert);
@@ -3356,9 +3671,9 @@ final class Crud
         return $error;
     }
 
-    /**
-     * @param array|null|false $set The fields of the spec as UpdateOps::plainSet() gives them (false: not asked yet)
-     */
+
+
+
     private function updateUnlocked($dbname, array $filter, array $ops, bool $upsert, $set = false)
     {
         if ($this->locks->bufferFlagged($dbname)) {
@@ -3376,13 +3691,13 @@ final class Crud
         return array("n" => 0, "upserted" => $this->insertOne($dbname, UpdateOps::upsertRecord([$filter], $ops)));
     }
 
-    /**
-     * Apply update operators to records of one segment as read ([key => record]): the facade's and the query
-     * builder's writes. Only the records that change are written. Caller holds the exclusive lock.
-     * @param array|null|false $set The fields of the spec as UpdateOps::plainSet() gives them (false: not asked yet)
-     * @return array [key => the record after the operators]
-     * @throws WriteRejected
-     */
+
+
+
+
+
+
+
     public function applyOps($dbname, $segment, array $records, array $ops, $set = false)
     {
         $after = [];
@@ -3394,7 +3709,7 @@ final class Crud
             if ($set === null) {
                 $new = UpdateOps::apply($record, $ops, "record {$key}");
             } else {
-                // One "set" of top-level fields (what UpdateOps::apply() does with it, without the call)
+
                 $new = array_replace($record, $set);
                 if (array_key_last($new) !== 'key' && array_key_exists('key', $new)) {
                     $own = $new['key'];
@@ -3413,11 +3728,11 @@ final class Crud
         return $after;
     }
 
-    /**
-     * Insert one record directly (never through the write buffer): an upsert. Caller holds the exclusive lock.
-     * @return int Its key
-     * @throws WriteRejected when the database doesn't exist and autoCreateDB is off
-     */
+
+
+
+
+
     public function insertOne($dbname, array $record)
     {
         $result = $this->writer->insertRecords($dbname, [$record]);
@@ -3427,14 +3742,14 @@ final class Crud
         return $result['keys'][0];
     }
 
-    /**
-     * Several writes of one database as one operation (docs/API.md "bulkWrite()"): every entry is checked first as
-     * its own call would be; then they run in order under one exclusive lock, the write buffer flushed once first and
-     * inserts written directly, each seeing the ones before it. A refusal or an exception undoes all of them.
-     * @param array $ops list of ['insert', $data] | ['update', $filter, $operators, $options = []] | ['delete', $filter]
-     * @return array ['results' => [the result of each entry]] or ['results' => [], 'error' => message, 'op' => index]
-     * @throws \InvalidArgumentException for an invalid filter or option
-     */
+
+
+
+
+
+
+
+
     public function bulkWrite($dbname, $ops)
     {
         if ($this->txn !== null && !$this->txn['in']) {
@@ -3500,20 +3815,20 @@ final class Crud
         });
     }
 
-    /**
-     * Run a write under the exclusive lock as one operation the data or the rules may refuse. A refusal
-     * (WriteRejected) undoes it; as the outermost write of the database it comes back as $refused + ['error' =>
-     * message] ($refused a callable: its result for the message), or (no $refused) as a RuntimeException
-     * WRITE_REJECTED. Inside another write of the database it propagates, so that write is undone as a whole.
-     * @param array|callable|null $refused
-     */
+
+
+
+
+
+
+
     public function refusable($dbname, callable $write, string $op, $refused = ['n' => 0])
     {
         try {
             return $this->locks->withLock($dbname, true, $write, $op);
         } catch (WriteRejected $e) {
             if ($this->scope->inWriteScope($dbname)) {
-                throw $e; // a write nested in one of this database: the outer one decides (its scope is still open)
+                throw $e;
             }
             if ($refused === null) {
                 throw new \RuntimeException('noneDB: ' . $e->getMessage(), \noneDB::WRITE_REJECTED, $e);
@@ -3531,22 +3846,22 @@ use function array_values, bin2hex, count, is_array, ksort, microtime, random_by
 
 use const LOCK_SH, SORT_STRING;
 
-/**
- * The coordinator of a transaction. It takes the exclusive lock of every database the caller named, in the order
- * of their lock paths, each as a write of that database whose appends are journaled (Recovery\TxnJournal), runs
- * the callback, and commits: nothing for a database that was only read, the End write of the one database that
- * was written, or, for several, the marker whose creation commits them all at once.
- *
- * The transaction belongs to the process (Runtime::$txn), not to an instance: every instance of the store reads
- * and writes inside it. While it is set, a session of a database it did not name is refused (LockManager::withLock()),
- * a write of records that fails makes it rollback-only (write()), and the calls of refuse() are refused.
- * @internal
- */
+
+
+
+
+
+
+
+
+
+
+
 final class Transaction
 {
-    /** @var \noneDB\Internal\Core\Kernel */
+
     private $k;
-    /** @var \noneDB\Internal\Cache\Runtime */
+
     private $rt;
 
     private $durable;
@@ -3567,10 +3882,10 @@ final class Transaction
         unset($this->buffer, $this->layout, $this->locks, $this->store, $this->sync, $this->txnJournal);
     }
 
-    /**
-     * Bind what this service uses: the instance's values and the process-wide ones by reference, the
-     * other services by handle (Kernel calls it once every service exists)
-     */
+
+
+
+
     public function bind(): void
     {
         $this->durable = &$this->k->durable;
@@ -3579,17 +3894,17 @@ final class Transaction
         $this->txn = &$this->rt->txn;
     }
 
-    /**
-     * A handle to another service, bound on first use
-     */
+
+
+
     public function __get(string $name)
     {
         return $this->$name = $this->k->$name;
     }
 
-    /**
-     * Drop the handles to the kernel and the other services (the instance is gone)
-     */
+
+
+
     public function unbind(): void
     {
         $this->buffer = null;
@@ -3602,17 +3917,17 @@ final class Transaction
         $this->rt = null;
     }
 
-    /**
-     * Run $fn($facade) with every database of $databases locked exclusively: what it writes to them is committed
-     * together or not at all, also when the process is killed. Returns what $fn returns.
-     * @throws \InvalidArgumentException for the list of names, before anything is locked or made
-     * @throws \LogicException inside a transaction, or while the process holds a database lock
-     * @throws \Throwable what $fn threw, or the first failure of a write inside it: everything was undone
-     */
+
+
+
+
+
+
+
     public function run(\noneDB $facade, array $databases, callable $fn)
     {
-        // One order for every process (the lock paths), so that two transactions never wait for each other in a
-        // circle, whatever order their callers named the databases in
+
+
         $locks = [];
         foreach ($databases as $name) {
             $name = $this->layout->normalizeDbName($name);
@@ -3627,30 +3942,30 @@ final class Transaction
         }
         $declared = array_values($locks);
         ksort($locks, SORT_STRING);
-        if (!empty($this->lockRegistry)) { // (a transaction holds the locks of its databases as long as it runs)
+        if (!empty($this->lockRegistry)) {
             throw new \LogicException("noneDB: transaction() can't be called inside a transaction, or while the process holds a database lock");
         }
-        // The store is made by its first use, as outside a transaction: before its lock is held shared (a shared
-        // hold can't make it)
+
+
         if (!$this->store->storeExists()) {
             $this->store->openStore(true);
         }
         $this->txn = [
             'id' => bin2hex(random_bytes(16)), 'locks' => $locks, 'dbs' => $declared, 'durable' => $this->durable,
-            // open, or committed: the one database that was written has its End write, or the marker of several exists
+
             'state' => 'open',
-            'failed' => null,   // the first failure of a write of records: the transaction can only be rolled back
-            'in' => false,      // inside a write of records (write())
-            'writers' => [],    // lock path => name of the databases it has a journal open in (TxnJournal::noteFile())
-            'ended' => [],      // lock path => true of those that got their End write after the marker
-            'syncs' => [], 'pending' => false, // of its databases, for the report (RollbackScope::finishOperation())
-            // one lockTimeout for all the locks together (0: as long as it takes)
+            'failed' => null,
+            'in' => false,
+            'writers' => [],
+            'ended' => [],
+            'syncs' => [], 'pending' => false,
+
             'deadline' => $this->lockTimeout > 0 ? microtime(true) + $this->lockTimeout : null,
         ];
         $thrown = null;
         $value = null;
         try {
-            // STORE.LOCK shared for the whole call: no key maintenance runs while a transaction does
+
             $value = $this->store->withStoreLock(LOCK_SH, function () use ($facade, $fn) {
                 return $this->enter(array_values($this->txn['locks']), 0, $facade, $fn);
             });
@@ -3661,7 +3976,7 @@ final class Transaction
             $this->txn = null;
         }
         if ($txn['ended'] !== [] && count($txn['ended']) === count($txn['writers'])) {
-            $this->txnJournal->removeMarker($txn['id']); // every database it committed has its End write
+            $this->txnJournal->removeMarker($txn['id']);
         }
         $this->report($txn, $thrown);
         if ($thrown !== null) {
@@ -3670,30 +3985,30 @@ final class Transaction
         return $value;
     }
 
-    /**
-     * Take the lock of the database at $i as a write of it, then of the next; with all of them held, run the
-     * callback and commit
-     */
+
+
+
+
     private function enter(array $names, int $i, \noneDB $facade, callable $fn)
     {
         if ($i === count($names)) {
             try {
                 $value = $fn($facade);
             } catch (\Throwable $e) {
-                throw $this->txn['failed'] ?? $e; // the first failure of a write is what the transaction throws
+                throw $this->txn['failed'] ?? $e;
             }
             if ($this->txn['failed'] !== null) {
-                throw $this->txn['failed']; // rollback only, whatever the callback did with the exception
+                throw $this->txn['failed'];
             }
             if (count($this->txn['writers']) > 1) {
-                // Several databases were written: the marker commits them together, and each then gets its End
-                // write as its write ends (RollbackScope::runWriteScope()). One database: its End write is the commit.
+
+
                 $this->txnJournal->commitTogether($this->txn['id'], $this->txn['writers']);
             }
             return $value;
         }
         return $this->locks->withLock($names[$i], true, function () use ($names, $i, $facade, $fn) {
-            // Buffered records were acknowledged: they are committed on their own, before the transaction's writes
+
             if ($this->locks->bufferFlagged($names[$i])) {
                 $this->buffer->flushPendingBuffers($names[$i]);
             }
@@ -3701,10 +4016,10 @@ final class Transaction
         }, 'transaction');
     }
 
-    /**
-     * getDurability()['lastOperation'] of a transaction: one operation of all its databases. One that wrote nothing
-     * leaves the report as it was.
-     */
+
+
+
+
     private function report(array $txn, ?\Throwable $thrown): void
     {
         if ($txn['writers'] === []) {
@@ -3713,20 +4028,20 @@ final class Transaction
         if ($thrown !== null && $thrown->getCode() === \noneDB::OUTCOME_UNKNOWN) {
             $outcome = 'unknown';
         } else {
-            // (an exception after the commit point is none of the commit: what was written stays)
+
             $outcome = $thrown === null || $txn['state'] === 'committed' ? 'committed' : 'rolled_back';
         }
         $this->sync->finishOperation('transaction', $txn['dbs'][0], $txn['syncs'], $outcome, $thrown === null ? null : $thrown->getMessage(), ['dbs' => $txn['dbs'], 'pendingRecovery' => $txn['pending']]);
     }
 
-    /**
-     * A write of records to $dbname inside a transaction (Crud, Ttl and the query builder call it at their
-     * entries): an answer with an error is thrown (WRITE_REJECTED, the message that "error" carries outside), and
-     * whatever the write throws makes the transaction rollback-only: its first failure is what transaction()
-     * throws in the end.
-     * @throws \LogicException before the write begins, and without ending the transaction: for a database that was
-     *                         not named (or of another store), and through an instance of another durability
-     */
+
+
+
+
+
+
+
+
     public function write($dbname, callable $write)
     {
         $dbname = $this->layout->normalizeDbName($dbname);
@@ -3755,17 +4070,17 @@ final class Transaction
         return $result;
     }
 
-    /** What a session of a database the transaction did not name is refused with (nothing was read or written) */
+
     public static function notNamed(string $dbname): \LogicException
     {
         return new \LogicException("noneDB: database '{$dbname}' was not named by the transaction (or belongs to another store)");
     }
 
-    /**
-     * A call that can't be part of a transaction (it replaces files, or changes what every write is checked
-     * against): refused inside one, and nothing changes
-     * @throws \LogicException
-     */
+
+
+
+
+
     public static function refuse(string $method): void
     {
         if (Runtime::get()->txn !== null) {
@@ -3782,14 +4097,14 @@ str_replace, strval;
 
 use const COUNT_RECURSIVE, SORT_STRING;
 
-/**
- * @internal
- */
+
+
+
 final class DatabaseOps
 {
-    /** @var \noneDB\Internal\Core\Kernel */
+
     private $k;
-    /** @var \noneDB\Internal\Cache\Runtime */
+
     private $rt;
 
     private $autoCreateDB;
@@ -3813,10 +4128,10 @@ final class DatabaseOps
         unset($this->buffer, $this->cache, $this->checkpoints, $this->layout, $this->locks, $this->scope, $this->segments, $this->shardMeta, $this->store);
     }
 
-    /**
-     * Bind what this service uses: the instance's values and the process-wide ones by reference, the
-     * other services by handle (Kernel calls it once every service exists)
-     */
+
+
+
+
     public function bind(): void
     {
         $this->autoCreateDB = &$this->k->autoCreateDB;
@@ -3825,17 +4140,17 @@ final class DatabaseOps
         $this->verifiedIndexes = &$this->k->verifiedIndexes;
     }
 
-    /**
-     * A handle to another service, bound on first use
-     */
+
+
+
     public function __get(string $name)
     {
         return $this->$name = $this->k->$name;
     }
 
-    /**
-     * Drop the handles to the kernel and the other services (the instance is gone)
-     */
+
+
+
     public function unbind(): void
     {
         $this->buffer = null;
@@ -3851,17 +4166,17 @@ final class DatabaseOps
         $this->rt = null;
     }
 
-    // ==========================================
-    // PUBLIC INDEX API
-    // ==========================================
 
-    /**
-     * Make the key indexes (.kix checkpoints) of a database again from its data files, then its field and
-     * spatial indexes where they changed.
-     * Normal operation never needs this; it is a recovery tool after files were copied or restored by hand.
-     * @param string $dbname
-     * @return array ['success' => bool, 'totalRecords' => int, 'time' => string]
-     */
+
+
+
+
+
+
+
+
+
+
     public function rebuildIndex($dbname)
     {
         $dbname = $this->layout->normalizeDbName($dbname);
@@ -3886,7 +4201,7 @@ final class DatabaseOps
         if ($this->segments->isSharded($dbname)) {
             $this->shardMeta->recountMeta($dbname);
         }
-        // After a manual restore the field and spatial indexes are as stale as the key index
+
         $this->checkpoints->rebuildSecondaryIndexes($dbname, $segments);
         return [
             'success' => true,
@@ -3895,11 +4210,11 @@ final class DatabaseOps
         ];
     }
 
-    /**
-     * Get index information for a database
-     * @param string $dbname
-     * @return array|null
-     */
+
+
+
+
+
     public function getIndexInfo($dbname)
     {
         $dbname = $this->layout->normalizeDbName($dbname);
@@ -3931,7 +4246,7 @@ final class DatabaseOps
         $sharded = $this->segments->isSharded($dbname);
         return [
             'exists' => true,
-            'version' => 1, // of the key-index checkpoint (docs/STORAGE_FORMAT.md §6.4)
+            'version' => 1,
             'created' => $created,
             'updated' => $updated,
             'totalRecords' => $total,
@@ -3940,13 +4255,13 @@ final class DatabaseOps
         ];
     }
 
-    /**
-     * True when the database exists. With autoCreateDB a missing database is created; without it nothing is
-     * created and the answer is false.
-     * @param string $dbname
-     * @return bool
-     * @throws \InvalidArgumentException for names with characters outside [A-Za-z0-9' -]
-     */
+
+
+
+
+
+
+
     public function checkDB($dbname = null)
     {
         if ($dbname === null || $dbname === '' || $dbname === false) {
@@ -3954,7 +4269,7 @@ final class DatabaseOps
         }
         $dbname = $this->layout->normalizeDbName($dbname);
         if (!$this->autoCreateDB) {
-            // Only a check: a database that doesn't exist creates nothing (no directory, no lock file)
+
             return $this->locks->withReadLock($dbname, function () use ($dbname) {
                 return $this->segments->dbExists($dbname);
             });
@@ -3964,11 +4279,11 @@ final class DatabaseOps
         }, 'checkDB');
     }
 
-    /**
-     * Create a database (STORAGE_FORMAT.md §8.1)
-     * @param string $dbname
-     * @return bool True if created, false if it already existed
-     */
+
+
+
+
+
     public function createDB($dbname)
     {
         $dbname = $this->layout->normalizeDbName($dbname);
@@ -3977,11 +4292,11 @@ final class DatabaseOps
         }, 'createDB');
     }
 
-    /**
-     * Create a database (STORAGE_FORMAT.md §8.1): generation 1 with an empty main segment and its first
-     * checkpoint, then CURRENT, then FORMAT. Caller holds the database lock exclusively (and STORE.LOCK
-     * shared: a database that doesn't exist is only locked through the missing-database path).
-     */
+
+
+
+
+
     public function createDBUnlocked($dbname)
     {
         if ($this->segments->dbExists($dbname)) {
@@ -3998,15 +4313,15 @@ final class DatabaseOps
         return true;
     }
 
-    /**
-     * Delete a database (STORAGE_FORMAT.md §8.2): every file but its lock file
-     * @param string $dbname
-     * @return array ['success' => bool, 'files' => int deleted file count]
-     */
+
+
+
+
+
     public function dropDB($dbname)
     {
         $dbname = $this->layout->normalizeDbName($dbname);
-        // Reads of a missing database create nothing: only an existing one is locked exclusively
+
         if (!$this->locks->withLock($dbname, false, function () use ($dbname) {
             return $this->segments->dbExists($dbname);
         })) {
@@ -4026,10 +4341,10 @@ final class DatabaseOps
         }, 'dropDB');
     }
 
-    /**
-     * Name, creation time and total size of a database (all shards included)
-     * @return array|false
-     */
+
+
+
+
     private function getDBInfo($dbname)
     {
         return $this->locks->withLock($dbname, false, function () use ($dbname) {
@@ -4042,7 +4357,7 @@ final class DatabaseOps
                 $size += (int)@filesize($file);
             }
             $info = array("name" => $dbname, "createdTime" => $format['createdAt'], "size" => $this->fileSizeConvert($size));
-            // Shard files found without a shards.json entry are kept aside (see setOrphanShardsAside)
+
             $orphans = array_map('basename', $this->segments->listFilesWithPrefix($this->layout->genDir($dbname) . 'segments/', '/\.orphan\.\d+$/'));
             if (!empty($orphans)) {
                 $info['orphanFiles'] = $orphans;
@@ -4050,11 +4365,11 @@ final class DatabaseOps
             return $info;
         });
     }
-    /**
-     * Convert bytes to human readable format
-     * @param float $bytes
-     * @return string
-     */
+
+
+
+
+
     private function fileSizeConvert($bytes)
     {
         $bytes = floatval($bytes);
@@ -4076,29 +4391,29 @@ final class DatabaseOps
         return $result;
     }
 
-    /**
-     * The databases of this key: names (false), names with information (true), or one database's information
-     * (its name; false when it doesn't exist)
-     */
+
+
+
+
     public function getDBs($info = false)
     {
-        // Handle three cases: false (names only), true (with metadata), string (specific db)
+
         $withMetadata = false;
         $specificDb = null;
 
         if (is_bool($info)) {
             $withMetadata = $info;
         } else {
-            $specificDb = $this->layout->normalizeDbName($info); // reading information never creates the database
+            $specificDb = $this->layout->normalizeDbName($info);
         }
 
-        // If specific database requested
+
         if ($specificDb !== null) {
             return $this->getDBInfo($specificDb);
         }
 
-        // List all databases of this key: {locator}.ndb4 directories whose FORMAT names a database that
-        // maps to that locator with this key
+
+
         $dbs = [];
         if (!$this->store->openStore(false)) {
             return $dbs;
@@ -4106,7 +4421,7 @@ final class DatabaseOps
         $names = [];
         foreach (@scandir($this->dbDir) ?: [] as $entry) {
             if (preg_match('/^([0-9a-f]{32})\.ndb4$/', $entry, $m) !== 1 || is_link($this->dbDir . $entry)) {
-                continue; // a link is no database (STORAGE_FORMAT.md §3.4)
+                continue;
             }
             $format = \noneDB\Internal\Storage\StoreRecord::openRecord(@file_get_contents($this->dbDir . $entry . '/FORMAT'), 'database');
             $dbname = is_array($format) && is_string($format['name'] ?? null) ? $format['name'] : null;
@@ -4129,12 +4444,12 @@ final class DatabaseOps
         return $dbs;
     }
 
-    /**
-     * The first $limit records of a list of records (a result of find())
-     * @param array $array
-     * @param int $limit At least 1
-     * @return array|false False for invalid arguments
-     */
+
+
+
+
+
+
     public function limit($array, $limit = 0)
     {
         if (!is_array($array) || !is_int($limit) || $limit <= 0) {
@@ -4143,7 +4458,7 @@ final class DatabaseOps
         if (empty($array)) {
             return [];
         }
-        // Must be a list of records
+
         if (count($array) === count($array, COUNT_RECURSIVE)) {
             return false;
         }
@@ -4153,12 +4468,12 @@ final class DatabaseOps
 }
 namespace noneDB\Internal\Core {
 
-/**
- * Thrown inside a write (an operator that doesn't apply to a record's value, an int overflow, a broken rule):
- * the rollback scope undoes the operation, and its outermost call turns the message into the "error" of its
- * result (Crud::refusable()). Code noneDB::WRITE_REJECTED.
- * @internal
- */
+
+
+
+
+
+
 final class WriteRejected extends \RuntimeException
 {
     public function __construct(string $message)
@@ -4175,14 +4490,14 @@ fopen, is_array, is_file, is_int, is_string, json_decode, ksort, max, scandir, s
 
 use const SORT_NUMERIC;
 
-/**
- * @internal
- */
+
+
+
 final class Integrity
 {
-    /** @var \noneDB\Internal\Core\Kernel */
+
     private $k;
-    /** @var \noneDB\Internal\Cache\Runtime */
+
     private $rt;
 
     private $integrityChecks;
@@ -4214,10 +4529,10 @@ final class Integrity
         unset($this->buffer, $this->cache, $this->checkpoints, $this->fieldIndex, $this->geoJson, $this->geometry, $this->globalFieldIndex, $this->layout, $this->locks, $this->records, $this->recoveryLog, $this->rtree, $this->rules, $this->secondary, $this->segments, $this->shardMeta, $this->txnJournal);
     }
 
-    /**
-     * Bind what this service uses: the instance's values and the process-wide ones by reference, the
-     * other services by handle (Kernel calls it once every service exists)
-     */
+
+
+
+
     public function bind(): void
     {
         $this->integrityChecks = &$this->rt->integrityChecks;
@@ -4226,17 +4541,17 @@ final class Integrity
         $this->noWrites = &$this->rt->noWrites;
     }
 
-    /**
-     * A handle to another service, bound on first use
-     */
+
+
+
     public function __get(string $name)
     {
         return $this->$name = $this->k->$name;
     }
 
-    /**
-     * Drop the handles to the kernel and the other services (the instance is gone)
-     */
+
+
+
     public function unbind(): void
     {
         $this->buffer = null;
@@ -4261,22 +4576,22 @@ final class Integrity
     }
 
 
-    /**
-     * Check a database against its own data, read-only: every line of every data file is
-     * decoded; the key index, field indexes, spatial indexes and shard meta are compared with what the
-     * data says. Nothing is written, repaired, flushed or recovered (rebuildIndex() repairs).
-     * @param string $dbname
-     * @return array ['ok' => bool, 'segments', 'lines', 'records', 'badLines' => [[segment, offset, length]],
-     *               'tornTail', 'indexMismatches', 'bufferedRecords', 'pendingRecovery', 'quarantineFiles',
-     *               'recoveryLog' => last entries, 'rules' => the rules file and the records breaking its rules
-     *               (Rules::integrityReport(); "ok" is false when its "ok" is)]
-     */
+
+
+
+
+
+
+
+
+
+
     public function checkIntegrity($dbname)
     {
         $dbname = $this->layout->normalizeDbName($dbname);
         $report = $this->integrityReport($dbname);
-        // The result getMetrics() reports (docs/OPERATIONS.md §1), by database instance: a database dropped and
-        // created again is another one
+
+
         $this->lastIntegrity = ['database' => $dbname, 'ok' => $report['ok'], 'time' => time(), 'records' => $report['records'],
             'issues' => count($report['badLines']) + count($report['tornTail']) + count($report['indexMismatches'])];
         $format = $this->layout->readFormatRecord($dbname);
@@ -4286,9 +4601,9 @@ final class Integrity
         return $report;
     }
 
-    /**
-     * The report of checkIntegrity(), not kept for getMetrics() (restore() verifies a generation with it)
-     */
+
+
+
     public function integrityReport($dbname)
     {
         $check = function () use ($dbname) {
@@ -4296,7 +4611,7 @@ final class Integrity
         };
         $this->noWrites++;
         try {
-            // A missing database is answered without a lock: nothing is created
+
             return $this->locks->withLock($dbname, false, $check);
         } finally {
             $this->noWrites--;
@@ -4312,11 +4627,11 @@ final class Integrity
         $lock = $this->lockRegistry[$this->locks->getLockPath($dbname)] ?? null;
         if ($lock !== null && (!empty($lock['flags']['j']) || !empty($lock['flags']['c']) || !empty($lock['flags']['d'])
             || !empty($lock['flags']['g']) || $lock['epoch'] === null)) {
-            $report['pendingRecovery'] = true; // the next writer or reader recovers (journal, creation, drop, generation)
+            $report['pendingRecovery'] = true;
         }
         if ($lock !== null) {
-            // A transaction the lock file still names (STORAGE_FORMAT.md §4.2.1): pending (a process was killed inside
-            // it: the next reader or writer undoes or completes it), or abandoned (never undone: its lines are data)
+
+
             $report['transaction'] = $this->txnJournal->state($this->locks->getLockPath($dbname));
             $report['pendingRecovery'] = $report['pendingRecovery'] || ($report['transaction']['state'] ?? null) === 'pending';
         }
@@ -4324,7 +4639,7 @@ final class Integrity
             $report['ok'] = !$report['pendingRecovery'] && $report['transaction'] === null;
             return $report;
         }
-        // Generations other than CURRENT's: left by an interrupted switch, never removed without proof
+
         $current = $this->layout->generationNumber($dbname);
         foreach (@scandir($this->layout->dbHome($dbname) . 'generations') ?: [] as $generation) {
             if (ctype_digit((string)$generation) && (int)$generation !== $current) {
@@ -4350,15 +4665,15 @@ final class Integrity
         $size = $meta !== null ? (int)$meta['shardSize'] : $this->segments->shardSizeOf($dbname);
         if ($sharded && $meta === null) {
             try {
-                $size = (int)$this->shardMeta->deriveShardMeta($dbname)['shardSize']; // as recovery would rebuild it
+                $size = (int)$this->shardMeta->deriveShardMeta($dbname)['shardSize'];
             } catch (\RuntimeException $e) {
             }
         }
         $manifest = $this->deriveOrReadManifest($dbname);
-        // The global indexes as their files have them (§6.5; a sharded database has them): compared shard by shard below
+
         $globalFields = [];
         $globalSpatial = [];
-        $verified = []; // field => the pages of its global index whose checksum was checked
+        $verified = [];
         foreach ($manifest['fields'] as $field) {
             $global = $this->globalFieldIndex->globalFieldFile($dbname, $field);
             if ($global !== null) {
@@ -4376,7 +4691,7 @@ final class Integrity
         $maxKey = -1;
         $byShard = [];
 
-        $done = false; // a segment was checked: the cache may drop what it loaded before the next one
+        $done = false;
         foreach ($segments as $shardId) {
             if ($done) {
                 $this->cache->evictBetweenSegments();
@@ -4385,7 +4700,7 @@ final class Integrity
             $report['segments']++;
             $seg = $shardId === null ? 'main' : $shardId;
             $dataPath = $this->segments->segDataPath($dbname, $shardId);
-            // The live records of the data: key => offset, key => length (as a key index holds them)
+
             $livePos = [];
             $liveLen = [];
             $offset = 0;
@@ -4420,12 +4735,12 @@ final class Integrity
             $liveTotal += count($livePos);
             $byShard[$shardId === null ? 'main' : $shardId] = count($livePos);
 
-            // Key index: its checkpoint fits the data file, and with the complete lines after it
-            // gives the same records at the same places. A missing one is rebuilt from the data on the next
-            // access (normal: nothing lost), a broken one too, but that is reported.
+
+
+
             $kixPath = \noneDB\Internal\Storage\Checkpoints::ckptPath($dataPath);
             clearstatcache(true, $kixPath);
-            $raw = is_file($kixPath) && filesize($kixPath) > 0 ? @file_get_contents($kixPath) : null; // empty: missing
+            $raw = is_file($kixPath) && filesize($kixPath) > 0 ? @file_get_contents($kixPath) : null;
             $file = $raw === null ? null : \noneDB\Internal\Storage\KeyIndex::decodeFile($raw);
             clearstatcache(true, $dataPath);
             $fileSize = (int)@filesize($dataPath);
@@ -4449,11 +4764,11 @@ final class Integrity
                 $indexPos = $indexLen = null;
             }
 
-            // The shard's entries in the global indexes that a lookup would use (the index is of the lock's epoch, or
-            // the entry fits the shard's data): field => the bytes the entry covers, field => [bytes, box]
+
+
             $usedFilters = [];
             $usedBoxes = [];
-            $boxedOut = []; // field => the first record whose geometry the entry's box leaves out
+            $boxedOut = [];
             foreach ($globalFields as $field => $global) {
                 $entry = $global['sh'][$shardId] ?? null;
                 if ($entry !== null && $this->globalFieldIndex->globalEntryFits($dbname, $shardId, $entry, $global['le'])) {
@@ -4466,8 +4781,8 @@ final class Integrity
                     $usedBoxes[$field] = [(int)$entry['s'], $entry['b']];
                 }
             }
-            // Field and spatial indexes against the records: what they must hold, from the records read a batch
-            // at a time (RecordIO::BATCH, in key order)
+
+
             $expectedFields = array_fill_keys($manifest['fields'], []);
             $expectedSpatial = array_fill_keys($manifest['spatial'], []);
             foreach (empty($manifest['fields']) && empty($manifest['spatial']) ? [] : array_chunk($livePos, \noneDB\Internal\Storage\RecordIO::BATCH, true) as $chunk) {
@@ -4495,7 +4810,7 @@ final class Integrity
                         $mbr = is_array($geometry) && $this->geoJson->validateGeoJSON($geometry)['valid'] ? $this->geometry->calculateMBR($geometry) : null;
                         if ($mbr !== null) {
                             $expectedSpatial[$field][] = (int)$key;
-                            // A geometry on a line the shard's global entry covers is in the entry's box
+
                             if (isset($usedBoxes[$field]) && !isset($boxedOut[$field]) && $livePos[$key] + $liveLen[$key] + 1 <= $usedBoxes[$field][0]
                                 && !$this->rtree->entryBoxHolds($usedBoxes[$field][1], $mbr)) {
                                 $boxedOut[$field] = (int)$key;
@@ -4505,14 +4820,14 @@ final class Integrity
                 }
                 $records = null;
             }
-            // Field and spatial indexes: one that fits the segment (its epoch, the bytes it covers), with the
-            // lines after it replayed, must hold exactly the records; one that doesn't fit is rebuilt when
-            // used (not damage).
+
+
+
             $keyEpoch = is_array($index) && isset($index['e']) && is_string($index['e']) ? $index['e'] : null;
             foreach ($manifest['fields'] as $field) {
                 $actual = $this->integrityFieldBuckets($dbname, $shardId, $field, $keyEpoch, $offset);
                 if ($actual === null) {
-                    continue; // built on first use
+                    continue;
                 }
                 \noneDB\Internal\Index\FieldIndex::canonicalBuckets($expectedFields[$field]);
                 \noneDB\Internal\Index\FieldIndex::canonicalBuckets($actual);
@@ -4531,10 +4846,10 @@ final class Integrity
                     $report['indexMismatches'][] = ['segment' => $seg, 'index' => 'spatial ' . $field, 'detail' => 'entries differ from the records'];
                 }
             }
-            // The global indexes (§6.5): an entry a lookup uses must not rule the shard out for what a record holds on
-            // a line the entry covers (the lines after it the lookup reads itself): the lookup would skip the shard
+
+
             foreach ($usedFilters as $field => $bytes) {
-                $covered = []; // bucket id => the lowest key that holds it on such a line
+                $covered = [];
                 foreach ($expectedFields[$field] as $bucket => $keys) {
                     foreach ((array)$keys as $key) {
                         if ($livePos[$key] + $liveLen[$key] + 1 <= $bytes) {
@@ -4555,9 +4870,9 @@ final class Integrity
         $report['records'] = $liveTotal;
 
         if ($meta !== null) {
-            // A shard is listed (its keys reserved) before its first append creates its file (STORAGE_FORMAT.md §6.3): an
-            // entry that counts no record, of a shard some key was given out for, needs no file. A file without an
-            // entry differs, and so does every other entry without a file.
+
+
+
             $listed = [];
             $needed = [];
             foreach ($meta['shards'] as $shard) {
@@ -4586,19 +4901,19 @@ final class Integrity
         $report['recoveryLog'] = array_slice($this->recoveryLog->getRecoveryLogEntries($dbname), -20);
         $report['ok'] = empty($report['badLines']) && empty($report['tornTail']) && empty($report['indexMismatches']) && !$report['pendingRecovery'];
         if ($report['transaction'] !== null) {
-            $report['ok'] = false; // pending, or abandoned: what it wrote is in the database without its commit
+            $report['ok'] = false;
         }
         $report['rules'] = $this->rules->integrityReport($dbname);
         if (!$report['rules']['ok']) {
-            // Rules that can't be read, or a record that breaks one: not in order, however sound the data is
+
             $report['ok'] = false;
         }
         return $report;
     }
 
-    /**
-     * The index list without writing anything (checkIntegrity)
-     */
+
+
+
     private function deriveOrReadManifest($dbname)
     {
         $path = $this->fieldIndex->getIndexManifestPath($dbname);
@@ -4610,10 +4925,10 @@ final class Integrity
         return ['fields' => array_values($manifest['fields'] ?? []), 'spatial' => array_values($manifest['spatial'] ?? [])];
     }
 
-    /**
-     * checkIntegrity(): buckets of a segment's field index that fits the key checkpoint, with the
-     * data lines up to $complete replayed; null when there is none that fits
-     */
+
+
+
+
     private function integrityFieldBuckets($dbname, $shardId, $field, $keyEpoch, $complete)
     {
         $file = $this->secondary->readSecondaryFile($this->fieldIndex->getFieldIndexPath($dbname, $field, $shardId));
@@ -4622,7 +4937,7 @@ final class Integrity
         }
         $buckets = $this->fieldIndex->decodeFieldIndexBody($file[0], $file[1]);
         if ($buckets === null) {
-            return []; // pages that can't be read hold none of the records
+            return [];
         }
         $index = $this->fieldIndex->newFieldIndex($field);
         $index['b'] = $buckets;
@@ -4633,10 +4948,10 @@ final class Integrity
         return $index['b'];
     }
 
-    /**
-     * checkIntegrity(): keys of a segment's R-tree that fits the key checkpoint, replayed up to
-     * $complete; null when there is none that fits
-     */
+
+
+
+
     private function integritySpatialKeys($dbname, $shardId, $field, $keyEpoch, $complete)
     {
         $file = $this->secondary->readSecondaryFile($this->rtree->getSpatialIndexPath($dbname, $field, $shardId));
@@ -4645,7 +4960,7 @@ final class Integrity
         }
         $tree = $this->rtree->treeOf($field, $file[0], $file[1]);
         if ($tree === null) {
-            return []; // a body that can't be read holds none of the records
+            return [];
         }
         $this->rtree->replaySpatialIndex($dbname, $shardId, $tree, $complete);
         $this->rtree->rtreeMaps($tree);
@@ -4654,7 +4969,7 @@ final class Integrity
 
     private function integrityHeaderFits($dbname, $shardId, array $header, $kind, $field, $keyEpoch, $complete)
     {
-        // A field index of another version than its field's is built on first use, not compared (§6.5)
+
         $version = $kind === 'fx' ? \noneDB\Internal\Index\FieldIndex::version($field) : 1;
         return ($header['kind'] ?? null) === $kind && ($header['v'] ?? null) === $version && ($header['field'] ?? null) === (string)$field && $keyEpoch !== null
             && ($header['e'] ?? null) === $keyEpoch && is_int($header['s'] ?? null) && $header['s'] >= 0 && $header['s'] <= $complete
@@ -4667,14 +4982,14 @@ namespace noneDB\Internal\Diagnostics {
 use function array_sum, array_values, count, filesize, in_array, is_dir, is_file, is_link, memory_get_peak_usage,
 memory_get_usage, preg_match, scandir, strlen, strncmp, substr;
 
-/**
- * @internal
- */
+
+
+
 final class Metrics
 {
-    /** @var \noneDB\Internal\Core\Kernel */
+
     private $k;
-    /** @var \noneDB\Internal\Cache\Runtime */
+
     private $rt;
 
     private $integrityChecks;
@@ -4697,10 +5012,10 @@ final class Metrics
         unset($this->buffer, $this->fieldIndex, $this->layout, $this->locks, $this->rules, $this->shardInfo, $this->sync);
     }
 
-    /**
-     * Bind what this service uses: the instance's values and the process-wide ones by reference, the
-     * other services by handle (Kernel calls it once every service exists)
-     */
+
+
+
+
     public function bind(): void
     {
         $this->integrityChecks = &$this->rt->integrityChecks;
@@ -4710,17 +5025,17 @@ final class Metrics
         $this->noWrites = &$this->rt->noWrites;
     }
 
-    /**
-     * A handle to another service, bound on first use
-     */
+
+
+
     public function __get(string $name)
     {
         return $this->$name = $this->k->$name;
     }
 
-    /**
-     * Drop the handles to the kernel and the other services (the instance is gone)
-     */
+
+
+
     public function unbind(): void
     {
         $this->buffer = null;
@@ -4734,9 +5049,9 @@ final class Metrics
         $this->rt = null;
     }
 
-    /**
-     * ['process' => ...] and, for a database, ['database' => ...]: nothing is scanned or written
-     */
+
+
+
     public function getMetrics($dbname)
     {
         $metrics = ['process' => $this->processMetrics()];
@@ -4765,16 +5080,16 @@ final class Metrics
         ];
     }
 
-    /**
-     * A database from its metadata, under its shared lock, writing nothing (as checkIntegrity() reads)
-     */
+
+
+
     private function databaseMetrics($dbname)
     {
         $this->noWrites++;
         try {
             return $this->locks->withLock($dbname, false, function () use ($dbname) {
                 if (!$this->layout->dbPresent($dbname)) {
-                    return ['name' => $dbname, 'exists' => false]; // a missing database is answered without a lock
+                    return ['name' => $dbname, 'exists' => false];
                 }
                 $info = $this->shardInfo->getShardInfoUnlocked($dbname);
                 $flags = $this->lockRegistry[$this->locks->getLockPath($dbname)]['flags'];
@@ -4800,7 +5115,7 @@ final class Metrics
                     'rules' => $this->rules->fileState($dbname),
                     'bytes' => $this->databaseBytes($dbname),
                     'state' => ['buffered' => !empty($flags['b']),
-                        // "m" inside a session: the mark of a pending transaction (maintenance never gets this far)
+
                         'recoveryPending' => !empty($flags['j']) || !empty($flags['c']) || !empty($flags['d']) || !empty($flags['g']) || !empty($flags['m'])],
                     'integrity' => $this->integrityChecks[$databaseId] ?? null,
                 ];
@@ -4810,9 +5125,9 @@ final class Metrics
         }
     }
 
-    /**
-     * Sizes of the files of a database directory by their class (docs/OPERATIONS.md §1.2)
-     */
+
+
+
     private function databaseBytes($dbname)
     {
         $home = $this->layout->dbHome($dbname);
@@ -4850,7 +5165,7 @@ final class Metrics
             }
         };
         $walk($home, '');
-        $walk = null; // the closure refers to itself: freed now, not by the garbage collector
+        $walk = null;
         $bytes['total'] = array_sum($bytes);
         return $bytes;
     }
@@ -4866,14 +5181,14 @@ microtime, substr, touch, unlink;
 use const JSON_ERROR_NONE, JSON_PRESERVE_ZERO_FRACTION, JSON_PRETTY_PRINT, JSON_THROW_ON_ERROR,
 JSON_UNESCAPED_SLASHES, JSON_UNESCAPED_UNICODE, SEEK_END;
 
-/**
- * @internal
- */
+
+
+
 final class FileIO
 {
-    /** @var \noneDB\Internal\Core\Kernel */
+
     private $k;
-    /** @var \noneDB\Internal\Cache\Runtime */
+
     private $rt;
 
     private $appendMismatch;
@@ -4895,10 +5210,10 @@ final class FileIO
         unset($this->checkpoints, $this->locks, $this->recovery, $this->scope, $this->sync);
     }
 
-    /**
-     * Bind what this service uses: the instance's values and the process-wide ones by reference, the
-     * other services by handle (Kernel calls it once every service exists)
-     */
+
+
+
+
     public function bind(): void
     {
         $this->appendMismatch = &$this->k->appendMismatch;
@@ -4909,17 +5224,17 @@ final class FileIO
         $this->metrics = &$this->rt->metrics;
     }
 
-    /**
-     * A handle to another service, bound on first use
-     */
+
+
+
     public function __get(string $name)
     {
         return $this->$name = $this->k->$name;
     }
 
-    /**
-     * Drop the handles to the kernel and the other services (the instance is gone)
-     */
+
+
+
     public function unbind(): void
     {
         $this->checkpoints = null;
@@ -4931,33 +5246,33 @@ final class FileIO
         $this->rt = null;
     }
 
-    // ==========================================
-    // ATOMIC FILE OPERATIONS
-    // ==========================================
 
-    /**
-     * A derived file's header line, its crc last
-     * @return string|false
-     */
+
+
+
+
+
+
+
     public function encodeHeader(array $header)
     {
         $json = $this->encodeJson($header);
         return $json === false ? false : \noneDB\Internal\Storage\KeyIndex::sealHeader($json);
     }
 
-    /**
-     * Encode JSON, returning false instead of producing invalid output
-     * @return string|false
-     */
+
+
+
+
     public function encodeJson($data, $prettyPrint = false, $extraFlags = 0)
     {
         $flags = JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | $extraFlags;
         if ($prettyPrint) {
             $flags |= JSON_PRETTY_PRINT;
         }
-        // json_encode() writes floats with serialize_precision digits: anything but -1 (the default,
-        // shortest exact form) would store rounded values (0.30000000000000004 as 0.3 at 10).
-        // Loops encoding many records run inside withExactFloats(): no ini_get()/finally per record.
+
+
+
         if ($this->exactFloats || ini_get('serialize_precision') === '-1') {
             try {
                 return json_encode($data, $flags | JSON_THROW_ON_ERROR);
@@ -4974,9 +5289,9 @@ final class FileIO
         });
     }
 
-    /**
-     * Run $fn with serialize_precision set to -1 (checked once instead of once per encoded value)
-     */
+
+
+
     public function withExactFloats(callable $fn)
     {
         $precision = ini_get('serialize_precision');
@@ -4994,13 +5309,13 @@ final class FileIO
         }
     }
 
-    /**
-     * Encode one JSONL record line (without the trailing newline)
-     * @throws \InvalidArgumentException when the record can't be represented as JSON (invalid UTF-8, NAN, INF, ...)
-     */
+
+
+
+
     public function encodeRecord(array $record)
     {
-        // Keep floats floats: 2.0 / -0.0 are stored as 2.0 / -0.0, not as the ints 2 / 0
+
         $json = $this->encodeJson($record, false, JSON_PRESERVE_ZERO_FRACTION);
         if ($json === false) {
             throw new \InvalidArgumentException('noneDB: record cannot be encoded as JSON (invalid UTF-8, NAN/INF or unsupported value): ' . json_last_error_msg());
@@ -5008,21 +5323,21 @@ final class FileIO
         return $json;
     }
 
-    /**
-     * Write a whole file atomically: temp file in the same directory + rename.
-     * Readers see either the old or the new content, never a partial file.
-     * @param string|iterable $content The bytes, or a sequence of chunks (a large derived file written as it is
-     *                                 made); a chunk that can't be made throws, and the temp file is removed
-     * @param string|bool $mode What the file is (docs/DURABILITY.md §3):
-     *   'derived' (false): checkpoints and indexes, rebuilt from the data if lost: never synced
-     *   'durable': records of the database (FORMAT, CURRENT, metadata, shards.json, indexes.json): synced in
-     *              durable mode: temp file, rename (the commit point), directory
-     *   'replace' (true): a data file replaced (compaction, the switch to shards): synced in both modes; a failed
-     *              directory sync after the rename only counts in durable mode
-     * @return bool False when the file could not be written (nothing changed)
-     * @throws \RuntimeException DURABILITY_FAILED (a sync before the rename failed, nothing changed),
-     *                           OUTCOME_UNKNOWN (the directory sync after the rename failed)
-     */
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
     public function writeFileAtomic($path, $content, $mode = 'derived', $note = true)
     {
         $started = microtime(true);
@@ -5096,28 +5411,28 @@ final class FileIO
             }
         }
         if ($mode === 'derived') {
-            // A checkpoint or an index file (getMetrics())
+
             $this->metrics['checkpoints']++;
             $this->metrics['checkpointSeconds'] += microtime(true) - $started;
         }
         return true;
     }
 
-    /**
-     * Write a file derived from the data (a checkpoint) atomically without moving the generation: its
-     * content is the same whoever writes it, so a reader may write it under the shared lock
-     */
+
+
+
+
     public function writeDerivedFile($path, $content)
     {
-        // Noted before it is written: a write that may be rolled back removes it then, and a journaled one has its
-        // line in the journal before the file exists
+
+
         $this->scope->noteDerivedFile($path);
         return $this->writeFileAtomic($path, $content, 'derived', false);
     }
 
-    /**
-     * fwrite() every byte (a short write is continued; no progress is a failure)
-     */
+
+
+
     private function writeAll($fp, $bytes, $path)
     {
         for ($done = 0, $length = strlen($bytes); $done < $length; $done += $n) {
@@ -5130,12 +5445,13 @@ final class FileIO
         return true;
     }
 
-    /**
-     * Create a directory and its missing parents. In durable mode each new directory's parent is synced,
-     * so the new entries survive a power loss with what is written into them.
-     * @throws \RuntimeException DURABILITY_FAILED
-     */
-    public function makeDirectory($dir)
+
+
+
+
+
+
+    public function makeDirectory($dir, bool $sync = true)
     {
         $dir = rtrim($dir, '/');
         $missing = [];
@@ -5147,31 +5463,33 @@ final class FileIO
                 return false;
             }
             $this->setPermissions($new, true);
-            $this->sync->requireSync(null, dirname($new), 'dir');
+            if ($sync) {
+                $this->sync->requireSync(null, dirname($new), 'dir');
+            }
         }
         return true;
     }
 
-    /**
-     * A file or directory noneDB created in dbDir gets the configured permissions, whatever the umask
-     * (STORAGE_FORMAT.md §3)
-     */
+
+
+
+
     public function setPermissions($path, $directory = false)
     {
         @chmod($path, $directory ? $this->directoryPermissions : $this->filePermissions);
     }
 
-    // File system writes: every write to a database file goes through writeFileAtomic(),
-    // appendToFile() or the helpers below. Each calls noteWrite() first: the generation moves before the
-    // file changes, so other processes drop their caches even if this one dies half-way, and a write
-    // without the database's exclusive lock is a LogicException. SourceWriteGuardTest fails on a raw
-    // write call anywhere else.
+
+
+
+
+
 
     public function fsUnlink($path)
     {
         clearstatcache(true, $path);
         if (!file_exists($path) && !is_link($path)) {
-            return false; // nothing to remove: no write
+            return false;
         }
         $this->scope->refuseUncommittedFile($path, 'removal');
         $this->locks->noteWrite($path);
@@ -5204,7 +5522,7 @@ final class FileIO
         return $ok;
     }
 
-    /** Create a directory of a database (and its parents; synced in durable mode) */
+
     public function fsMkdir($path)
     {
         $path = rtrim($path, '/');
@@ -5216,7 +5534,7 @@ final class FileIO
         return $this->makeDirectory($path);
     }
 
-    /** Remove an empty directory of a database */
+
     public function fsRmdir($path)
     {
         $path = rtrim($path, '/');
@@ -5228,7 +5546,7 @@ final class FileIO
         return @rmdir($path);
     }
 
-    /** Cut a file to $size bytes */
+
     public function fsTruncate($path, $size)
     {
         $this->locks->noteWrite($path);
@@ -5242,25 +5560,25 @@ final class FileIO
         return $ok;
     }
 
-    /**
-     * Append bytes to a file. Returns the offset the bytes start at, or false (nothing written).
-     * The append commits when its bytes are written and flushed and, in durable mode, the file is synced
-     * (and its directory when the append created it: an empty file before). A failure before that cuts the
-     * bytes back, so the file never ends in a torn line (docs/DURABILITY.md §3, §4).
-     * @param string|null $dbname Database whose rollback scope records the append (data and buffer files)
-     * @param int|null $expected Size the caller's index says the file has: anything else writes nothing
-     *                           and sets $this->appendMismatch
-     * @return int|false
-     * @throws \RuntimeException DURABILITY_FAILED (a required sync failed, the bytes were cut back),
-     *                           OUTCOME_UNKNOWN (the bytes could not be cut back)
-     */
+
+
+
+
+
+
+
+
+
+
+
+
     public function appendToFile($path, $bytes, $dbname = null, $expected = null, $segment = null)
     {
         $this->locks->noteWrite($path, $dbname !== null);
         $this->appendMismatch = false;
         $fp = @fopen($path, 'c+b');
         if ($fp === false) {
-            // The directory of a file's first append (buffer/) is created then: no check on every append
+
             $dir = dirname($path);
             if (is_dir($dir) || !$this->makeDirectory($dir) || ($fp = @fopen($path, 'c+b')) === false) {
                 return false;
@@ -5275,12 +5593,12 @@ final class FileIO
                 return false;
             }
             if ($offset === 0) {
-                $this->setPermissions($path); // created by this append (or empty)
+                $this->setPermissions($path);
             }
             if ($expected !== null && $offset !== (int)$expected) {
-                // The file changed behind the cached index. An unterminated tail only (an append that
-                // never completed): quarantined and cut, then this append goes where the index expects it.
-                // Anything else: nothing is written, the caller drops its index (rebuilt on next access).
+
+
+
                 if ($dbname === null || $offset < (int)$expected || $this->checkpoints->lastNewlineIn($path, (int)$expected, $offset) >= 0) {
                     $this->appendMismatch = true;
                     return false;
@@ -5294,17 +5612,17 @@ final class FileIO
                 }
             }
             if ($dbname !== null) {
-                // A journaled write (bulkWrite(), a transaction) has the file's line in its journal from here on
+
                 $this->scope->markScopeFile($dbname, $path, $offset, $fp);
             }
-            // Written bytes the stream couldn't hand to the OS (disk full, I/O error): the append failed
+
             if (!$this->writeAll($fp, $bytes, $path) || !fflush($fp)) {
-                // What a cut here can't take back, the journal of a journaled write does
+
                 $this->undoAppend($fp, $offset, $path, null, $dbname !== null && $this->scope->journalOpen($dbname));
                 return false;
             }
             if ($dbname !== null) {
-                // The commit of a journaled write syncs each of its data files once: no sync per append
+
                 if ($this->durable && !$this->scope->journalOpen($dbname)) {
                     if (!$this->sync->trySync($fp, $path)) {
                         $this->undoAppend($fp, $offset, $path, $this->sync->failure('file', $path, false));
@@ -5321,14 +5639,14 @@ final class FileIO
         }
     }
 
-    /**
-     * Cut a failed append back (synced in durable mode), then throw $cause if there is one. A cut that
-     * fails leaves the bytes possibly there: OUTCOME_UNKNOWN, so the write's rollback scope tries again
-     * and the next session recovers; never a plain failure that would leave them to be read as a record.
-     * In a journaled write the journal says what to cut: the failure stays what it was, and the write's undo
-     * (or the next session's) cuts the bytes.
-     * @throws \RuntimeException
-     */
+
+
+
+
+
+
+
+
     private function undoAppend($fp, $offset, $path, ?\RuntimeException $cause, $journaled = false)
     {
         try {
@@ -5344,13 +5662,13 @@ final class FileIO
         }
     }
 
-    /**
-     * Read and decode a JSON file
-     *
-     * @param string $path File path
-     * @param mixed $default Value returned when the file doesn't exist or is empty
-     * @return mixed Decoded data, $default, or null when the file is corrupt
-     */
+
+
+
+
+
+
+
     public function atomicRead($path, $default = null)
     {
         clearstatcache(true, $path);
@@ -5363,19 +5681,19 @@ final class FileIO
         }
         $data = json_decode($content, true);
         if ($data === null && json_last_error() !== JSON_ERROR_NONE) {
-            return null; // corrupted
+            return null;
         }
         return $data !== null ? $data : $default;
     }
 
-    /**
-     * Encode and write a JSON file atomically. Nothing is touched when encoding fails.
-     *
-     * @param string $path File path
-     * @param mixed $data Data to write (will be JSON encoded)
-     * @param bool $prettyPrint Use JSON_PRETTY_PRINT
-     * @return bool Success
-     */
+
+
+
+
+
+
+
+
     public function atomicWrite($path, $data, $prettyPrint = false, $mode = 'derived')
     {
         $json = $this->encodeJson($data, $prettyPrint);
@@ -5394,14 +5712,14 @@ time, usleep;
 
 use const LOCK_EX, PHP_OS_FAMILY;
 
-/**
- * @internal
- */
+
+
+
 final class Sync
 {
-    /** @var \noneDB\Internal\Core\Kernel */
+
     private $k;
-    /** @var \noneDB\Internal\Cache\Runtime */
+
     private $rt;
 
     private $dbDir;
@@ -5418,10 +5736,10 @@ final class Sync
         $this->rt = $k->rt;
     }
 
-    /**
-     * Bind what this service uses: the instance's values and the process-wide ones by reference, the
-     * other services by handle (Kernel calls it once every service exists)
-     */
+
+
+
+
     public function bind(): void
     {
         $this->dbDir = &$this->k->dbDir;
@@ -5433,9 +5751,9 @@ final class Sync
         $this->syncStats = &$this->rt->syncStats;
     }
 
-    /**
-     * Drop the handles to the kernel and the other services (the instance is gone)
-     */
+
+
+
     public function unbind(): void
     {
         $this->k = null;
@@ -5443,11 +5761,11 @@ final class Sync
     }
 
 
-    /**
-     * fsync() a file handle where the stream supports it (plain files). Never emits a warning: the result
-     * goes to the durability report.
-     * @return bool|null Null when it can't be done here
-     */
+
+
+
+
+
     public function syncHandle($fp, $path = null)
     {
         $meta = @stream_get_meta_data($fp);
@@ -5459,11 +5777,11 @@ final class Sync
         return $ok;
     }
 
-    /**
-     * fsync() a directory so a new, renamed or deleted entry in it survives a power loss (not possible on
-     * Windows)
-     * @return bool|null Null when it can't be done here
-     */
+
+
+
+
+
     public function syncDirectory($dir)
     {
         if (PHP_OS_FAMILY === 'Windows') {
@@ -5493,9 +5811,9 @@ final class Sync
         }
     }
 
-    /**
-     * A path relative to dbDir (the report and messages never show where dbDir is)
-     */
+
+
+
     private function relative($path)
     {
         $dir = (string)$this->dbDir;
@@ -5505,11 +5823,11 @@ final class Sync
         return strncmp($path, $dir, strlen($dir)) === 0 ? substr($path, strlen($dir)) : basename($path);
     }
 
-    /**
-     * A sync durable mode requires (DURABILITY.md §3), done in durable mode only. A failure throws:
-     * DURABILITY_FAILED before the write's commit point, OUTCOME_UNKNOWN after it.
-     * @throws \RuntimeException
-     */
+
+
+
+
+
     public function requireSync($fp, $path, $kind = 'file', $afterCommit = false)
     {
         if ($this->durable && !$this->trySync($fp, $path, $kind)) {
@@ -5517,10 +5835,10 @@ final class Sync
         }
     }
 
-    /**
-     * A sync durable mode requires, for a caller that undoes its change before it throws. Performance mode:
-     * true, nothing synced.
-     */
+
+
+
+
     public function trySync($fp, $path, $kind = 'file'): bool
     {
         if (!$this->durable) {
@@ -5531,10 +5849,10 @@ final class Sync
         return $ok;
     }
 
-    /**
-     * Record a sync durable mode required for the running write operation and whether it succeeded
-     * (getDurability()['lastOperation'])
-     */
+
+
+
+
     public function noteRequired($kind, bool $ok)
     {
         foreach ($this->lockRegistry as $lock => $entry) {
@@ -5544,18 +5862,18 @@ final class Sync
         }
     }
 
-    /**
-     * Sync the undo of a change in durable mode (a cut back append): true when it is durable or nothing
-     * needs to be (performance mode)
-     */
+
+
+
+
     public function syncUndo($fp, $path): bool
     {
         return !$this->durable || $this->syncHandle($fp, $path) === true;
     }
 
-    /**
-     * The exception of a required sync that failed
-     */
+
+
+
     public function failure($kind, $path, $afterCommit, ?\Throwable $previous = null): \RuntimeException
     {
         $what = ($kind === 'dir' ? 'the directory ' : '') . $this->relative((string)$path);
@@ -5565,10 +5883,10 @@ final class Sync
         return new \RuntimeException("noneDB: fsync of {$what} failed; the write was rolled back (docs/DURABILITY.md §2)", \noneDB::DURABILITY_FAILED, $previous);
     }
 
-    /**
-     * rename() that retries where it can fail for a moment: on Windows while another process has the target
-     * open (5, 10, 20, 40, 80, 160 ms, within lockTimeout). The target is never deleted first.
-     */
+
+
+
+
     public function renameWithRetry($from, $to)
     {
         $retry = PHP_OS_FAMILY === 'Windows';
@@ -5591,16 +5909,16 @@ final class Sync
         return false;
     }
 
-    /**
-     * Record how a write operation ended (getDurability()['lastOperation'])
-     * @param array $syncs kind => true (every required sync of that kind succeeded) | false
-     * @param array $more What a journaled write adds: 'dbs' (a transaction), 'pendingRecovery'
-     */
+
+
+
+
+
     public function finishOperation($op, $dbname, array $syncs, $outcome, $reason = null, array $more = [])
     {
         $required = [];
         $completed = [];
-        if ($syncs) { // durable mode only: every write of performance mode ends here with none
+        if ($syncs) {
             foreach (['file', 'dir'] as $kind) {
                 if (isset($syncs[$kind])) {
                     $required[] = $kind;
@@ -5614,10 +5932,10 @@ final class Sync
             'required' => $required, 'completed' => $completed, 'reason' => $reason] + $more;
     }
 
-    /**
-     * Durability of this instance and of the last write operation of the process (docs/DURABILITY.md §6)
-     * @return array
-     */
+
+
+
+
     public function getDurability(): array
     {
         $os = \noneDB\Internal\Config\Configuration::osFamily();
@@ -5640,19 +5958,19 @@ use noneDB\Internal\Storage\Segments;
 use function abs, array_fill_keys, array_flip, array_intersect, array_intersect_key, array_key_exists, array_keys,
 array_map, array_merge, array_multisort, array_search, array_slice, array_sum, array_unique, array_values, bin2hex,
 clearstatcache, count, fclose, fgets, file_exists, file_get_contents, filesize, fopen, fread, fseek, fstat, hex2bin,
-in_array, intdiv, is_array, is_file, is_float, is_int, is_nan, is_null, is_numeric, is_scalar, is_string, json_decode,
+in_array, intdiv, is_array, is_float, is_int, is_nan, is_null, is_numeric, is_scalar, is_string, json_decode,
 ksort, max, random_bytes, sort, strcmp, strlen, strpos, substr, time, unpack;
 
 use const SORT_NUMERIC, SORT_STRING;
 
-/**
- * @internal
- */
+
+
+
 final class FieldIndex
 {
-    /** @var \noneDB\Internal\Core\Kernel */
+
     private $k;
-    /** @var \noneDB\Internal\Cache\Runtime */
+
     private $rt;
 
     private $fieldIndexCache;
@@ -5684,10 +6002,10 @@ final class FieldIndex
         unset($this->cache, $this->checkpoints, $this->globalFieldIndex, $this->io, $this->layout, $this->locks, $this->records, $this->rtree, $this->secondary, $this->segments);
     }
 
-    /**
-     * Bind what this service uses: the instance's values and the process-wide ones by reference, the
-     * other services by handle (Kernel calls it once every service exists)
-     */
+
+
+
+
     public function bind(): void
     {
         $this->fieldIndexCache = &$this->k->fieldIndexCache;
@@ -5703,17 +6021,17 @@ final class FieldIndex
         $this->noWrites = &$this->rt->noWrites;
     }
 
-    /**
-     * A handle to another service, bound on first use
-     */
+
+
+
     public function __get(string $name)
     {
         return $this->$name = $this->k->$name;
     }
 
-    /**
-     * Drop the handles to the kernel and the other services (the instance is gone)
-     */
+
+
+
     public function unbind(): void
     {
         $this->cache = null;
@@ -5730,18 +6048,18 @@ final class FieldIndex
         $this->rt = null;
     }
 
-    // ==========================================
-    // FIELD INDEXES
-    // ==========================================
-    // Which fields are indexed is recorded in indexes.json of the active generation
-    // ({"kind":"indexes","v":1,"fields","spatial","spatialOptions"}). A segment's field index
-    // indexes/{seg}.{token}.fx (paged, docs/STORAGE_FORMAT.md §6.5.1) maps the exact identity of a value
-    // (valueKey(): "n", "t", "f", "i42", "d<hex double>", "sAnkara") to the keys that hold it; in memory:
-    //   ['b' => ['n' => [2, 4], 'f' => 10, 'i-3' => [1, 9], 'i42' => 7, 'sAnkara' => 3, 'sIstanbul' => [0, 5, 9]], 's', 'e', ...]
-    // Buckets are exact (1, 1.0, "1" and true are different values, as for ===) and don't depend on the
-    // precision, serialize_precision or locale settings. Values that are arrays are not indexed. The
-    // global field index indexes/{token}.gfx of a sharded database (GlobalFieldIndex) holds a filter of each
-    // shard's values as of its covered bytes (§6.5.2); a shard's newer lines are checked directly.
+
+
+
+
+
+
+
+
+
+
+
+
 
 
     public function getIndexManifestPath($dbname)
@@ -5749,10 +6067,10 @@ final class FieldIndex
         return $this->layout->genPath($dbname, 'indexes.json');
     }
 
-    /**
-     * Indexed fields of a database: ['fields', 'spatial', 'spatialOptions']. No file: no indexes; a file
-     * that doesn't decode (zero-length after a power loss) is derived from the index files' headers.
-     */
+
+
+
+
     public function getIndexManifest($dbname)
     {
         $path = $this->getIndexManifestPath($dbname);
@@ -5760,8 +6078,8 @@ final class FieldIndex
             $this->cacheTouch[$path] = ++$this->cacheTick;
             return $this->fieldIndexCache[$path];
         }
-        clearstatcache(true, $path);
-        $content = is_file($path) ? @file_get_contents($path) : false;
+
+        $content = $this->segments->has($dbname, Segments::INDEXES) ? @file_get_contents($path) : false;
         $manifest = $content === false ? [] : json_decode($content, true);
         if (!is_array($manifest) || ($content !== false && ($manifest['kind'] ?? null) !== 'indexes')) {
             $manifest = $this->deriveIndexManifest($dbname);
@@ -5788,7 +6106,7 @@ final class FieldIndex
         $path = $this->getIndexManifestPath($dbname);
         if (empty($file['fields']) && empty($file['spatial'])) {
             if (!$this->io->fsUnlink($path) && file_exists($path)) {
-                // still there: it would go on listing indexes whose files are gone
+
                 throw new \RuntimeException("noneDB: failed to remove the index list of database '{$dbname}'");
             }
         } elseif (!$this->io->atomicWrite($path, $file, false, 'durable')) {
@@ -5799,9 +6117,9 @@ final class FieldIndex
         $this->segments->noteFile($dbname, Segments::INDEXES, !empty($file['fields']) || !empty($file['spatial']));
     }
 
-    /**
-     * An index list that doesn't decode: the fields named in the headers of the generation's .fx/.rx files
-     */
+
+
+
     public function deriveIndexManifest($dbname)
     {
         $fields = [];
@@ -5825,45 +6143,45 @@ final class FieldIndex
         return ['fields' => array_values(array_unique($fields)), 'spatial' => array_values(array_unique($spatial)), 'spatialOptions' => $options];
     }
 
-    /**
-     * Path of a segment's field index
-     */
+
+
+
     public function getFieldIndexPath($dbname, $field, $shardId = null)
     {
         return $this->secondary->secondaryPath($dbname, 'fx', $field, $shardId);
     }
 
-    /**
-     * True if a value can be stored in a field index
-     */
+
+
+
     public function isIndexableValue($value)
     {
         return is_scalar($value) || is_null($value);
     }
 
-    /**
-     * An empty field index. Besides its buckets 'b' (covering the data bytes [0, s)): 'file', the write token of
-     * the .fx file whose body is exactly these buckets (null: none); 'idsAt', the data bytes since which the set
-     * of bucket ids is this one (null: unknown)
-     */
+
+
+
+
+
     public function newFieldIndex($field)
     {
         return ['kind' => 'fx', 'field' => (string)$field, 's' => 0, 'ck' => -1, 'e' => null, 'b' => [], 'mk' => -1,
             'rev' => null, 'views' => null, 'bytes' => 0, 'file' => null, 'idsAt' => null];
     }
 
-    /**
-     * Build a segment's field index from its data (covers the key index's bytes)
-     * @return array
-     */
+
+
+
+
     public function buildSegmentFieldIndex($dbname, $shardId, $field)
     {
         $key = $this->secondary->keyIndexWithEpoch($dbname, $shardId);
         $index = $this->newFieldIndex($field);
-        // fieldIndexApply() inlined: every key occurs once, so a value is only ever added. A value of one key costs
-        // no array: when every value differs, those would be most of the memory
+
+
         $field = (string)$field;
-        $path = strpos($field, '.') !== false; // read as a path (Values::fieldValue()); other names: the top-level key
+        $path = strpos($field, '.') !== false;
         $buckets = [];
         $lists = [];
         foreach ($this->records->eachSegmentBatch($dbname, $shardId) as $batch) {
@@ -5909,16 +6227,16 @@ final class FieldIndex
         return $index;
     }
 
-    /**
-     * Apply one data line to a field index: the key now holds $record (null: deleted)
-     */
+
+
+
     private function fieldIndexApply(array &$index, $key, $record)
     {
         $field = $index['field'];
         $value = $record === null ? null : \noneDB\Internal\Query\Values::fieldValue($record, $field, $has);
         $new = $record !== null && $has && $this->isIndexableValue($value) ? \noneDB\Internal\Query\Values::valueKey($value) : null;
         if ($key > $index['mk']) {
-            // A key never seen: nothing to remove
+
             $index['mk'] = $key;
             if ($new !== null) {
                 $this->fieldIndexAdd($index, $new, $key);
@@ -5939,7 +6257,7 @@ final class FieldIndex
         }
         $old = $index['rev'][$key] ?? null;
         if ($old === $new) {
-            return; // the value didn't change: nothing to do
+            return;
         }
         if ($old !== null) {
             $index['file'] = null;
@@ -5986,14 +6304,14 @@ final class FieldIndex
         }
     }
 
-    /**
-     * A segment's field index, current (the data lines after the bytes it covers are replayed). Null when
-     * there is none that fits the segment (missing, of another epoch, damaged): see ensureSegmentFieldIndex.
-     * @return array|null
-     */
+
+
+
+
+
     private function readFieldIndex($dbname, $field, $shardId = null, $path = null, $key = null)
     {
-        // The segment's key index (currentKeyIndex() inlined: this is the hot path of every lookup)
+
         if ($key === null) {
             $dataPath = $this->segments->segDataPath($dbname, $shardId);
             $key = isset($this->verifiedIndexes[\noneDB\Internal\Storage\Checkpoints::ckptPath($dataPath)]) ? ($this->indexCache[\noneDB\Internal\Storage\Checkpoints::ckptPath($dataPath)] ?? null) : null;
@@ -6010,18 +6328,18 @@ final class FieldIndex
             if ($index['s'] === (int)$key['s'] && $index['e'] === $key['e'] && $index['e'] !== null) {
                 $this->metrics['hits']++;
                 if (isset($index['due']) && $this->noWrites === 0 && $this->multiLock === 0) {
-                    unset($index['due'], $this->fieldIndexCache[$path]['due']); // a checkpoint a read-only load put off
+                    unset($index['due'], $this->fieldIndexCache[$path]['due']);
                     if ($this->secondary->maybeSecondaryReaderCheckpoint($dbname, $shardId, 'fx', $field, $index)) {
                         $this->fieldIndexCache[$path]['due'] = true;
                     }
                     return $this->fieldIndexCache[$path];
                 }
-                return $index; // the usual case: nothing written since
+                return $index;
             }
             if ($index['e'] !== null && $index['e'] === $key['e'] && $index['s'] <= (int)$key['s']) {
                 $this->metrics['hits']++;
                 if ($index['s'] < (int)$key['s']) {
-                    unset($this->fieldIndexCache[$path], $index['due']); // sole owner while it changes
+                    unset($this->fieldIndexCache[$path], $index['due']);
                     $this->replayFieldIndex($dbname, $shardId, $index, (int)$key['s']);
                     $this->fieldIndexCache[$path] = $index;
                     if ($this->secondary->maybeSecondaryReaderCheckpoint($dbname, $shardId, 'fx', $field, $index)) {
@@ -6041,7 +6359,7 @@ final class FieldIndex
         if ($buckets === null) {
             return null;
         }
-        unset($this->fieldIndexCache[$path . '#pg']); // the whole index replaces its pages
+        unset($this->fieldIndexCache[$path . '#pg']);
         $index = $this->newFieldIndex($field);
         $index['b'] = $buckets;
         $index['s'] = $file[0]['s'];
@@ -6068,9 +6386,9 @@ final class FieldIndex
         $index['s'] = $to;
     }
 
-    /**
-     * Write a field index checkpoint (exclusive lock or a reader: the content is the data's)
-     */
+
+
+
     public function writeFieldIndex($dbname, $field, array &$index, $shardId = null)
     {
         if ($index['e'] === null) {
@@ -6081,7 +6399,7 @@ final class FieldIndex
         if ($crc === null) {
             return false;
         }
-        // Buckets that are still those of the file: its body (canonical, checked when it was read) is theirs
+
         $old = $index['file'] === null ? null : $this->secondary->readSecondaryFile($path);
         if ($old !== null && ($old[0]['w'] ?? null) === $index['file']) {
             $body = $old[1];
@@ -6109,11 +6427,11 @@ final class FieldIndex
         return true;
     }
 
-    /**
-     * Buckets in the fixed order of an index file, so the file is the same whoever writes it: bucket ids
-     * in byte order (ksort, in C), keys of a bucket ascending. Range queries sort their own views
-     * (fieldIndexViews), so no order by value is needed here.
-     */
+
+
+
+
+
     public static function canonicalBuckets(array &$buckets)
     {
         ksort($buckets, SORT_STRING);
@@ -6128,9 +6446,9 @@ final class FieldIndex
         }
     }
 
-    /**
-     * The number of an "i…" or "d…" bucket
-     */
+
+
+
     private static function bucketNumber($bucket)
     {
         if ($bucket[0] === 'i') {
@@ -6140,10 +6458,10 @@ final class FieldIndex
         return $unpacked === false ? 0.0 : $unpacked[1];
     }
 
-    /**
-     * Delete a field's index file of a segment. What the process holds of it is the caller's: each of them puts
-     * another index in its place or drops what it holds of the database right after.
-     */
+
+
+
+
     public function deleteFieldIndexFile($dbname, $field, $shardId = null)
     {
         $path = $this->getFieldIndexPath($dbname, $field, $shardId);
@@ -6151,27 +6469,27 @@ final class FieldIndex
         return !file_exists($path) || $this->io->fsUnlink($path);
     }
 
-    /**
-     * Get list of indexed fields for a database
-     * @return array
-     */
+
+
+
+
     public function getIndexedFields($dbname)
     {
         return $this->getIndexManifest($dbname)['fields'];
     }
 
-    /**
-     * Check if a field has an index
-     * @return bool
-     */
+
+
+
+
     public function isFieldIndexed($dbname, $field)
     {
         return in_array((string)$field, $this->getIndexedFields($dbname), true);
     }
 
-    /**
-     * Invalidate field index cache for a database
-     */
+
+
+
     public function invalidateFieldIndexCache($dbname)
     {
         $prefix = $this->layout->dbHome($dbname);
@@ -6182,11 +6500,11 @@ final class FieldIndex
         }
     }
 
-    /**
-     * A segment's field index: the current one, or built from the data (exclusive lock). Null when none
-     * can be used (the caller scans).
-     * @return array|null
-     */
+
+
+
+
+
     public function ensureSegmentFieldIndex($dbname, $shardId, $field, $path = null, $key = null)
     {
         $index = $this->readFieldIndex($dbname, $field, $shardId, $path, $key);
@@ -6194,7 +6512,7 @@ final class FieldIndex
             return $index;
         }
         if ($this->noWrites > 0 || $this->multiLock > 0) {
-            return null; // checkIntegrity(), explain(), a snapshot: nothing is built, the segment is scanned
+            return null;
         }
         return $this->locks->withLock($dbname, true, function () use ($dbname, $shardId, $field) {
             $index = $this->readFieldIndex($dbname, $field, $shardId);
@@ -6209,23 +6527,23 @@ final class FieldIndex
         }, 'buildFieldIndex');
     }
 
-    /**
-     * Keys of a field index with exactly this value
-     * @return array
-     */
+
+
+
+
     public function fieldIndexKeys(array $index, $value)
     {
         $keys = $index['b'][is_string($value) ? 's' . $value : \noneDB\Internal\Query\Values::valueKey($value)] ?? [];
         return is_int($keys) ? [$keys] : $keys;
     }
 
-    /**
-     * Keys of a segment with this value through a point lookup in its paged file (§6.5.1): the pages on the
-     * path to the value and the data lines after the bytes the file covers, without loading the index.
-     * Null when the index is loaded, its tail is long (loading it writes a new checkpoint), or there is no
-     * file that fits.
-     * @return array|null
-     */
+
+
+
+
+
+
+
     private function pointKeys($dbname, $shardId, $field, $value, $path, $key = null)
     {
         $key = $key ?? $this->checkpoints->readJsonlIndex($dbname, $shardId);
@@ -6235,22 +6553,22 @@ final class FieldIndex
         $pk = $path . '#pg';
         $paged = $this->fieldIndexCache[$pk] ?? null;
         if ($paged !== null && $key['e'] !== null && ($paged['fit'] ?? null) === $key['e']) {
-            $this->cacheTouch[$pk] = ++$this->cacheTick; // kept, and checked against this epoch: openPagedIndex() in short
+            $this->cacheTouch[$pk] = ++$this->cacheTick;
             $this->metrics['hits']++;
         } elseif (($paged = $this->openPagedIndex($dbname, $shardId, $path, $field, $key)) === null) {
             return null;
         }
-        // A long tail is replayed by loading the index, which writes a new checkpoint of it (§6.5): point
-        // lookups don't leave the same lines to every new process. An index in repeated use is loaded too
-        // (decided once per operation).
+
+
+
         $end = (int)$key['s'];
         if ($end < $paged['h']['s']
             || ($end !== $paged['h']['s'] && $this->secondary->secondaryTailIsLong($paged['h']['s'], $end, $paged['size']))) {
             return null;
         }
         if ($paged['ses'] !== $this->sessionCounter) {
-            // One more operation on the pages, counted in place (the entry isn't copied); loadWholeNow() only
-            // once the operations may have paid for the load
+
+
             $entries = (int)($paged['h']['c'] ?? intdiv($paged['size'], 16));
             $paged = null;
             $this->fieldIndexCache[$pk]['ses'] = $this->sessionCounter;
@@ -6263,31 +6581,31 @@ final class FieldIndex
         $bucket = is_string($value) ? 's' . $value : \noneDB\Internal\Query\Values::valueKey($value);
         $found = $this->pagedLookup($path, $bucket);
         if ($found === false) {
-            // Another reader replaced the file since its header was read here: once more from the new one
+
             $paged = $this->openPagedIndex($dbname, $shardId, $path, $field, $key);
             $found = $paged === null ? null : $this->pagedLookup($path, $bucket);
         }
         if (!is_array($found)) {
-            unset($this->fieldIndexCache[$pk]); // a damaged page: the whole file is read (and rebuilt)
+            unset($this->fieldIndexCache[$pk]);
             return null;
         }
-        $covered = $this->fieldIndexCache[$pk]['h']['s']; // the file the pages came from (a new one after a retry)
+        $covered = $this->fieldIndexCache[$pk]['h']['s'];
         if ($end < $covered) {
             return null;
         }
         if ($end === $covered) {
             return $found;
         }
-        // The lines after the file: the newest bucket of each key in them (null: tombstone or no indexable
-        // value) and the keys of each bucket. A key in them leaves the file's answer; the keys whose newest
-        // line holds this value join it. Kept with the pages and changed in place: a lookup after a write
-        // takes in the lines that write added.
-        $paged = null; // no copy of the entry while its tail changes
+
+
+
+
+        $paged = null;
         $tail = &$this->fieldIndexCache[$pk]['tail'];
         $known = count($tail['last'] ?? []);
         if ($tail === null || $tail['to'] > $end) {
-            // none yet (a file opened anew has none); or lines it took in are gone, which the dropping of a
-            // database's caches at every cut rules out: never an answer from such lines
+
+
             $tail = ['to' => $covered, 'last' => [], 'by' => []];
         }
         if ($tail['to'] !== $end) {
@@ -6325,21 +6643,21 @@ final class FieldIndex
         return $keys;
     }
 
-    /** Entries of an .fx whose whole load costs about one paged lookup more than an array lookup (§6.5.1) */
+
     private const ENTRIES_PER_LOOKUP = 20;
 
-    /** The body of an .fx in use (from its second operation) of at most this many bytes is read whole on a page miss (§6.5.1) */
+
     private const RAW_BODY = 262144;
 
-    /** An .fx file of at most this many bytes is loaded whole at its first use (§6.5.1) */
+
     public const WHOLE_AT_FIRST_USE = 65536;
 
-    /**
-     * True when an .fx file not loaded whole is small enough to be loaded at this use, and memory allows (its
-     * decoded form estimated at 16 bytes per byte of the file). Not in the process's first operation (lock
-     * session): a single cold operation reads the pages it needs, decoding pays off only when more follow.
-     * The size: the pages kept of it (header and body), else the file's.
-     */
+
+
+
+
+
+
     private function wholeAtFirstUse($path)
     {
         if ($this->sessionCounter < 2) {
@@ -6350,12 +6668,12 @@ final class FieldIndex
         return $size !== false && $size <= self::WHOLE_AT_FIRST_USE && \noneDB\Internal\Cache\CacheManager::decodeFits(16 * $size);
     }
 
-    /**
-     * True when an .fx in repeated use should be loaded whole now, while memory allows (plan D6: hot segments
-     * decoded within the budget): once its operations have paid for the load (at least two, one per
-     * ENTRIES_PER_LOOKUP entries). A query that runs once, an index used now and then and a process near its
-     * cache limit keep the pages.
-     */
+
+
+
+
+
+
     private function loadWholeNow($key)
     {
         $entry = &$this->fieldIndexCache[$key];
@@ -6375,10 +6693,10 @@ final class FieldIndex
         return \noneDB\Internal\Cache\CacheManager::decodeFits(128 + 48 * $entries + 24 * $held);
     }
 
-    /**
-     * The header of an .fx file that fits its segment, kept with its pages in fieldIndexCache[path#pg]; null
-     * when there is none
-     */
+
+
+
+
     private function openPagedIndex($dbname, $shardId, $path, $field, $key = null)
     {
         $entry = $this->fieldIndexCache[$path . '#pg'] ?? null;
@@ -6399,15 +6717,15 @@ final class FieldIndex
                 fclose($fp);
                 return null;
             }
-            // 'id': the header up to the end of its write token, read again before each page (§6.5.1)
-            // 'size': the body's bytes (the root is its last page)
+
+
             $entry = ['h' => $header, 'id' => substr($line, 0, $w + 6 + strlen($header['w'])), 'at' => strlen($line), 'pages' => [], 'dirs' => [],
                 'size' => (int)$header['pg']['root'][0] + (int)$header['pg']['root'][1], 'bytes' => 2 * strlen($line), 'uses' => 0, 'ses' => -1];
             if ((fstat($fp)['size'] ?? null) !== $entry['at'] + $entry['size']) {
                 fclose($fp);
-                return null; // the root is the file's last page: a body the file doesn't hold is never asked for
+                return null;
             }
-            // Every lookup starts at the root: read with the header, from the same file
+
             [$offset, $length] = $header['pg']['root'];
             fseek($fp, $entry['at'] + (int)$offset);
             $root = PagedFile::open((string)fread($fp, (int)$length));
@@ -6426,8 +6744,8 @@ final class FieldIndex
             $this->cacheGrew = true;
         }
         $this->cacheTouch[$path . '#pg'] = ++$this->cacheTick;
-        // A segment index fits while its key index keeps the epoch it was checked against (the bytes it
-        // covers can't change within an epoch): checked once, not at every lookup
+
+
         if ($key === null || $key['e'] === null || ($entry['fit'] ?? null) !== $key['e']) {
             if (!$this->secondary->secondaryFits($dbname, $shardId, $entry['h'], 'fx', $field)) {
                 unset($this->fieldIndexCache[$path . '#pg']);
@@ -6440,15 +6758,15 @@ final class FieldIndex
         return $entry;
     }
 
-    /**
-     * The keys of a bucket in an opened .fx ([] when the value isn't in it); null when a page on the path is
-     * damaged; false when another process replaced the file since its header was read (a reader's checkpoint):
-     * its pages are dropped, they don't fit the new file. Pages are kept as they are; a data page is searched
-     * where it is (§6.5.1 lookup step 3).
-     */
+
+
+
+
+
+
     private function pagedLookup($path, $bucket)
     {
-        // Every page on the path kept: answered from them, no handle and no header read
+
         $kept = $this->fieldIndexCache[$path . '#pg'];
         $pg = $kept['h']['pg'];
         [$offset, $length] = $pg['root'];
@@ -6463,16 +6781,16 @@ final class FieldIndex
             return PagedFile::fxMember($kept['pages'][$offset], $bucket);
         }
         if ($level === 0 && isset($kept['ok'][$offset])) {
-            // The page inside the body read whole, its crc checked: searched where it is
+
             return PagedFile::fxMember($kept['raw'], $bucket, $offset, $offset + $length - 4);
         }
         unset($kept);
         $entry = &$this->fieldIndexCache[$path . '#pg'];
         [$offset, $length] = $pg['root'];
-        $fp = null; // one handle for the pages of this lookup, opened when a page isn't kept
+        $fp = null;
         try {
             for ($level = (int)$pg['levels']; $level > 0; $level--) {
-                // Directory pages are kept decoded (few, reused by every lookup)
+
                 $children = $entry['dirs'][$offset] ?? null;
                 if ($children === null) {
                     $page = $this->readPage($path, $entry, $fp, $offset, $length);
@@ -6492,7 +6810,7 @@ final class FieldIndex
                 }
                 [$offset, $length] = $child;
             }
-            // A data page is kept as it is, and searched where it is
+
             $page = $entry['pages'][$offset] ?? null;
             if ($page === null) {
                 $page = $this->readPage($path, $entry, $fp, $offset, $length);
@@ -6500,7 +6818,7 @@ final class FieldIndex
                     return $page;
                 }
                 if (isset($entry['raw'])) {
-                    $entry['ok'][$offset] = true; // checked once; searched inside the body from now on
+                    $entry['ok'][$offset] = true;
                     return PagedFile::fxMember($entry['raw'], $bucket, $offset, $offset + $length - 4);
                 }
                 $entry['pages'][$offset] = $page;
@@ -6515,15 +6833,15 @@ final class FieldIndex
         }
     }
 
-    /**
-     * Read one page of an opened paged file through the lookup's handle (opened on first use, its header
-     * checked against the one the entry holds): the page without its crc; null when it is damaged or the
-     * file can't be opened; false when the file was replaced (the entry is dropped)
-     */
+
+
+
+
+
     private function readPage($path, array &$entry, &$fp, $offset, $length)
     {
         if ($length < 1 || $offset + $length > $entry['size']) {
-            return null; // a child outside the body
+            return null;
         }
         if (isset($entry['raw'])) {
             return PagedFile::open(substr($entry['raw'], $offset, $length));
@@ -6541,8 +6859,8 @@ final class FieldIndex
         }
         if ($entry['uses'] >= 2 && $entry['size'] <= self::RAW_BODY
             && \noneDB\Internal\Cache\CacheManager::decodeFits(2 * $entry['size'])) {
-            // An .fx in use in a later operation: its body read whole from this handle (header checked), and
-            // every page of it answered from those bytes; the pages kept so far are in them
+
+
             fseek($fp, $entry['at']);
             $raw = (string)fread($fp, $entry['size']);
             $this->cache->noteIndexRead(strlen($raw));
@@ -6564,9 +6882,9 @@ final class FieldIndex
         return $page;
     }
 
-    /**
-     * Every bucket of a paged .fx body: [bucket => key | [keys]]; null when the file is damaged
-     */
+
+
+
     public function decodeFieldIndexBody(array $header, $body)
     {
         $pg = $header['pg'] ?? null;
@@ -6587,11 +6905,11 @@ final class FieldIndex
         return $buckets;
     }
 
-    /**
-     * The equality filters field indexes can answer: [field => value], empty when there are none. A query works
-     * this out once, not per segment.
-     * @return array
-     */
+
+
+
+
+
     public function indexedFilters($dbname, array $filters)
     {
         $usable = [];
@@ -6608,17 +6926,17 @@ final class FieldIndex
     }
 
 
-    /**
-     * Candidate keys of a segment for filters of indexedFilters()
-     * @param array|null $key The segment's key index, when the caller just read it
-     * @return array
-     */
+
+
+
+
+
     public function segmentCandidates($dbname, $shardId, array $usable, $key = null)
     {
         $candidates = null;
         foreach ($usable as $field => $value) {
-            // Loaded whole (or small enough to be at its first use): answered from memory, readFieldIndex()
-            // replays newer lines; else a point lookup
+
+
             $path = $this->getFieldIndexPath($dbname, (string)$field, $shardId);
             $keys = isset($this->fieldIndexCache[$path]) || $this->wholeAtFirstUse($path)
                 ? null : $this->pointKeys($dbname, $shardId, (string)$field, $value, $path, $key);
@@ -6627,9 +6945,9 @@ final class FieldIndex
                     $index = $this->ensureSegmentFieldIndex($dbname, $shardId, $field, $path, $key);
                 } catch (\Throwable $e) {
                     if ($e->getCode() === \noneDB::LOCK_FAILED) {
-                        throw $e; // never read without the lock
+                        throw $e;
                     }
-                    $index = null; // can't be built: scan
+                    $index = null;
                 }
                 $keys = $index === null ? null : $this->fieldIndexKeys($index, $value);
             }
@@ -6644,14 +6962,14 @@ final class FieldIndex
         return $candidates;
     }
 
-    // ==================== RANGE VIEWS (I3) ====================
 
-    /**
-     * Candidate keys of a segment whose field value may satisfy every range condition ($gt, $gte, $lt,
-     * $lte => operand): a superset, the caller checks every record. Null: no usable index (scan).
-     * @param array $conditions [operator => operand]
-     * @return array|null
-     */
+
+
+
+
+
+
+
     public function fieldIndexRangeCandidates($dbname, $shardId, $field, array $conditions)
     {
         if (!$this->fieldIndexEnabled || !$this->isFieldIndexed($dbname, $field)) {
@@ -6673,14 +6991,14 @@ final class FieldIndex
         if (isset($this->fieldIndexCache[$path])) {
             $this->fieldIndexCache[$path]['views'] = $views;
         }
-        $buckets = null; // bucket => true
+        $buckets = null;
         foreach ($conditions as $op => $operand) {
             if (!in_array($op, ['$gt', '$gte', '$lt', '$lte'], true)) {
                 return null;
             }
             $found = $this->rangeBuckets($views, $op, $operand);
             if ($found === null) {
-                return null; // an operand nothing compares with: no help from the index
+                return null;
             }
             $buckets = $buckets === null ? $found : array_intersect_key($buckets, $found);
             if (empty($buckets)) {
@@ -6704,21 +7022,21 @@ final class FieldIndex
         return $keys;
     }
 
-    /**
-     * The `v` of a field's .fx and .gfx files (STORAGE_FORMAT.md §6.5): 1 for a name without ".", 2 for one with "."
-     * (its values read as a path); a file of another `v` is built again
-     */
+
+
+
+
     public static function version($field): int
     {
         return strpos((string)$field, '.') === false ? 1 : 2;
     }
 
-    /**
-     * A TTL rule's view of a segment (exclusive lock; the index built if missing, whatever fieldIndexEnabled says):
-     * the keys whose field holds an int or a float of at most $bound, and the smallest int or float above it (null:
-     * none). Null when no index can be used (the caller scans).
-     * @return array|null [keys, next]
-     */
+
+
+
+
+
+
     public function numbersAtMost($dbname, $shardId, $field, $bound)
     {
         $index = $this->ensureSegmentFieldIndex($dbname, $shardId, $field);
@@ -6730,7 +7048,7 @@ final class FieldIndex
         $next = null;
         foreach ($views['numIds'] as $bucket) {
             if ($bucket[0] === 's') {
-                continue; // a numeric string: no time
+                continue;
             }
             $number = self::bucketNumber($bucket);
             if ($number <= $bound) {
@@ -6746,17 +7064,17 @@ final class FieldIndex
         return [$keys, $next];
     }
 
-    /**
-     * Sorted views of a field index's buckets: numbers (ints, floats and numeric strings, by value) and
-     * strings (byte order)
-     * @return array ['num' => [float values], 'numIds' => [their buckets], 'str' => [strings], 'strIds' => [their buckets]]
-     */
+
+
+
+
+
     private function fieldIndexViews(array $index)
     {
         if ($index['views'] !== null) {
             return $index['views'];
         }
-        // Sort keys first, then one array_multisort per view (a comparator per pair is far slower)
+
         $numValues = [];
         $numIds = [];
         $strValues = [];
@@ -6782,25 +7100,25 @@ final class FieldIndex
         return ['num' => $numValues, 'numIds' => $numIds, 'str' => $strValues, 'strIds' => $strIds];
     }
 
-    /**
-     * Buckets whose values may compare as $op with $operand (\noneDBQuery::compareValues semantics: numbers
-     * and numeric strings numerically, other strings by byte order; null, booleans and arrays compare
-     * with nothing). Ties of different types are included (rechecked by the caller).
-     * @return array|null bucket => true; null when the operand can't be compared
-     */
+
+
+
+
+
+
     private function rangeBuckets(array $views, $op, $operand)
     {
         if (is_float($operand) && is_nan($operand)) {
-            return []; // NAN matches nothing
+            return [];
         }
         if (is_int($operand) || is_float($operand) || (is_string($operand) && is_numeric($operand))) {
             $x = (float)$operand;
-            // A wider band at the boundary: values above 2^53 compare as floats here and as ints there
+
             $slack = abs($x) >= 9007199254740992.0 ? max(1.0, abs($x) * 4.0e-16) : 0.0;
             [$from, $length] = $this->rangeSlice($views['num'], $op, $x, $slack);
             $found = array_fill_keys(array_slice($views['numIds'], $from, $length), true);
             if (is_string($operand)) {
-                // A numeric string operand compares with non-numeric strings by byte order too
+
                 [$from, $length] = $this->rangeSliceStrings($views['str'], $op, $operand);
                 $found += array_fill_keys(array_slice($views['strIds'], $from, $length), true);
             }
@@ -6813,11 +7131,11 @@ final class FieldIndex
         return null;
     }
 
-    /**
-     * Where the entries of a sorted numeric view on the operator's side of $x are, [from, length] (binary search; $slack widens it).
-     * Without slack ($x below 2^53, where these floats are exact) a strict operator leaves out the values
-     * equal to $x: compareValues() finds them equal too, so they never match
-     */
+
+
+
+
+
     private function rangeSlice(array $list, $op, $x, $slack)
     {
         $n = count($list);
@@ -6850,10 +7168,10 @@ final class FieldIndex
         return [0, $lo];
     }
 
-    /**
-     * Where the entries of the sorted string view on the operator's side of $x are, [from, length] (the string
-     * $x itself only for $gte and $lte)
-     */
+
+
+
+
     private function rangeSliceStrings(array $list, $op, $x)
     {
         $n = count($list);
@@ -6884,7 +7202,7 @@ final class FieldIndex
         return [0, $lo];
     }
 
-    /** A shard's field index for the global one: as it is, or built from the data (and written) when there is none */
+
     public function shardFieldIndex($dbname, $shardId, $field)
     {
         $index = $this->readFieldIndex($dbname, $field, $shardId);
@@ -6895,10 +7213,10 @@ final class FieldIndex
         return $index;
     }
 
-    /**
-     * After the switch to the sharded layout: the single layout's index files go; every shard's field and
-     * spatial indexes are built from the data
-     */
+
+
+
+
     public function rebuildIndexesAfterSwitch($dbname)
     {
         $manifest = $this->getIndexManifest($dbname);
@@ -6928,14 +7246,14 @@ preg_match, random_bytes, sort, str_repeat, strlen, strncmp, strpos, substr, unp
 
 use const PHP_SAPI;
 
-/**
- * @internal
- */
+
+
+
 final class GlobalFieldIndex
 {
-    /** @var \noneDB\Internal\Core\Kernel */
+
     private $k;
-    /** @var \noneDB\Internal\Cache\Runtime */
+
     private $rt;
 
     private $dataEpochs;
@@ -6975,10 +7293,10 @@ final class GlobalFieldIndex
         unset($this->cache, $this->checkpoints, $this->fieldIndex, $this->io, $this->layout, $this->locks, $this->rtree, $this->secondary, $this->segments, $this->shardMeta);
     }
 
-    /**
-     * Bind what this service uses: the instance's values and the process-wide ones by reference, the
-     * other services by handle (Kernel calls it once every service exists)
-     */
+
+
+
+
     public function bind(): void
     {
         $this->dataEpochs = &$this->k->dataEpochs;
@@ -7002,17 +7320,17 @@ final class GlobalFieldIndex
         $this->secondaryChecked = &$this->rt->secondaryChecked;
     }
 
-    /**
-     * A handle to another service, bound on first use
-     */
+
+
+
     public function __get(string $name)
     {
         return $this->$name = $this->k->$name;
     }
 
-    /**
-     * Drop the handles to the kernel and the other services (the instance is gone)
-     */
+
+
+
     public function unbind(): void
     {
         $this->cache = null;
@@ -7029,34 +7347,34 @@ final class GlobalFieldIndex
         $this->rt = null;
     }
 
-    // ==================== GLOBAL FIELD INDEX (shard skip) ====================
-    // indexes/{token}.gfx (docs/STORAGE_FORMAT.md §6.5.2): per shard, a filter of the bucket ids of its field
-    // index at the bytes [0, s) its entry {"s","e","h"} names, bit-sliced: row r holds bit r of every shard's
-    // filter, one bit per shard, rows in pages with a crc. While the lock epoch is the one recorded (le), no data
-    // file was replaced, so every entry still describes its shard; otherwise each entry is checked against its
-    // shard (epoch and checksum). A shard is skipped only when it has an entry that fits, its filter rules the
-    // value out, and its lines after s don't have it either. No entry: never skipped. A shard's filter is
-    // replaced when its field index is checkpointed, never per write. In memory: the header ('le', 'sh', 'bits',
-    // 'width'; 'id' and 'at': the header bytes through w and where the pages start, of the file it was read
-    // from; 'uses', 'ses': its operations; 'body': the pages, once loaded whole) and 'cols', the filters this
-    // session changed and hasn't written yet ('grow': one of them needs larger sizes, the file is made again).
+
+
+
+
+
+
+
+
+
+
+
 
     public function getGlobalFieldIndexPath($dbname, $field)
     {
         return $this->secondary->secondaryPath($dbname, 'gfx', $field);
     }
 
-    /**
-     * The global field index of a field: its header, checked (§6.5.2); null when there is no valid file
-     * @return array|null
-     */
+
+
+
+
     private function readGlobalFieldIndex($dbname, $field, $path = null)
     {
         $path = $path ?? $this->getGlobalFieldIndexPath($dbname, $field);
         $this->cacheTouch[$path] = ++$this->cacheTick;
         if (array_key_exists($path, $this->fieldIndexCache)) {
             $this->metrics['hits']++;
-            return $this->fieldIndexCache[$path]; // the header, or null (no valid file)
+            return $this->fieldIndexCache[$path];
         }
         $this->metrics['misses']++;
         $global = $this->globalFieldHeader($path, $field);
@@ -7066,10 +7384,10 @@ final class GlobalFieldIndex
         return $global;
     }
 
-    /**
-     * What the header of a global field index file says (§6.5.2), checked; null when there is no valid file
-     * @return array|null
-     */
+
+
+
+
     private function globalFieldHeader($path, $field)
     {
         clearstatcache(true, $path);
@@ -7097,11 +7415,11 @@ final class GlobalFieldIndex
         return $global;
     }
 
-    /**
-     * For checkIntegrity(): a field's global index as its file has it now, with the file's 'path'; null when
-     * there is no valid file (it is made when it is used). The cache is neither asked nor changed.
-     * @return array|null
-     */
+
+
+
+
+
     public function globalFieldFile($dbname, $field)
     {
         $path = $this->getGlobalFieldIndexPath($dbname, $field);
@@ -7109,22 +7427,22 @@ final class GlobalFieldIndex
         return $global === null ? null : $global + ['path' => $path];
     }
 
-    /**
-     * For checkIntegrity(): the lowest key of $covered (bucket id => key) whose bucket id the filter of a shard in a
-     * global field index file rules out: one of its six probe rows has not the shard's bit (§6.5.2). Null when it
-     * rules none out; also when the file is no longer the one whose header was read, or a page of it is damaged (the
-     * lookups read such a file again or make it again: they take nothing from it).
-     *
-     * Every probe of every value is asked, in row order: the pages that hold one are read from the file once, one
-     * after the other (16 bytes of memory a probe, six a value). $verified keeps, from shard to shard, the pages whose
-     * checksum was checked.
-     * @param array $global globalFieldFile()
-     * @return int|null
-     */
+
+
+
+
+
+
+
+
+
+
+
+
     public function globalFilterLacks(array $global, int $shardId, array $covered, array &$verified)
     {
         $rb = $global['width'] >> 3;
-        $per = ShardFilters::pageRows($global['bits'], $global['width']); // a power of two
+        $per = ShardFilters::pageRows($global['bits'], $global['width']);
         $stored = $per * $rb + 4;
         $inPage = $per - 1;
         $shift = 0;
@@ -7143,7 +7461,7 @@ final class GlobalFieldIndex
             $at = $shardId >> 3;
             $bit = chr(1 << ($shardId & 7));
             $lacks = null;
-            $read = -1; // the page that is held
+            $read = -1;
             $page = '';
             foreach (ShardFilters::probeList(array_keys($covered), $global['bits']) as $probe) {
                 $row = $probe >> 31;
@@ -7168,27 +7486,27 @@ final class GlobalFieldIndex
         }
     }
 
-    /** A size of a global field index: a power of two of at least $min */
+
     private static function isSize($n, $min)
     {
         return is_int($n) && $n >= $min && ($n & ($n - 1)) === 0;
     }
 
-    /** Bytes of the pages of a global field index of these sizes */
+
     private static function globalBodyBytes($bits, $width)
     {
         $per = ShardFilters::pageRows($bits, $width);
         return intdiv($bits, $per) * ($per * ($width >> 3) + 4);
     }
 
-    /**
-     * The shards whose filter may hold a bucket id (§6.5.2), with the filters this session changed and hasn't
-     * written yet: the AND of its six probe rows. The rows come from the body when it is loaded; else from the
-     * pages that hold them, read from the file after its header (read again from the same handle). The body is
-     * loaded whole at the file's second operation, when memory allows (every page's crc checked). Null when the
-     * file is damaged or gone; false when another process replaced it since its header was read.
-     * @return int[]|null|false ascending
-     */
+
+
+
+
+
+
+
+
     private function globalHolders($path, $bucket)
     {
         $global = $this->fieldIndexCache[$path];
@@ -7259,12 +7577,12 @@ final class GlobalFieldIndex
         return $held;
     }
 
-    /**
-     * Write the global field index (exclusive lock, or a reader: the content is a function of the shards' field
-     * indexes): its pages copied from the file it was read from, with the bits of the filters of 'cols' in place
-     * of the old ones. Made again from every shard's field index when the sizes must grow, there was no valid
-     * file, or the old one can't be copied (replaced or gone since, a damaged page).
-     */
+
+
+
+
+
+
     public function writeGlobalFieldIndex($dbname, $field, array $global)
     {
         $path = $this->getGlobalFieldIndexPath($dbname, $field);
@@ -7294,7 +7612,7 @@ final class GlobalFieldIndex
                 }
                 yield ShardFilters::seal($rows);
             }
-            fclose($source); // before the rename: Windows doesn't replace a file that is open
+            fclose($source);
         };
         $damaged = false;
         try {
@@ -7311,9 +7629,9 @@ final class GlobalFieldIndex
         }
     }
 
-    /**
-     * Write a global field index file ($pages: its sealed pages, in order) and keep its header as the cached one
-     */
+
+
+
     private function writeGlobalFile($dbname, $field, $path, array $sh, $bits, $width, iterable $pages)
     {
         $lockPath = $this->locks->getLockPath($dbname);
@@ -7335,17 +7653,17 @@ final class GlobalFieldIndex
         unset($this->globalSkip[$lockPath][$path], $this->lockRegistry[$lockPath]['globals'][$path]);
     }
 
-    /**
-     * A shard's field index checkpointed: its filter and entry replace the old ones in the global field index
-     * (written when the lock session ends)
-     */
+
+
+
+
     public function updateGlobalFieldShard($dbname, $field, $shardId, array $index)
     {
         $entry = $this->globalEntry($dbname, $shardId, $index);
         $hotKey = $this->getGlobalFieldIndexPath($dbname, $field) . '#hot';
         if (isset($this->fieldIndexCache[$hotKey])) {
-            // This process's exact map follows: the shard's entry replaced, its values added (a value it no longer
-            // holds stays listed: the shard is read for it)
+
+
             $hot = &$this->fieldIndexCache[$hotKey];
             if ($entry === null) {
                 unset($hot['sh'][$shardId]);
@@ -7360,7 +7678,7 @@ final class GlobalFieldIndex
                             }
                         } elseif (!in_array($shardId, $hot['map'][$bucket], true)) {
                             $hot['map'][$bucket][] = $shardId;
-                            sort($hot['map'][$bucket]); // holders in shard order: the order of the records read
+                            sort($hot['map'][$bucket]);
                         }
                     }
                 }
@@ -7370,19 +7688,19 @@ final class GlobalFieldIndex
         }
         $global = $this->readGlobalFieldIndex($dbname, $field);
         if ($global === null) {
-            // No valid file: made from every shard when the session ends, as a lookup would
+
             $this->deferGlobalWrite($dbname, 'gfx', $field, ['le' => null, 'sh' => [], 'bits' => 64, 'width' => 8, 'id' => null, 'cols' => [], 'grow' => true]);
             return;
         }
         $global = $this->secondary->freshGlobalEntries($dbname, $global);
         if ($entry === null) {
-            unset($global['sh'][$shardId], $global['cols'][$shardId]); // never skipped
+            unset($global['sh'][$shardId], $global['cols'][$shardId]);
         } elseif (self::sameIdsSince($index, $global['sh'][$shardId] ?? null)) {
-            $global['sh'][$shardId] = $entry; // the bucket ids its bits were made from: they stay
+            $global['sh'][$shardId] = $entry;
         } elseif (32 * count($index['b']) > $global['bits'] || $shardId >= $global['width']) {
-            // No room for the shard's filter: the file is made again from every shard when the session ends. Until
-            // then the shard keeps the entry its filter in the file was made for (its lines since are checked), or
-            // has none (it is read): the new entry without its filter would rule the shard out for every value
+
+
+
             $global['grow'] = true;
         } else {
             $global['cols'][$shardId] = ShardFilters::filter(array_keys($index['b']), $global['bits']);
@@ -7391,20 +7709,20 @@ final class GlobalFieldIndex
         $this->deferGlobalWrite($dbname, 'gfx', $field, $global);
     }
 
-    /**
-     * True when a shard's entry in the global index (or in the exact map) is of a checkpoint of its field index
-     * since which the index's bucket ids haven't changed: the filter and the values listed with it are the index's.
-     * Of the same epoch: offsets of a replaced data file (this process's compaction keeps its map) say nothing.
-     */
+
+
+
+
+
     private static function sameIdsSince(array $index, ?array $entry)
     {
         return $entry !== null && $index['idsAt'] !== null && $entry['e'] === $index['e'] && $entry['s'] >= $index['idsAt'];
     }
 
-    /**
-     * Keep a changed global field or spatial index in the cache and write it when the lock session ends
-     * (flushPendingGlobals()); without a lock at once
-     */
+
+
+
+
     public function deferGlobalWrite($dbname, $kind, $field, array $global)
     {
         $lock = $this->locks->getLockPath($dbname);
@@ -7427,11 +7745,11 @@ final class GlobalFieldIndex
         $this->lockRegistry[$lock]['globals'][$path] = [$kind, $field, $this->locks->registryEpoch($lock)];
     }
 
-    /**
-     * The global entry of a shard's field index (the bytes it covers, its epoch and their checksum); null when
-     * it can't have one (no epoch, data file gone)
-     * @return array|null
-     */
+
+
+
+
+
     private function globalEntry($dbname, $shardId, array $index)
     {
         if ($index['e'] === null) {
@@ -7441,13 +7759,13 @@ final class GlobalFieldIndex
         return $crc === null ? null : ['s' => (int)$index['s'], 'e' => $index['e'], 'h' => $crc];
     }
 
-    /**
-     * Make the global field index again from every shard's field index (exclusive lock, or a reader): the sizes and
-     * the shards' entries from a first pass, then the rows in parts of whole pages, each part one more pass over the
-     * shards that sets the probe bits falling into it. A part holds at most a quarter of the cache limit (all rows
-     * at once without a limit); the cache evicts between the shards: the process holds a part and one shard's index.
-     * @return array|null The header, as readGlobalFieldIndex() returns it
-     */
+
+
+
+
+
+
+
     public function rebuildGlobalFieldIndex($dbname, $field)
     {
         $path = $this->getGlobalFieldIndexPath($dbname, $field);
@@ -7459,8 +7777,8 @@ final class GlobalFieldIndex
         $largest = 0;
         $sh = [];
         foreach ($shards as $shardId) {
-            // The sizes need each shard's count of values and its entry: a file that fits its data gives them by its
-            // header (its bucket ids are read once, below); a missing or stale one by the index built for it
+
+
             $header = $this->secondary->readSecondaryHeader($this->fieldIndex->getFieldIndexPath($dbname, $field, $shardId));
             if ($header !== null && ($header['v'] ?? null) === FieldIndex::version($field) && $this->secondary->secondaryFits($dbname, $shardId, $header, 'fx', $field)) {
                 $count = (int)$header['c'];
@@ -7473,7 +7791,7 @@ final class GlobalFieldIndex
             }
             $largest = max($largest, $count);
             if ($entry !== null) {
-                $sh[$shardId] = $entry; // a shard without one is never skipped: no bits
+                $sh[$shardId] = $entry;
             }
             $this->cache->evictBetweenSegments();
         }
@@ -7483,13 +7801,13 @@ final class GlobalFieldIndex
         $per = ShardFilters::pageRows($bits, $width);
         $pages = intdiv($bits, $per);
         $limit = \noneDB\Internal\Cache\CacheManager::cacheLimitBytes();
-        $part = $limit > 0 ? max(1, intdiv(intdiv($limit, 4), $per * $rb)) : $pages; // pages per part
-        // ShardFilters::probes() inline, per part the places of the first bucket ids kept (about 256 bytes each): at
-        // most 16 384, and within a quarter of the cache limit. A value that many shards hold is hashed once
+        $part = $limit > 0 ? max(1, intdiv(intdiv($limit, 4), $per * $rb)) : $pages;
+
+
         $keep = $limit > 0 ? min(16384, intdiv($limit, 1024)) : 16384;
         $this->writeGlobalFile($dbname, $field, $path, $sh, $bits, $width, (function () use ($dbname, $field, $sh, $bits, $rb, $per, $pages, $part, $keep) {
             $mask = ($bits - 1) & 0xFFFFFFFF;
-            // A byte with one bit set, per bit: an array lookup where chr(ord() | bit) makes two calls per probe
+
             $withBit = [];
             for ($bit = 0; $bit < 8; $bit++) {
                 for ($byte = 0; $byte < 256; $byte++) {
@@ -7499,11 +7817,11 @@ final class GlobalFieldIndex
             for ($first = 0; $first < $pages; $first += $part) {
                 $lo = $first * $per;
                 $hi = min($pages, $first + $part) * $per;
-                $rows = str_repeat("\0", ($hi - $lo) * $rb); // rows [lo, hi), one after the other
+                $rows = str_repeat("\0", ($hi - $lo) * $rb);
                 $seen = [];
                 $kept = 0;
                 foreach (array_keys($sh) as $shardId) {
-                    // The shard's filter written straight into its column: bit r of the filter is its bit in row r
+
                     $index = $this->fieldIndex->shardFieldIndex($dbname, $shardId, $field);
                     $byte = $shardId >> 3;
                     $set = $withBit[$shardId & 7];
@@ -7542,15 +7860,15 @@ final class GlobalFieldIndex
         return $this->fieldIndexCache[$path];
     }
 
-    /**
-     * True when a global entry still describes its shard's data bytes [0, s)
-     */
+
+
+
     public function globalEntryFits($dbname, $shardId, array $entry, $lockEpoch)
     {
         $lock = $this->lockRegistry[$this->locks->getLockPath($dbname)] ?? null;
         $dataPath = $this->segments->segDataPath($dbname, $shardId);
         if ($lockEpoch !== null && $lock !== null && $this->locks->registryEpoch($this->locks->getLockPath($dbname)) === $lockEpoch) {
-            return true; // no data file was replaced since the entry was written
+            return true;
         }
         if (($this->dataEpochs[$dataPath] ?? null) === null) {
             $this->dataEpochs[$dataPath] = $this->segmentEpochOnDisk($dbname, $shardId);
@@ -7558,7 +7876,7 @@ final class GlobalFieldIndex
         if ($this->dataEpochs[$dataPath] !== $entry['e']) {
             return false;
         }
-        $checked = $entry['e'] . ':' . $entry['s'] . ':' . $entry['h']; // the checksum too: another file may cover the same bytes
+        $checked = $entry['e'] . ':' . $entry['s'] . ':' . $entry['h'];
         if (($this->secondaryChecked[$dataPath] ?? null) === $checked) {
             return true;
         }
@@ -7569,9 +7887,9 @@ final class GlobalFieldIndex
         return true;
     }
 
-    /**
-     * A segment's data epoch without loading its key index: the cached index, else the checkpoint header
-     */
+
+
+
     private function segmentEpochOnDisk($dbname, $shardId)
     {
         $path = $this->checkpoints->getJsonlIndexPath($dbname, $shardId);
@@ -7588,10 +7906,10 @@ final class GlobalFieldIndex
         return preg_match('/"e":"([0-9a-f]{8})"/', $head, $m) === 1 ? $m[1] : false;
     }
 
-    /**
-     * Current data size of a shard: its key index's when this process has it verified (its own writes
-     * keep it current), else the file's (cached until a write)
-     */
+
+
+
+
     private function shardDataSize($dbname, $shardId, $dataPath = null)
     {
         $dataPath = $dataPath ?? $this->segments->segDataPath($dbname, $shardId);
@@ -7605,14 +7923,14 @@ final class GlobalFieldIndex
         return $this->dataSizes[$dataPath];
     }
 
-    /**
-     * The shards a lookup in a global field index looks at besides the value's holders: [shard => false]
-     * has no entry that fits its data (always read), [shard => true] has lines after its entry (read when
-     * they may hold the value). Worked out over all shards once per state of the data (another process's
-     * write or a new epoch starts over: invalidateDbCaches(), bumpEpoch()) and kept current with this
-     * process's own writes (noteWrite()), so a lookup costs O(holders + such shards), not O(shards).
-     * @return array shard id => bool
-     */
+
+
+
+
+
+
+
+
     private function globalCheckShards($dbname, array $global, $path, $lockPath)
     {
         $seq = $this->segWrites[$lockPath]['seq'] ?? 0;
@@ -7621,7 +7939,7 @@ final class GlobalFieldIndex
             return $state['check'];
         }
         if ($state === null) {
-            // While the lock epoch is the recorded one no data file was replaced: every entry fits
+
             $fresh = $global['le'] !== null && isset($this->lockRegistry[$lockPath]) && $global['le'] === $this->locks->registryEpoch($lockPath);
             $check = [];
             $prefix = $this->layout->genDir($dbname) . 'segments/s';
@@ -7635,8 +7953,8 @@ final class GlobalFieldIndex
             }
             $state = ['seq' => $seq, 'check' => $check];
         } else {
-            // This process appended to some shards since: their entries still fit (the bytes they cover
-            // didn't change), their newer lines are checked; a new shard has no entry
+
+
             $prefix = $this->layout->genDir($dbname) . 'segments/s';
             $len = strlen($prefix);
             foreach ($this->segWrites[$lockPath]['paths'] as $dataPath => $at) {
@@ -7653,10 +7971,10 @@ final class GlobalFieldIndex
         return $state['check'];
     }
 
-    /**
-     * True when a shard's data lines after a global entry (whose bytes are covered) may hold a value
-     * matching $match (callable(record) => bool)
-     */
+
+
+
+
     public function shardTailMayMatch($dbname, $shardId, array $entry, callable $match)
     {
         if ($this->shardDataSize($dbname, $shardId) <= (int)$entry['s']) {
@@ -7674,15 +7992,15 @@ final class GlobalFieldIndex
         return false;
     }
 
-    /**
-     * Shards of a sharded database that can contain matches for the equality filters (null = all shards). Whether
-     * the database is sharded is asked by the caller.
-     * @return array|null
-     */
+
+
+
+
+
     public function targetShardsFromGlobalIndex($dbname, array $filters, bool $always = false)
     {
         if ((!$this->fieldIndexEnabled && !$always) || empty($filters)) {
-            return null; // (the caller asks whether the database is sharded: one without shards makes no service for this)
+            return null;
         }
         $manifest = $this->fieldIndex->getIndexManifest($dbname);
         $targets = null;
@@ -7691,25 +8009,25 @@ final class GlobalFieldIndex
             if ($field === 'key' || !(is_scalar($value) || $value === null) || !in_array((string)$field, $manifest['fields'], true)) {
                 continue;
             }
-            // Paths built here, not by the helpers: this runs for every lookup of a sharded database
+
             $lockPath = $lockPath ?? $this->locks->getLockPath($dbname);
             $path = $this->layout->genDir($dbname) . 'indexes/' . ($this->indexTokens[(string)$field] ?? $this->secondary->indexToken($field)) . '.gfx';
             $bucket = is_string($value) ? 's' . $value : \noneDB\Internal\Query\Values::valueKey($value);
-            // The value's holders: by the exact map when this process has one, else by the filters
+
             $hotKey = $path . '#hot';
             $hot = $this->fieldIndexCache[$hotKey] ?? null;
             $held = null;
             if ($hot === null) {
                 $global = $this->fieldIndexCache[$path] ?? null;
                 if (isset($global['body']) && empty($global['cols']) && array_key_exists($hotKey, $this->fieldIndexCache)) {
-                    // No map will come and the body is held: this is the warm lookup of such a process
+
                     $this->cacheTouch[$path] = ++$this->cacheTick;
                     $this->metrics['hits']++;
                     $held = ShardFilters::holdersIn($global['body'], $global['bits'], $global['width'] >> 3, $bucket);
                 } else {
                     $global = $this->readGlobalFieldIndex($dbname, $field, $path);
                     if ($global !== null && isset($global['ses']) && $global['ses'] !== $this->sessionCounter) {
-                        $this->fieldIndexCache[$path]['ses'] = $this->sessionCounter; // an operation of the file
+                        $this->fieldIndexCache[$path]['ses'] = $this->sessionCounter;
                         $global['uses'] = ++$this->fieldIndexCache[$path]['uses'];
                     }
                     $hot = $global === null ? null : $this->globalHotMap($dbname, $field, $hotKey, $global);
@@ -7730,15 +8048,15 @@ final class GlobalFieldIndex
             }
             $held = $held ?? ($global === null ? null : $this->globalHolders($path, $bucket));
             if ($held === false) {
-                // Another process replaced the file since its header was read here: read again
+
                 unset($this->fieldIndexCache[$path]);
                 $global = $this->readGlobalFieldIndex($dbname, $field, $path);
                 $held = $global === null ? null : $this->globalHolders($path, $bucket);
             }
             if (!is_array($held)) {
-                // None, damaged (or replaced again): made again from the shards
+
                 if ($this->noWrites > 0 || $this->multiLock > 0) {
-                    continue; // checkIntegrity(), a snapshot: build nothing, skip nothing
+                    continue;
                 }
                 try {
                     $global = $this->locks->withLock($dbname, true, function () use ($dbname, $field) {
@@ -7746,16 +8064,16 @@ final class GlobalFieldIndex
                     }, 'buildFieldIndex');
                 } catch (\RuntimeException $e) {
                     if ($e->getCode() !== 0) {
-                        throw $e; // the session: no lock (LOCK_FAILED), maintenance, damage, ... (fail-closed)
+                        throw $e;
                     }
-                    continue; // the file can't be written (a derived file): no shard is skipped for this field
+                    continue;
                 }
                 $held = $this->globalHolders($path, $bucket);
                 if (!is_array($held)) {
                     continue;
                 }
             }
-            // The shards whose entry can't rule a value out (worked out once per state of the data)
+
             $state = $this->globalSkip[$lockPath][$path] ?? null;
             $check = $state !== null && $state['seq'] === ($this->segWrites[$lockPath]['seq'] ?? 0)
                 ? $state['check'] : $this->globalCheckShards($dbname, $global, $path, $lockPath);
@@ -7765,12 +8083,12 @@ final class GlobalFieldIndex
         return $targets;
     }
 
-    /**
-     * The shards a lookup reads: the holders by the global index, the shards its entries can't rule the value out
-     * for ($check: shard => false, no fitting entry: read; true: its newer lines may hold it) and of those with
-     * newer lines the ones whose lines hold it
-     * @return int[] ascending
-     */
+
+
+
+
+
+
     private function withTailHolders($dbname, $field, $bucket, array $global, array $held, array $check)
     {
         $holds = $held === [] ? [] : array_flip($held);
@@ -7780,8 +8098,8 @@ final class GlobalFieldIndex
                 continue;
             }
             if ($tail && isset($global['sh'][$shardId])) {
-                // The lines after its entry: asked of the set of values they hold (SecondaryFiles::tailHolds()),
-                // not of every line. A shard that has no entry in this index is read
+
+
                 $index = $this->checkpoints->readJsonlIndex($dbname, $shardId);
                 if ($index !== null && !$this->secondary->tailHolds($dbname, $shardId, (int)$global['sh'][$shardId]['s'], (int)$index['s'], $field, $bucket)) {
                     continue;
@@ -7790,38 +8108,38 @@ final class GlobalFieldIndex
             $more[] = $shardId;
         }
         if ($more === []) {
-            return $held; // the holders alone, ascending as they are
+            return $held;
         }
         $shards = array_merge($held, $more);
         sort($shards);
         return $shards;
     }
 
-    /** The largest database (records) an exact map is made for: making it reads every shard's `.fx` whole (§6.5.2) */
+
     private const EXACT_MAP_RECORDS = 1000000;
 
-    /**
-     * The exact map of the values of a global field index to the shards that hold them, built from every shard's
-     * field index file at the global index's second operation (lock session) when memory allows: warm lookups
-     * without the filters (docs/STORAGE_FORMAT.md §6.5.2 "Lookup"). The files are read, not loaded into the cache;
-     * a shard whose file doesn't fit its data has no entry (it is read). The map describes each shard at the bytes
-     * its file covers, as the global file's entries do: newer lines are checked, a shard whose data was replaced is
-     * read. It stays until the cache drops it. ['le', 'sh' => [shard => entry], 'map' => [bucket => shard |
-     * [shards]]]; null when there is none: before the second operation, in checkIntegrity() or a snapshot, or
-     * when it doesn't fit (cached as null, the filters answer)
-     * @param string $key Its cache key (the global file's path and "#hot"); the caller found nothing under it
-     * @return array|null
-     */
+
+
+
+
+
+
+
+
+
+
+
+
     private function globalHotMap($dbname, $field, $key, array $global)
     {
         if (array_key_exists($key, $this->fieldIndexCache)) {
-            return null; // didn't fit (an exact map would have been found by the caller)
+            return null;
         }
         if (!isset($global['uses']) || $global['uses'] < 2 || $this->noWrites > 0 || $this->multiLock > 0) {
             return null;
         }
-        // Made where it can pay: a web server's request ends with its statics (§6.5.2), and over a million records the
-        // build (every shard's file read whole) costs seconds. Elsewhere the filters answer
+
+
         $sapi = PHP_SAPI;
         $records = self::EXACT_MAP_RECORDS;
         if ($sapi !== 'cli' || (int)($this->shardMeta->getCachedMeta($dbname)['totalRecords'] ?? 0) > $records) {
@@ -7829,9 +8147,9 @@ final class GlobalFieldIndex
             return null;
         }
         $limit = \noneDB\Internal\Cache\CacheManager::cacheLimitBytes();
-        // The file's sizes bound the map: at most bits / 32 values per shard entry (bits ≥ 32 · the largest c), about
-        // 32 bytes a pair. A map whose bound is over the room left under half of the limit is not built, and nothing
-        // is read for it (§6.5.2)
+
+
+
         if ($limit > 0 && memory_get_usage() + count($global['sh']) * $global['bits'] > intdiv($limit, 2)) {
             $this->fieldIndexCache[$key] = null;
             return null;
@@ -7845,10 +8163,10 @@ final class GlobalFieldIndex
             if ($header !== null && ($header['v'] ?? null) === FieldIndex::version($field) && $this->secondary->secondaryFits($dbname, $shardId, $header, 'fx', $field)) {
                 $held = $this->fieldIndexCache[$path] ?? null;
                 if ($held !== null && $held['file'] === $header['w']) {
-                    $buckets = $held['b']; // this process holds the file's buckets as they are: no second decode
+                    $buckets = $held['b'];
                 } else {
                     $file = $this->secondary->readSecondaryFile($path);
-                    // (the file read whole must be the one whose header was checked)
+
                     $buckets = $file === null || ($file[0]['w'] ?? null) !== $header['w'] ? null : $this->fieldIndex->decodeFieldIndexBody($file[0], $file[1]);
                 }
             }
@@ -7869,19 +8187,19 @@ final class GlobalFieldIndex
             unset($file, $buckets, $held);
             $this->cache->evictBetweenSegments();
             if ($limit > 0 && memory_get_usage() > intdiv($limit, 2)) {
-                $this->fieldIndexCache[$key] = null; // the map would take more than the cache leaves it
+                $this->fieldIndexCache[$key] = null;
                 return null;
             }
         }
         $this->fieldIndexCache[$key] = $hot;
-        $this->cacheTouch[$key] = ++$this->cacheTick; // made now: not the first to go
+        $this->cacheTouch[$key] = ++$this->cacheTick;
         $this->cacheGrew = true;
         return $hot;
     }
 
-    /**
-     * Delete the global field index file
-     */
+
+
+
     public function deleteGlobalFieldIndex($dbname, $field)
     {
         $path = $this->getGlobalFieldIndexPath($dbname, $field);
@@ -7901,18 +8219,18 @@ json_encode, ord, pack, strcmp, strcspn, strlen, strpos, strrpos, substr, unpack
 
 use const JSON_UNESCAPED_LINE_TERMINATORS, JSON_UNESCAPED_SLASHES, JSON_UNESCAPED_UNICODE;
 
-/**
- * @internal
- */
+
+
+
 final class PagedFile
 {
-    /** Target size of a page, crc included */
+
     public const PAGE = 4096;
 
-    /** Flags of the canonical JSON of .fx data pages (§6.5.1): only `"`, `\\` and control characters escaped */
+
     public const JSON = JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_LINE_TERMINATORS;
 
-    /** A directory page: its entries, their table (u32 start of each, then the u16 count), the crc of all that */
+
     private static function seal(array $entries): string
     {
         $data = '';
@@ -7925,18 +8243,18 @@ final class PagedFile
         return $data . pack('V', crc32($data));
     }
 
-    /** True when $entry still fits a directory page of $count entries and $bytes bytes (table and crc included) */
+
     private static function fits(int $bytes, int $count, string $entry): bool
     {
         return $bytes + strlen($entry) + 4 * ($count + 1) + 2 + 4 <= self::PAGE;
     }
 
-    /**
-     * Where the members of a data page starting at $at end in the encoded members $json: after the last one that
-     * fits (braces and crc included), or after the first when it alone doesn't. A member ends before a `,"` that no
-     * `:` follows: inside an id a quote is escaped, so `,":` is the end of an id that ends in a comma, and every id
-     * starts with a type letter.
-     */
+
+
+
+
+
+
     private static function pageEnd(string $json, int $at): int
     {
         $n = strlen($json);
@@ -7956,7 +8274,7 @@ final class PagedFile
         return $n;
     }
 
-    /** The id of the member starting at $at in the encoded members $json: up to the first quote no backslash escapes */
+
     private static function idAt(string $json, int $at): string
     {
         $close = $at + 1;
@@ -7966,11 +8284,11 @@ final class PagedFile
         return json_decode(substr($json, $at, $close + 1 - $at));
     }
 
-    /**
-     * Build the body from a segment's buckets in bucket id order (id => key | [keys], ascending), sealed as data
-     * pages, then the directory levels: [body, pg]. A member is `"id":key` for a bucket of one key, else `"id":[keys]`;
-     * all of them are encoded at once and cut into pages, members not split, each page as full as it gets.
-     */
+
+
+
+
+
     public static function build(array $buckets): array
     {
         $json = substr((string)json_encode($buckets, self::JSON), 1, -1);
@@ -7998,7 +8316,7 @@ final class PagedFile
             $first = '';
             foreach ($level as [$id, $offset, $length]) {
                 $entry = pack('V', strlen($id)) . $id . pack('V2', $offset, $length);
-                // At least two entries per directory page (long ids): each level has fewer pages
+
                 if (count($current) >= 2 && !self::fits($bytes, count($current), $entry)) {
                     $page = self::seal($current);
                     $next[] = [$first, strlen($body), strlen($page)];
@@ -8021,14 +8339,14 @@ final class PagedFile
         return [$body, ['root' => [$level[0][1], $level[0][2]], 'levels' => $levels, 'pages' => $pages, 'data' => $data]];
     }
 
-    /** True when a header's `pg` can name a tree: a root of some bytes, no more levels than two entries a page allow */
+
     public static function validTree($pg): bool
     {
         return is_array($pg) && is_int($pg['root'][0] ?? null) && is_int($pg['root'][1] ?? null) && $pg['root'][1] > 0
             && is_int($pg['levels'] ?? null) && $pg['levels'] >= 0 && $pg['levels'] < 64;
     }
 
-    /** A page without its crc (entries and table), or null when the crc doesn't match */
+
     public static function open($bytes): ?string
     {
         if (!is_string($bytes) || strlen($bytes) < 6) {
@@ -8037,7 +8355,7 @@ final class PagedFile
         return crc32($bytes) === \noneDB\Internal\Storage\KeyIndex::CRC_RESIDUE ? substr($bytes, 0, -4) : null;
     }
 
-    /** Where a page's table starts (= the bytes of its entries), or null when the count doesn't fit the page */
+
     private static function tableAt(string $page): ?int
     {
         $len = strlen($page);
@@ -8045,7 +8363,7 @@ final class PagedFile
         return $at < 0 ? null : $at;
     }
 
-    /** The child of a decoded directory page that can hold $id (the last whose first id is <= $id): [offset, length]; [] when none */
+
     public static function child(array $children, string $id): array
     {
         $lo = 0;
@@ -8063,7 +8381,7 @@ final class PagedFile
         return $found < 0 ? [] : [$children[$found][1], $children[$found][2]];
     }
 
-    /** True when a page's table names exactly the starts of the entries a walk found ($starts) */
+
     private static function checkedStarts(string $page, array $starts, int $table): bool
     {
         if (count($starts) !== intdiv(strlen($page) - 2 - $table, 4)) {
@@ -8072,7 +8390,7 @@ final class PagedFile
         return $starts === [] || array_values(unpack('V' . count($starts), $page, $table)) === $starts;
     }
 
-    /** A directory page: [[first id, offset, length], ...]; null when its table doesn't name its entries */
+
     public static function directory(string $page): ?array
     {
         $table = self::tableAt($page);
@@ -8084,7 +8402,7 @@ final class PagedFile
         for ($o = 0; $o < $table;) {
             $starts[] = $o;
             if ($o + 12 > $table || $o + 12 + ($n = unpack('V', $page, $o)[1]) > $table) {
-                return null; // an entry that leaves the page: its crc fits, its content doesn't
+                return null;
             }
             $child = unpack('V2', $page, $o + 4 + $n);
             $children[] = [substr($page, $o + 4, $n), $child[1], $child[2]];
@@ -8093,27 +8411,27 @@ final class PagedFile
         return self::checkedStarts($page, $starts, $table) ? $children : null;
     }
 
-    /**
-     * The keys of the member named $id in an .fx data page (its JSON object, without the crc), ascending;
-     * [] when the page doesn't hold it; null when its value isn't a key or a list of keys. A byte search in
-     * canonical JSON (§6.5.1 lookup step 3), for the name without its opening quote: a type letter stops a
-     * byte search less often than a quote, which every name starts and ends with. A match preceded by `{"` or
-     * `,"` is a member's name (inside a name a quote is escaped, a value holds none), and it names exactly $id.
-     */
+
+
+
+
+
+
+
     public static function fxMember(string $page, string $id, int $start = 0, ?int $end = null): ?array
     {
-        // The name as the page writes it (the last one kept: a query looks one value up in segment after segment)
+
         static $lastId = null, $lastTail = null;
         if ($id !== $lastId) {
             $name = json_encode($id, self::JSON);
             if ($name === false) {
-                return []; // not a name any member can have
+                return [];
             }
             $lastId = $id;
             $lastTail = substr($name, 1) . ':';
         }
         $tail = $lastTail;
-        // $start / $end: the page's bytes inside a whole body, copied: a search never runs past the page
+
         if ($start > 0 || ($end !== null && $end < strlen($page))) {
             $page = substr($page, $start, ($end ?? strlen($page)) - $start);
         }
@@ -8125,7 +8443,7 @@ final class PagedFile
         return [];
     }
 
-    /** The keys of the .fx member whose value starts at $at; null when it isn't a key or a list of keys */
+
     private static function fxKeysAt(string $page, int $at): ?array
     {
         if (($page[$at] ?? '') === '[') {
@@ -8141,11 +8459,11 @@ final class PagedFile
         return is_array($keys) ? $keys : null;
     }
 
-    /**
-     * Add the members of an .fx data page (its JSON object, without the crc) to $map in the shape of a
-     * loaded index: id => key (one key) or [keys] (ascending). False when the page isn't a JSON object in
-     * canonical form (encoding it again doesn't give its bytes): its byte searches couldn't be trusted.
-     */
+
+
+
+
+
     public static function fxMembersInto(string $page, array &$map): bool
     {
         if ($page === '{}') {
@@ -8159,17 +8477,17 @@ final class PagedFile
         return true;
     }
 
-    /**
-     * Every data page of a body, in order, from its directory: [[offset, length], ...]; null when a page's
-     * crc or table doesn't match or the pages don't cover the data bytes
-     */
+
+
+
+
     public static function dataPages(string $body, array $pg): ?array
     {
         if (!self::validTree($pg)) {
             return null;
         }
-        // Depth first, children in order, with a stack (a recursive closure would hold the body in a cycle
-        // until the garbage collector runs)
+
+
         $pages = [];
         $stack = [[$pg['root'][0], $pg['root'][1], $pg['levels']]];
         while (!empty($stack)) {
@@ -8202,14 +8520,14 @@ namespace noneDB\Internal\Index {
 
 use function array_diff, array_values, count, in_array, is_int, is_string, sort;
 
-/**
- * @internal
- */
+
+
+
 final class FieldIndexApi
 {
-    /** @var \noneDB\Internal\Core\Kernel */
+
     private $k;
-    /** @var \noneDB\Internal\Cache\Runtime */
+
     private $rt;
 
     private $autoCreateDB;
@@ -8231,26 +8549,26 @@ final class FieldIndexApi
         unset($this->buffer, $this->cache, $this->db, $this->fieldIndex, $this->globalFieldIndex, $this->layout, $this->locks, $this->records, $this->rules, $this->segments);
     }
 
-    /**
-     * Bind what this service uses: the instance's values and the process-wide ones by reference, the
-     * other services by handle (Kernel calls it once every service exists)
-     */
+
+
+
+
     public function bind(): void
     {
         $this->autoCreateDB = &$this->k->autoCreateDB;
     }
 
-    /**
-     * A handle to another service, bound on first use
-     */
+
+
+
     public function __get(string $name)
     {
         return $this->$name = $this->k->$name;
     }
 
-    /**
-     * Drop the handles to the kernel and the other services (the instance is gone)
-     */
+
+
+
     public function unbind(): void
     {
         $this->buffer = null;
@@ -8267,16 +8585,16 @@ final class FieldIndexApi
         $this->rt = null;
     }
 
-    // ==========================================
-    // FIELD INDEX PUBLIC API
-    // ==========================================
 
-    /**
-     * Create an index on a field for faster equality lookups (find / where with field => value)
-     * @param string $dbname Database name
-     * @param string $field Field name (any name except "key")
-     * @return array ['success' => bool, 'indexed' => int, 'error' => ?string] (+ 'shards' => int when sharded)
-     */
+
+
+
+
+
+
+
+
+
     public function createFieldIndex($dbname, $field)
     {
         $dbname = $this->layout->normalizeDbName($dbname);
@@ -8285,16 +8603,16 @@ final class FieldIndexApi
         }, 'createFieldIndex');
     }
 
-    /**
-     * createFieldIndex() under the exclusive lock the caller holds (setRules() too)
-     */
+
+
+
     public function createFieldIndexUnlocked($dbname, $field)
     {
         if (!is_string($field) || $field === '' || $field === 'key') {
             return ['success' => false, 'indexed' => 0, 'error' => 'Invalid field name'];
         }
         if ($this->segments->dbExists($dbname) && $this->fieldIndex->isFieldIndexed($dbname, $field)) {
-            $this->dropFieldIndexUnlocked($dbname, $field); // creating it again rebuilds it
+            $this->dropFieldIndexUnlocked($dbname, $field);
         }
         $this->buffer->flushPendingBuffers($dbname);
         if (!$this->segments->dbExists($dbname)) {
@@ -8307,7 +8625,7 @@ final class FieldIndexApi
         $indexed = 0;
         $segments = $this->segments->listSegments($dbname);
         foreach ($segments as $segment) {
-            $this->fieldIndex->deleteFieldIndexFile($dbname, $field, $segment); // leftovers of an earlier index of this field
+            $this->fieldIndex->deleteFieldIndexFile($dbname, $field, $segment);
             $index = $this->fieldIndex->buildSegmentFieldIndex($dbname, $segment, $field);
             $this->fieldIndex->writeFieldIndex($dbname, $field, $index, $segment);
             foreach ($index['b'] as $keys) {
@@ -8332,12 +8650,12 @@ final class FieldIndexApi
         return $result;
     }
 
-    /**
-     * Drop a field index
-     * @param string $dbname Database name
-     * @param string $field Field name
-     * @return array ['success' => bool, 'error' => string|null]
-     */
+
+
+
+
+
+
     public function dropFieldIndex($dbname, $field)
     {
         $dbname = $this->layout->normalizeDbName($dbname);
@@ -8366,12 +8684,12 @@ final class FieldIndexApi
         return ['success' => true, 'error' => null];
     }
 
-    /**
-     * Check if a field has an index
-     * @param string $dbname Database name
-     * @param string $field Field name
-     * @return bool
-     */
+
+
+
+
+
+
     public function hasFieldIndex($dbname, $field)
     {
         $dbname = $this->layout->normalizeDbName($dbname);
@@ -8380,11 +8698,11 @@ final class FieldIndexApi
         });
     }
 
-    /**
-     * Get list of field indexes for a database
-     * @param string $dbname Database name
-     * @return array ['fields' => array, 'sharded' => bool]
-     */
+
+
+
+
+
     public function getFieldIndexes($dbname)
     {
         $dbname = $this->layout->normalizeDbName($dbname);
@@ -8401,12 +8719,12 @@ final class FieldIndexApi
         return ['fields' => $this->fieldIndex->getIndexedFields($dbname), 'sharded' => $this->segments->isSharded($dbname)];
     }
 
-    /**
-     * Rebuild a field index
-     * @param string $dbname Database name
-     * @param string $field Field name
-     * @return array Result from createFieldIndex
-     */
+
+
+
+
+
+
     public function rebuildFieldIndex($dbname, $field)
     {
         $dbname = $this->layout->normalizeDbName($dbname);
@@ -8423,15 +8741,15 @@ final class FieldIndexApi
         return $this->createFieldIndexUnlocked($dbname, $field);
     }
 
-    /**
-     * Get keys matching a field value using field index
-     * Returns null if no index exists (caller should fall back to scan)
-     * @param string $dbname Database name
-     * @param string $field Field name
-     * @param mixed $value Value to match
-     * @param int|null $shardId Shard ID for sharded databases (null = all shards)
-     * @return array|null Array of matching keys, or null if no index
-     */
+
+
+
+
+
+
+
+
+
     public function getKeysFromFieldIndex($dbname, $field, $value, $shardId = null)
     {
         $dbname = $this->layout->normalizeDbName($dbname);
@@ -8454,7 +8772,7 @@ final class FieldIndexApi
             $index = $this->fieldIndex->ensureSegmentFieldIndex($dbname, $segment, $field);
             $found = $index === null ? null : $this->fieldIndex->fieldIndexKeys($index, $value);
             if ($found === null) {
-                // No usable index: the records decide, exactly
+
                 foreach ($this->records->eachSegmentBatch($dbname, $segment) as $batch) {
                     foreach ($batch as $key => $record) {
                         $held = \noneDB\Internal\Query\Values::fieldValue($record, $field, $has);
@@ -8486,14 +8804,14 @@ strlen, strpos, strtolower, substr;
 
 use const LOCK_EX, LOCK_SH, PHP_INT_MAX;
 
-/**
- * @internal
- */
+
+
+
 final class SecondaryFiles
 {
-    /** @var \noneDB\Internal\Core\Kernel */
+
     private $k;
-    /** @var \noneDB\Internal\Cache\Runtime */
+
     private $rt;
 
     private $currentGenerations;
@@ -8528,10 +8846,10 @@ final class SecondaryFiles
         unset($this->cache, $this->checkpoints, $this->fieldIndex, $this->globalFieldIndex, $this->io, $this->layout, $this->locks, $this->rtree, $this->segments);
     }
 
-    /**
-     * Bind what this service uses: the instance's values and the process-wide ones by reference, the
-     * other services by handle (Kernel calls it once every service exists)
-     */
+
+
+
+
     public function bind(): void
     {
         $this->currentGenerations = &$this->k->currentGenerations;
@@ -8551,17 +8869,17 @@ final class SecondaryFiles
         $this->tailCache = &$this->rt->tailCache;
     }
 
-    /**
-     * A handle to another service, bound on first use
-     */
+
+
+
     public function __get(string $name)
     {
         return $this->$name = $this->k->$name;
     }
 
-    /**
-     * Drop the handles to the kernel and the other services (the instance is gone)
-     */
+
+
+
     public function unbind(): void
     {
         $this->cache = null;
@@ -8578,9 +8896,9 @@ final class SecondaryFiles
     }
 
 
-    /**
-     * File name part of an index on $field (at most 40 bytes)
-     */
+
+
+
     public function indexToken($field)
     {
         $field = (string)$field;
@@ -8595,9 +8913,9 @@ final class SecondaryFiles
         return $this->indexTokens[$field] = $token;
     }
 
-    /**
-     * Path of a secondary index file: 'fx' / 'rx' per segment, 'gfx' / 'grx' per database
-     */
+
+
+
     public function secondaryPath($dbname, $kind, $field, $shardId = null)
     {
         $k = $shardId ?? -1;
@@ -8615,10 +8933,10 @@ final class SecondaryFiles
         return $this->genPaths[$dbname]['x'][$kind][$field][$k] = $path;
     }
 
-    /**
-     * The key index of a segment for a secondary index check: the cached one when it is known to cover
-     * the data file (no function call chain on the hot path), else readJsonlIndex()
-     */
+
+
+
+
     public function currentKeyIndex($dbname, $shardId)
     {
         $path = $this->checkpoints->getJsonlIndexPath($dbname, $shardId);
@@ -8629,9 +8947,9 @@ final class SecondaryFiles
         return $this->checkpoints->readJsonlIndex($dbname, $shardId);
     }
 
-    /**
-     * [header, body] of a secondary index file; null when it is missing or its header is unreadable
-     */
+
+
+
     public function readSecondaryFile($path)
     {
         clearstatcache(true, $path);
@@ -8647,9 +8965,9 @@ final class SecondaryFiles
         return is_array($header) ? [$header, $body] : null;
     }
 
-    /**
-     * Only the header line of a secondary index file (null: missing or unreadable)
-     */
+
+
+
     public function readSecondaryHeader($path)
     {
         $fp = @fopen($path, 'rb');
@@ -8662,11 +8980,11 @@ final class SecondaryFiles
         return $line === false ? null : \noneDB\Internal\Storage\KeyIndex::openHeader($line);
     }
 
-    /**
-     * Write a secondary index file (header line + body). A checkpoint: no generation bump, its content is
-     * the same whoever writes it.
-     * @throws \RuntimeException
-     */
+
+
+
+
+
     public function writeSecondaryFile($dbname, $path, array $header, $body)
     {
         $line = $this->io->encodeHeader($header);
@@ -8675,11 +8993,11 @@ final class SecondaryFiles
         }
     }
 
-    /**
-     * The segment's key index, with an epoch: an index without one (rebuilt without a checkpoint) gets its
-     * checkpoint written first (exclusive lock), since secondary indexes name the epoch they belong to
-     * @return array|null
-     */
+
+
+
+
+
     public function keyIndexWithEpoch($dbname, $shardId)
     {
         $index = $this->checkpoints->readJsonlIndex($dbname, $shardId);
@@ -8694,10 +9012,10 @@ final class SecondaryFiles
         return $this->checkpoints->readJsonlIndex($dbname, $shardId);
     }
 
-    /**
-     * True when a secondary index header belongs to the segment as it is: same field, the epoch of its
-     * key index, and the bytes it covers unchanged (checked once per epoch and offset)
-     */
+
+
+
+
     public function secondaryFits($dbname, $shardId, array $header, $kind, $field)
     {
         if (($header['kind'] ?? null) !== $kind || ($header['field'] ?? null) !== (string)$field
@@ -8709,11 +9027,11 @@ final class SecondaryFiles
             return false;
         }
         $dataPath = $this->segments->segDataPath($dbname, $shardId);
-        $checked = $index['e'] . ':' . $header['s'] . ':' . $header['h']; // the checksum too: another file may cover the same bytes
+        $checked = $index['e'] . ':' . $header['s'] . ':' . $header['h'];
         if (($this->secondaryChecked[$dataPath] ?? null) === $checked) {
             return true;
         }
-        // The bytes the key index checkpoint covers had their crc checked when it was loaded or written
+
         $known = $header['s'] === (int)$index['ck'] ? ($index['ckh'] ?? null) : null;
         if (($known ?? $this->checkpoints->segmentCrc($dataPath, $header['s'])) !== $header['h']) {
             return false;
@@ -8722,18 +9040,18 @@ final class SecondaryFiles
         return true;
     }
 
-    /** After this many calls for lines of a data file, the rows before the lowest start asked for in them are dropped */
+
     private const TAIL_WINDOW = 32;
 
-    /**
-     * Records of the complete data lines [$from, $to) of a segment, in file order: [[key, record or null
-     * for a tombstone], ...]. Lines that are neither are skipped (salvaged ones count, as in the key index).
-     *
-     * The lines decoded last are kept per data file as one range of rows (tailCache): a call for lines in it decodes
-     * nothing, a call that reaches further decodes the lines it adds. Callers that follow the data (an index that
-     * replays what was written since its last use, the tail of a lookup by pages, tailHolds()) so decode a line once
-     * between them (docs/ARCHITECTURE.md "Tails").
-     */
+
+
+
+
+
+
+
+
+
     public function segmentTail($dbname, $shardId, $from, $to)
     {
         if ($to <= $from) {
@@ -8742,24 +9060,24 @@ final class SecondaryFiles
         $dataPath = $this->segments->segDataPath($dbname, $shardId);
         $range = $this->holdTail($dbname, $shardId, $dataPath, $from, $to);
         if ($range === null) {
-            return $this->parseTail($dbname, $shardId, $dataPath, $from, $to)[0]; // what the file gives, kept nowhere
+            return $this->parseTail($dbname, $shardId, $dataPath, $from, $to)[0];
         }
         return $range[1] === count($this->tailCache[$dataPath][2])
             ? $this->tailCache[$dataPath][2] : array_slice($this->tailCache[$dataPath][2], $range[0], $range[1]);
     }
 
-    /**
-     * True when a complete data line of [$from, $to) of a segment may give $field the value of bucket id $bucket
-     * (Values::valueKey): never false for a value one of those lines holds. The bucket ids of the lines since $from
-     * are a set per field that takes each line in once: the answer is one lookup, whatever the number of lines.
-     */
+
+
+
+
+
     public function tailHolds($dbname, $shardId, $from, $to, $field, $bucket)
     {
         if ($to <= $from) {
             return false;
         }
         $dataPath = $this->segments->segDataPath($dbname, $shardId);
-        // The field's set: [the byte its lines begin at, the byte they end at, bucket id => true]
+
         $known = isset($this->tailCache[$dataPath][4][$field]) && $this->tailCache[$dataPath][4][$field][0] === $from
             ? $this->tailCache[$dataPath][4][$field][1] : null;
         if ($known !== null && $known >= $to) {
@@ -8768,11 +9086,11 @@ final class SecondaryFiles
         }
         $range = $this->holdTail($dbname, $shardId, $dataPath, $known ?? $from, $to);
         if ($range === null) {
-            return true; // unknown: the caller looks into the segment
+            return true;
         }
         $entry = &$this->tailCache[$dataPath];
         if ($known === null) {
-            $entry[4][$field] = [$from, $from, []]; // none, or of lines from another byte on (a new global entry)
+            $entry[4][$field] = [$from, $from, []];
         }
         for ($i = $range[0], $end = $range[0] + $range[1]; $i < $end; $i++) {
             $record = $entry[2][$i][1];
@@ -8787,14 +9105,14 @@ final class SecondaryFiles
         return isset($entry[4][$field][2][$bucket]);
     }
 
-    /**
-     * Make tailCache hold the rows of the lines [$from, $to) of a data file: [first row, number of rows] of them, or
-     * null when the file doesn't give those bytes (nothing of the file is kept then). An entry is [from, to, rows,
-     * the offset of each row's line, the sets of tailHolds() per field, the lowest start asked for and the calls of
-     * the running window, the tick of its last use]. The entry is changed in place, never copied: an append costs
-     * what it adds. An entry that is there keeps its sets whatever happens to its rows (they have their own bytes).
-     * Over the cache limit the entries go with the least recently used ones (CacheManager::evictCaches()).
-     */
+
+
+
+
+
+
+
+
     private function holdTail($dbname, $shardId, $dataPath, $from, $to): ?array
     {
         if (!isset($this->tailCache[$dataPath])) {
@@ -8806,7 +9124,7 @@ final class SecondaryFiles
         $entry = &$this->tailCache[$dataPath];
         $entry[7] = ++$this->cacheTick;
         if ($to < $entry[0] || $from > $entry[1]) {
-            // Lines apart from the ones held: the rows start over
+
             $entry[0] = $entry[1] = $from;
             $entry[2] = $entry[3] = [];
         }
@@ -8834,7 +9152,7 @@ final class SecondaryFiles
             }
             $entry[1] = $to;
         }
-        // The rows asked for: most calls begin where the rows ended before (the lines written since) or with the first
+
         $first = $from === $end ? $had : ($from === $entry[0] ? 0 : self::rowAt($entry[3], $from));
         $count = ($to === $entry[1] ? count($entry[2]) : self::rowAt($entry[3], $to)) - $first;
         if ($from < $entry[5]) {
@@ -8842,7 +9160,7 @@ final class SecondaryFiles
         }
         if (++$entry[6] >= self::TAIL_WINDOW) {
             if ($entry[5] > $entry[0]) {
-                // No call of the window began before: the rows before it are behind everyone who asks
+
                 $cut = self::rowAt($entry[3], $entry[5]);
                 $entry[2] = array_slice($entry[2], $cut);
                 $entry[3] = array_slice($entry[3], $cut);
@@ -8855,7 +9173,7 @@ final class SecondaryFiles
         return [$first, $count];
     }
 
-    /** The first row whose line begins at or after $offset (the number of rows when none does) */
+
     private static function rowAt(array $offsets, int $offset): int
     {
         $low = 0;
@@ -8871,10 +9189,10 @@ final class SecondaryFiles
         return $low;
     }
 
-    /**
-     * Decode the complete lines of bytes [$from, $to) of a data file: [rows, the offset of each row's line, whether
-     * the file gave all of those bytes]
-     */
+
+
+
+
     private function parseTail($dbname, $shardId, $dataPath, $from, $to): array
     {
         $bytes = @file_get_contents($dataPath, false, null, $from, $to - $from);
@@ -8884,7 +9202,7 @@ final class SecondaryFiles
         $rows = [];
         $offsets = [];
         $pos = 0;
-        $bounds = null; // the keys of the segment [first, the one after the last], for a line that doesn't decode
+        $bounds = null;
         while (($newline = strpos($bytes, "\n", $pos)) !== false) {
             $json = substr($bytes, $pos, $newline - $pos);
             $start = $from + $pos;
@@ -8913,11 +9231,11 @@ final class SecondaryFiles
         return [$rows, $offsets, strlen($bytes) === $to - $from];
     }
 
-    /**
-     * A global index (gfx / grx) about to be rewritten, which stamps it with the current lock epoch: when
-     * it was written under another epoch (a data file may have been replaced since), only the entries that
-     * still fit their shard are kept, so the new stamp vouches for no stale entry
-     */
+
+
+
+
+
     public function freshGlobalEntries($dbname, array $global)
     {
         $lockPath = $this->locks->getLockPath($dbname);
@@ -8933,32 +9251,32 @@ final class SecondaryFiles
         return $global;
     }
 
-    /**
-     * True when the tail of a secondary index (data after the bytes it covers) is long enough to write a
-     * new checkpoint of it
-     */
+
+
+
+
     public function secondaryTailIsLong($covered, $end, $fileBytes)
     {
         return $end - $covered >= max(self::SECONDARY_TAIL_BYTES, intdiv((int)$fileBytes, 4));
     }
 
-    /**
-     * True for an entry of a global index: it names the bytes of a shard's segment index that it describes (§6.5)
-     */
+
+
+
     public static function isEntry($entry)
     {
         return is_int($entry['s'] ?? null) && $entry['s'] >= 0 && is_string($entry['e'] ?? null) && is_string($entry['h'] ?? null);
     }
 
-    /**
-     * A reader that loaded a secondary index and replayed a long tail writes a new checkpoint of it (and of
-     * its shard's global entry), so the next process doesn't replay the same lines again. Under the shared
-     * lock only: never inside a write session (whose appends a rollback may still cut), not for
-     * checkIntegrity(), explain() or a snapshot. Best effort, no generation bump: the content is a function
-     * of the data.
-     * @return bool True when one is due but was put off (checkIntegrity(), explain(), a join): the caller
-     *              marks the cached index ("due") and the next plain read of this process writes it
-     */
+
+
+
+
+
+
+
+
+
     public function maybeSecondaryReaderCheckpoint($dbname, $shardId, $kind, $field, array $index)
     {
         $lock = $this->locks->getLockPath($dbname);
@@ -8967,10 +9285,10 @@ final class SecondaryFiles
             return false;
         }
         if ($this->noWrites > 0 || $this->multiLock > 0) {
-            return true; // explain(), checkIntegrity(), a join: due, the next plain read of this process writes it
+            return true;
         }
         if (!isset($this->lockRegistry[$lock]) || $this->lockRegistry[$lock]['mode'] !== LOCK_SH) {
-            return false; // a write session: checkpointSegmentSecondaries() at its end
+            return false;
         }
         try {
             if ($kind === 'fx') {
@@ -8988,17 +9306,17 @@ final class SecondaryFiles
             if ($e->getCode() === \noneDB::LOCK_FAILED) {
                 throw $e;
             }
-            // never needed for correctness: the next load replays the lines again
+
         }
         return false;
     }
 
-    /**
-     * End of a write session: write new checkpoints of the field and spatial indexes of a changed segment
-     * that this process has loaded and whose tail is long, and their global shard summaries (exclusive
-     * lock, best effort). An index nobody here uses isn't loaded for it: a writer that only writes keeps
-     * no secondary index in memory, and the next reader that loads it writes the checkpoint.
-     */
+
+
+
+
+
+
     public function checkpointSegmentSecondaries($dbname, $shardId)
     {
         $manifest = $this->fieldIndex->getIndexManifest($dbname);
@@ -9014,12 +9332,12 @@ final class SecondaryFiles
                 $path = $this->secondaryPath($dbname, $kind, $field, $shardId);
                 $cached = $kind === 'fx' ? ($this->fieldIndexCache[$path] ?? null) : ($this->spatialIndexCache[$path] ?? null);
                 if ($cached === null && $kind === 'fx' && isset($this->fieldIndexCache[$path . '#pg'])) {
-                    // used here through point lookups (pages of its file): in use like a loaded one
+
                     $paged = $this->fieldIndexCache[$path . '#pg'];
                     $cached = ['e' => $paged['h']['e'] ?? null, 'ck' => (int)$paged['h']['s'], 'bytes' => $paged['size']];
                 }
                 if ($cached === null || $cached['e'] !== $key['e']) {
-                    continue; // not used here (or of another epoch): the reader that uses it checkpoints it
+                    continue;
                 }
                 $covered = (int)$cached['ck'];
                 $bytes = (int)$cached['bytes'];
@@ -9046,27 +9364,27 @@ final class SecondaryFiles
                     if ($e->getCode() === \noneDB::LOCK_FAILED) {
                         throw $e;
                     }
-                    // never needed for correctness: the next load replays a longer tail
+
                 }
             }
         }
     }
-    // ==========================================
-    // SECONDARY INDEX FILES
-    // ==========================================
-    // A field index (.fx), an R-tree (.rx) and the global shard summaries (.gfx, .grx) are checkpoints
-    // of their segment's data, like the key index: line 1 of the file is a header with the field, the
-    // data bytes "s" it covers, the crc32b "h" of the bytes before s and the epoch "e" of the key index it
-    // was made with; the body follows. An index is a function of the data alone: loading it replays the
-    // data lines after s (in memory), so writes never touch it, and a crash, a rollback or another
-    // process's writes can't leave it stale. Once its tail reached 64 KiB (or a quarter of the index file),
-    // the process that uses it writes a new checkpoint: a reader that loaded it, or a write session that
-    // has it loaded (a process that only writes never loads it). An index whose epoch or bytes don't fit
-    // the segment is rebuilt from the data (exclusive lock).
-    // Names (in the active generation): indexes/{seg}.{token}.fx, indexes/{token}.gfx,
-    // spatial/{seg}.{token}.rx, spatial/{token}.grx; the token is the field when it is [a-z0-9_]{1,40},
-    // else a lower-case prefix and 12 hex digits of its sha256: at most 40 bytes, and fields that differ
-    // only in case ("city", "City") never share a file.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
     public const SECONDARY_TAIL_BYTES = 65536;
 }
@@ -9076,19 +9394,19 @@ namespace noneDB\Internal\Index {
 use function array_chunk, array_fill, chr, chunk_split, crc32, hash, intdiv, max, min, ord, pack, sort, str_repeat, strlen,
 strspn, strtr, substr, unpack;
 
-/**
- * @internal
- */
+
+
+
 final class ShardFilters
 {
-    /** Per bit value (1 << (shard & 7)): byte b of a filter => its eight rows, one byte each ($bit or 0) */
+
     private static $columnBytes = [];
 
-    /**
-     * The six probe rows of a bucket id in filters of $bits bits: from its xxh3, x the first four bytes and y the
-     * last four (lowest bit set), big-endian; row (x + i·y) mod 2³² mod $bits
-     * @return int[]
-     */
+
+
+
+
+
     public static function probes(string $id, int $bits): array
     {
         $d = unpack('N2', hash('xxh3', $id, true));
@@ -9100,13 +9418,13 @@ final class ShardFilters
         return $rows;
     }
 
-    /**
-     * The rows that bucket ids need set in a filter of $bits bits, in row order: one integer per probe,
-     * (row << 31) | n for the n-th id (the rows of probes(), worked out here for many ids at once; 16 bytes a
-     * probe, whatever the ids are)
-     * @param string[] $ids a list
-     * @return int[] ascending
-     */
+
+
+
+
+
+
+
     public static function probeList(array $ids, int $bits): array
     {
         $mask = ($bits - 1) & 0xFFFFFFFF;
@@ -9122,14 +9440,14 @@ final class ShardFilters
         return $probes;
     }
 
-    /**
-     * The filter of a shard whose field index holds these bucket ids: $bits bits (bit r: byte r >> 3, value 1 << (r & 7)).
-     * The probes of probes(), set in 64-bit words (bit r: word r >> 6, bit r & 63), packed little-endian.
-     */
+
+
+
+
     public static function filter(array $ids, int $bits): string
     {
         $words = array_fill(0, $bits >> 6, 0);
-        $mask = ($bits - 1) & 0xFFFFFFFF; // mod 2³² mod $bits (a power of two)
+        $mask = ($bits - 1) & 0xFFFFFFFF;
         foreach ($ids as $id) {
             $d = unpack('N2', hash('xxh3', (string)$id, true));
             $y = $d[2] | 1;
@@ -9145,11 +9463,11 @@ final class ShardFilters
         return $filter;
     }
 
-    /**
-     * Rows [$first, $first + n) of $rowBytes bytes each (a page: n a power of two, $first a multiple of it), with
-     * $shard's column taken from its filter: the shard's bit of row r (byte $shard >> 3, value 1 << ($shard & 7))
-     * becomes bit $first + r of the filter; every other bit stays
-     */
+
+
+
+
+
     public static function withColumn(string $rows, int $first, int $rowBytes, int $shard, string $filter): string
     {
         $n = intdiv(strlen($rows), $rowBytes);
@@ -9163,7 +9481,7 @@ final class ShardFilters
                 self::$columnBytes[$bit][chr($b)] = $eight;
             }
         }
-        // The filter's bits of these rows, one byte per row; then each at its place in its row
+
         $column = substr(strtr(substr($filter, $first >> 3, ($n + 7) >> 3), self::$columnBytes[$bit]), $first & 7, $n);
         $at = $shard >> 3;
         $column = substr(str_repeat("\0", $at) . chunk_split($column, 1, str_repeat("\0", $rowBytes - 1)), 0, $n * $rowBytes);
@@ -9171,7 +9489,7 @@ final class ShardFilters
         return ($rows & $keep) | $column;
     }
 
-    /** True when a filter has every probe bit (the shard may hold the bucket id) */
+
     public static function mayHold(string $filter, array $probes): bool
     {
         foreach ($probes as $r) {
@@ -9182,7 +9500,7 @@ final class ShardFilters
         return true;
     }
 
-    /** The smallest power of two of at least max($min, $n): a number of bits or the width */
+
     public static function size(int $n, int $min): int
     {
         $size = $min;
@@ -9192,19 +9510,19 @@ final class ShardFilters
         return $size;
     }
 
-    /** Rows per page for rows of $width bits (a page holds about 4096 bytes of rows) */
+
     public static function pageRows(int $bits, int $width): int
     {
         return min($bits, max(1, intdiv(4096, $width >> 3)));
     }
 
-    /** A page as it is stored: its rows, then their crc32 (u32 little-endian) */
+
     public static function seal(string $rows): string
     {
         return $rows . pack('V', crc32($rows));
     }
 
-    /** The rows of a stored page of $length bytes of rows; null when it is short or its crc doesn't match */
+
     public static function open(string $stored, int $length): ?string
     {
         if (strlen($stored) !== $length + 4) {
@@ -9214,11 +9532,11 @@ final class ShardFilters
         return unpack('V', $stored, $length)[1] === crc32($rows) ? $rows : null;
     }
 
-    /**
-     * The shards (bit positions) set in every row: the AND of the rows, its set bits
-     * @param string[] $rows
-     * @return int[] ascending
-     */
+
+
+
+
+
     public static function holders(array $rows): array
     {
         $and = null;
@@ -9228,13 +9546,13 @@ final class ShardFilters
         return self::setBits($and);
     }
 
-    /**
-     * The shards that may hold a bucket id, from a file's body in memory: the rows of probes() (x + i·y, the mod 2³² of
-     * a power of two is its mask) read in place, the AND given up at the first row that leaves no shard. A warm lookup.
-     * @param string $body The stored pages
-     * @param int $rb Bytes of a row
-     * @return int[] ascending
-     */
+
+
+
+
+
+
+
     public static function holdersIn(string $body, int $bits, int $rb, string $id): array
     {
         $d = unpack('N2', hash('xxh3', $id, true));
@@ -9255,7 +9573,7 @@ final class ShardFilters
         return self::setBits($and);
     }
 
-    /** @return int[] The bit positions set in a row, ascending */
+
     private static function setBits(string $and): array
     {
         $shards = [];
@@ -9279,14 +9597,14 @@ is_numeric, is_string, ksort, log, pack;
 
 use const SORT_NUMERIC;
 
-/**
- * @internal
- */
+
+
+
 final class GeoJson
 {
-    /** @var \noneDB\Internal\Core\Kernel */
+
     private $k;
-    /** @var \noneDB\Internal\Cache\Runtime */
+
     private $rt;
 
     private $geometry;
@@ -9298,25 +9616,25 @@ final class GeoJson
         unset($this->geometry);
     }
 
-    /**
-     * Bind what this service uses: the instance's values and the process-wide ones by reference, the
-     * other services by handle (Kernel calls it once every service exists)
-     */
+
+
+
+
     public function bind(): void
     {
     }
 
-    /**
-     * A handle to another service, bound on first use
-     */
+
+
+
     public function __get(string $name)
     {
         return $this->$name = $this->k->$name;
     }
 
-    /**
-     * Drop the handles to the kernel and the other services (the instance is gone)
-     */
+
+
+
     public function unbind(): void
     {
         $this->geometry = null;
@@ -9324,21 +9642,21 @@ final class GeoJson
         $this->rt = null;
     }
 
-    // ==========================================
-    // SPATIAL INDEX - GEOJSON SUPPORT
-    // ==========================================
 
-    /**
-     * Validate a GeoJSON geometry object
-     * Supports: Point, LineString, Polygon, MultiPoint, MultiLineString, MultiPolygon, GeometryCollection
-     *
-     * @param array $geometry GeoJSON geometry object
-     * @return array ['valid' => bool, 'error' => ?string, 'type' => ?string]
-     */
+
+
+
+
+
+
+
+
+
+
     public function validateGeoJSON($geometry): array
     {
-        // Never throws: a stored record that fails here is simply not indexed (a malformed geometry must
-        // never make later operations on the database fail)
+
+
         if (!is_array($geometry)) {
             return ['valid' => false, 'error' => 'Geometry must be an array', 'type' => null];
         }
@@ -9351,7 +9669,7 @@ final class GeoJson
             return ['valid' => false, 'error' => 'Geometry type must be a string', 'type' => null];
         }
 
-        // GeometryCollection has different structure
+
         if ($type === 'GeometryCollection') {
             return $this->validateGeometryCollection($geometry);
         }
@@ -9362,12 +9680,12 @@ final class GeoJson
 
         $coords = $geometry['coordinates'];
 
-        // Each validator checks the lists it needs (a Point needs none: values at 0 and 1)
+
         if (!is_array($coords)) {
             return ['valid' => false, 'error' => 'Coordinates must be an array', 'type' => null];
         }
 
-        // Strict comparison (a switch compared loosely: 0 matched 'Point' before PHP 8)
+
         if ($type === 'Point') {
             return $this->validateGeoJSONPoint($coords);
         }
@@ -9389,20 +9707,20 @@ final class GeoJson
         return ['valid' => false, 'error' => "Unknown geometry type: $type", 'type' => null];
     }
 
-    /**
-     * An array with keys 0..n-1 in order (a JSON array)
-     */
+
+
+
     private static function isJsonList($value): bool
     {
         return is_array($value) && array_is_list($value);
     }
 
-    /**
-     * Validate Point coordinates [lon, lat] or [lon, lat, altitude]
-     */
+
+
+
     private function validateGeoJSONPoint($coords): array
     {
-        // A position: values at 0 and 1 (checked below) are enough, no list check per position
+
         if (!is_array($coords) || count($coords) < 2) {
             return ['valid' => false, 'error' => 'Point must have at least 2 coordinates', 'type' => null];
         }
@@ -9421,9 +9739,9 @@ final class GeoJson
         return ['valid' => true, 'error' => null, 'type' => 'Point'];
     }
 
-    /**
-     * Validate LineString coordinates [[lon,lat], [lon,lat], ...]
-     */
+
+
+
     private function validateGeoJSONLineString($coords): array
     {
         if (!self::isJsonList($coords) || count($coords) < 2) {
@@ -9438,17 +9756,17 @@ final class GeoJson
         return ['valid' => true, 'error' => null, 'type' => 'LineString'];
     }
 
-    /**
-     * Validate Polygon coordinates [[[lon,lat], ...], ...]
-     * First ring is outer boundary, subsequent rings are holes
-     */
+
+
+
+
     private function validateGeoJSONPolygon($coords): array
     {
         if (!self::isJsonList($coords) || count($coords) < 1) {
             return ['valid' => false, 'error' => 'Polygon must have at least one ring', 'type' => null];
         }
-        // Rings in order. The holes before the first failing ring are checked against the outer ring
-        // together (one sweep for all their vertices); the first error is the same as ring by ring.
+
+
         $failure = null;
         $holes = [];
         foreach ($coords as $ringIndex => $ring) {
@@ -9456,7 +9774,7 @@ final class GeoJson
                 $failure = "Ring $ringIndex must have at least 4 positions";
                 break;
             }
-            // Validate each position
+
             foreach ($ring as $i => $position) {
                 $result = $this->validateGeoJSONPoint($position);
                 if (!$result['valid']) {
@@ -9464,7 +9782,7 @@ final class GeoJson
                     break 2;
                 }
             }
-            // Check if ring is closed (first == last, compared numerically: 29 and 29.0 are the same)
+
             $first = $ring[0];
             $last = $ring[count($ring) - 1];
             if ((float)$first[0] != (float)$last[0] || (float)$first[1] != (float)$last[1]) {
@@ -9480,7 +9798,7 @@ final class GeoJson
             }
         }
         if ($holes) {
-            // Every vertex of a hole inside the outer ring or on it
+
             $points = [];
             $owner = [];
             foreach ($holes as $ringIndex => $ring) {
@@ -9501,18 +9819,18 @@ final class GeoJson
         return ['valid' => true, 'error' => null, 'type' => 'Polygon'];
     }
 
-    /**
-     * True when two non-adjacent edges of a closed ring share a point (they cross, touch or overlap;
-     * exact arithmetic). First a sort and sweep by x that compares the edges whose x ranges overlap:
-     * fast for usual rings. When that work
-     * passes 16 edge pairs per edge (rings built against it, e.g. a comb whose edges all overlap in x),
-     * a sweep line over a balanced tree finishes the check: O(n log n) for every ring.
-     */
+
+
+
+
+
+
+
     private function ringSelfIntersects(array $ring): bool
     {
-        $n = count($ring) - 1; // edges; edge i runs from vertex i to vertex i + 1
+        $n = count($ring) - 1;
         if ($n < 4) {
-            return false; // every pair of a triangle's edges is adjacent
+            return false;
         }
         $xs = [];
         $ys = [];
@@ -9530,7 +9848,7 @@ final class GeoJson
             $maxX[$i] = $a < $b ? $b : $a;
         }
         asort($minX, SORT_NUMERIC);
-        $active = []; // edge => max x, edges whose x range may still overlap the next ones
+        $active = [];
         $work = 0;
         foreach ($minX as $i => $from) {
             foreach ($active as $j => $to) {
@@ -9540,7 +9858,7 @@ final class GeoJson
                 }
                 $d = $i > $j ? $i - $j : $j - $i;
                 if ($d === 1 || $d === $n - 1) {
-                    continue; // neighbours share a vertex (the first and the last edge share the closing one)
+                    continue;
                 }
                 if (++$work > $budget) {
                     return $this->ringSelfIntersectsSweep($xs, $ys, $n);
@@ -9554,13 +9872,13 @@ final class GeoJson
         return false;
     }
 
-    /**
-     * ringSelfIntersects() as a sweep line (Shamos-Hoey) over an AVL tree of the edges that cross it,
-     * ordered from bottom to top: O(n log n). Events are the vertices in (x, y) order. A ring that doesn't
-     * intersect itself has at every event point exactly one vertex, so exactly its two edges end or
-     * start there and no other edge passes through it; between events two edges can only cross after
-     * they became neighbours in the tree, and every new pair of neighbours is tested.
-     */
+
+
+
+
+
+
+
     private function ringSelfIntersectsSweep(array $xs, array $ys, int $n): bool
     {
         [$lo, $hi, $ex, $ey, $ee] = self::sweepEvents($xs, $ys, $n);
@@ -9592,7 +9910,7 @@ final class GeoJson
                     $starts[] = $edge;
                 }
             }
-            // One vertex: its two edges, adjacent (a repeated vertex or a zero-length edge gives more)
+
             if (count($edges) !== 2) {
                 return true;
             }
@@ -9604,13 +9922,13 @@ final class GeoJson
             foreach ($ends as $edge) {
                 $tree['root'] = self::avlDelete($tree, $tree['root'], $edge, $cmp);
             }
-            // No other edge through the vertex; the edges below and above it become neighbours
+
             $below = -1;
             $above = -1;
             for ($node = $tree['root']; $node >= 0;) {
                 $c = self::orient($xs[$lo[$node]], $ys[$lo[$node]], $xs[$hi[$node]], $ys[$hi[$node]], $px, $py);
                 if ($c === 0) {
-                    return true; // the vertex lies on another edge
+                    return true;
                 }
                 if ($c > 0) {
                     $below = $node;
@@ -9638,11 +9956,11 @@ final class GeoJson
         return false;
     }
 
-    /**
-     * Sweep events of a ring's edges: [lo, hi, x, y, code] with lo/hi the vertex numbers of each edge's
-     * smaller and larger end in (x, y) order, and the events (both ends of every edge, code edge * 2
-     * for the start, edge * 2 + 1 for the end) sorted by x, then y
-     */
+
+
+
+
+
     private static function sweepEvents(array $xs, array $ys, int $n): array
     {
         $lo = [];
@@ -9670,11 +9988,11 @@ final class GeoJson
         return [$lo, $hi, $ex, $ey, $ee];
     }
 
-    /**
-     * Order of two edges that cross the sweep line at the same time and don't cross each other (bottom
-     * to top): compared where the later one starts, then by direction; equal edges by number (the test
-     * build counts the comparisons)
-     */
+
+
+
+
+
     private static function sweepOrder(array $xs, array $ys, array $lo, array $hi): \Closure
     {
         return function (int $s, int $t) use ($xs, $ys, $lo, $hi): int {
@@ -9699,12 +10017,12 @@ final class GeoJson
         };
     }
 
-    /**
-     * Where points are against a ring that doesn't intersect itself: 1 inside, 0 on its boundary, -1
-     * outside (exact). Every point against every edge when that is cheap; otherwise one sweep line over
-     * the edges with the points as events, O((n + m) log n): the edges below a point, each counted +1 or
-     * -1 by its direction, give its winding number (a ray straight down).
-     */
+
+
+
+
+
+
     private function locatePointsInRing(array $ring, array $points): array
     {
         $xs = [];
@@ -9727,11 +10045,11 @@ final class GeoJson
         [$lo, $hi, $ex, $ey, $ee] = self::sweepEvents($xs, $ys, $n);
         $vertices = [];
         for ($i = 0; $i < $n; $i++) {
-            $vertices[pack('dd', $xs[$i] == 0 ? 0.0 : $xs[$i], $ys[$i] == 0 ? 0.0 : $ys[$i])] = true; // -0.0 is 0.0 (never by "+ 0.0": Values::valueKey())
+            $vertices[pack('dd', $xs[$i] == 0 ? 0.0 : $xs[$i], $ys[$i] == 0 ? 0.0 : $ys[$i])] = true;
         }
         $weights = [];
         for ($i = 0; $i < $n; $i++) {
-            $weights[$i] = $lo[$i] === $i ? 1 : -1; // run from its smaller end to its larger one
+            $weights[$i] = $lo[$i] === $i ? 1 : -1;
         }
         foreach ($points as $k => $point) {
             $x = (float)$point[0];
@@ -9743,7 +10061,7 @@ final class GeoJson
             $out[$k] = -1;
             $ex[] = $x;
             $ey[] = $y;
-            $ee[] = -1 - $k; // point events: negative codes
+            $ee[] = -1 - $k;
         }
         array_multisort($ex, SORT_NUMERIC, $ey, SORT_NUMERIC, $ee);
         $tree = self::avlTree($weights);
@@ -9751,14 +10069,14 @@ final class GeoJson
         $count = count($ee);
         for ($k = 0; $k < $count;) {
             if ($ee[$k] < 0) {
-                // A point (never at a vertex): the edges below it
+
                 $x = $ex[$k];
                 $y = $ey[$k];
                 $winding = 0;
                 for ($node = $tree['root']; $node >= 0;) {
                     $c = self::orient($xs[$lo[$node]], $ys[$lo[$node]], $xs[$hi[$node]], $ys[$hi[$node]], $x, $y);
                     if ($c === 0) {
-                        $winding = null; // on this edge
+                        $winding = null;
                         break;
                     }
                     if ($c > 0) {
@@ -9772,7 +10090,7 @@ final class GeoJson
                 $k++;
                 continue;
             }
-            // A vertex: its edges that end here leave the tree, then the ones that start here join it
+
             $px = $ex[$k];
             $py = $ey[$k];
             $starts = [];
@@ -9793,9 +10111,9 @@ final class GeoJson
         return $out;
     }
 
-    /**
-     * One point against a ring, exact: 1 inside, 0 on its boundary, -1 outside (winding number)
-     */
+
+
+
     private static function locatePointInRing(float $x, float $y, array $xs, array $ys, int $n): int
     {
         $winding = 0;
@@ -9823,14 +10141,14 @@ final class GeoJson
         return $winding !== 0 ? 1 : -1;
     }
 
-    /**
-     * True when two closed segments share a point (exact)
-     */
+
+
+
     private static function segmentsMeet(float $ax, float $ay, float $bx, float $by, float $cx, float $cy, float $dx, float $dy): bool
     {
         if (($ax < $bx ? $ax : $bx) > ($cx > $dx ? $cx : $dx) || ($cx < $dx ? $cx : $dx) > ($ax > $bx ? $ax : $bx)
             || ($ay < $by ? $ay : $by) > ($cy > $dy ? $cy : $dy) || ($cy < $dy ? $cy : $dy) > ($ay > $by ? $ay : $by)) {
-            return false; // bounding boxes apart
+            return false;
         }
         $o1 = self::orient($ax, $ay, $bx, $by, $cx, $cy);
         $o2 = self::orient($ax, $ay, $bx, $by, $dx, $dy);
@@ -9839,7 +10157,7 @@ final class GeoJson
         if ($o1 * $o2 < 0 && $o3 * $o4 < 0) {
             return true;
         }
-        // Touching or collinear: an end of one on the other (inside the boxes, which overlap)
+
         return ($o1 === 0 && self::inBox($ax, $ay, $bx, $by, $cx, $cy)) || ($o2 === 0 && self::inBox($ax, $ay, $bx, $by, $dx, $dy))
             || ($o3 === 0 && self::inBox($cx, $cy, $dx, $dy, $ax, $ay)) || ($o4 === 0 && self::inBox($cx, $cy, $dx, $dy, $bx, $by));
     }
@@ -9850,11 +10168,11 @@ final class GeoJson
             && ($ay < $by ? $ay <= $py && $py <= $by : $by <= $py && $py <= $ay);
     }
 
-    /**
-     * Sign of the orientation of c against the directed line a -> b: 1 left, -1 right, 0 on the line.
-     * Exact for all finite doubles: the floating-point determinant decides when it is clearly away from
-     * zero (Shewchuk's error bound), otherwise it is summed exactly.
-     */
+
+
+
+
+
     private static function orient(float $ax, float $ay, float $bx, float $by, float $cx, float $cy): int
     {
         $detLeft = ($ax - $cx) * ($by - $cy);
@@ -9873,17 +10191,17 @@ final class GeoJson
         } else {
             return $det > 0.0 ? 1 : ($det < 0.0 ? -1 : 0);
         }
-        $bound = 3.3306690738754716e-16 * $detSum; // (3 + 16 eps) eps, eps = 2^-53
+        $bound = 3.3306690738754716e-16 * $detSum;
         if ($det >= $bound || -$det >= $bound) {
             return $det > 0.0 ? 1 : -1;
         }
         return self::orientExact($ax, $ay, $bx, $by, $cx, $cy);
     }
 
-    /**
-     * Exact sign of (a - c) x (b - c): the differences and products as exact float sums (Dekker,
-     * Knuth), added into a nonoverlapping expansion whose largest part has the sign
-     */
+
+
+
+
     private static function orientExact(float $ax, float $ay, float $bx, float $by, float $cx, float $cy): int
     {
         [$acx, $acxTail] = self::twoDiff($ax, $cx);
@@ -9907,7 +10225,7 @@ final class GeoJson
         return 0;
     }
 
-    /** Add $b to a nonoverlapping expansion (smallest part first), zero parts dropped */
+
     private static function growExpansion(array $parts, float $b): array
     {
         if ($b == 0.0) {
@@ -9925,7 +10243,7 @@ final class GeoJson
         return $out;
     }
 
-    /** a + b = x + y exactly */
+
     private static function twoSum(float $a, float $b): array
     {
         $x = $a + $b;
@@ -9934,7 +10252,7 @@ final class GeoJson
         return [$x, ($a - $aVirtual) + ($b - $bVirtual)];
     }
 
-    /** a - b = x + y exactly */
+
     private static function twoDiff(float $a, float $b): array
     {
         $x = $a - $b;
@@ -9943,11 +10261,11 @@ final class GeoJson
         return [$x, ($a - $aVirtual) + ($bVirtual - $b)];
     }
 
-    /** a * b = x + y exactly (Dekker's split into 26-bit halves) */
+
     private static function twoProduct(float $a, float $b): array
     {
         $x = $a * $b;
-        $c = 134217729.0 * $a; // 2^27 + 1
+        $c = 134217729.0 * $a;
         $aHigh = $c - ($c - $a);
         $aLow = $a - $aHigh;
         $c = 134217729.0 * $b;
@@ -9957,16 +10275,16 @@ final class GeoJson
         return [$x, $aLow * $bLow - $error];
     }
 
-    /**
-     * An empty AVL tree for the sweeps; $weights[node] is summed per subtree ('s'). Index -1 is the
-     * empty child (height 0, sum 0).
-     */
+
+
+
+
     private static function avlTree(array $weights): array
     {
         return ['l' => [-1 => -1], 'r' => [-1 => -1], 'h' => [-1 => 0], 's' => [-1 => 0], 'w' => $weights, 'root' => -1];
     }
 
-    /** Insert $node below $x, return the new subtree root; $pred/$succ get its neighbours */
+
     private static function avlInsert(array &$t, int $x, int $node, \Closure $cmp, int &$pred, int &$succ): int
     {
         if ($x < 0) {
@@ -9986,7 +10304,7 @@ final class GeoJson
         return self::avlBalance($t, $x);
     }
 
-    /** Remove $node (it is in the tree) below $x, return the new subtree root */
+
     private static function avlDelete(array &$t, int $x, int $node, \Closure $cmp): int
     {
         if ($x < 0) {
@@ -10047,7 +10365,7 @@ final class GeoJson
         return $x;
     }
 
-    /** Rotate: $left = the right child goes up, else the left child; returns the new subtree root */
+
     private static function avlRotate(array &$t, int $x, bool $left): int
     {
         if ($left) {
@@ -10072,9 +10390,9 @@ final class GeoJson
         $t['s'][$x] = $t['s'][$left] + $t['s'][$right] + $t['w'][$x];
     }
 
-    /**
-     * True when a point lies on a ring's boundary
-     */
+
+
+
     public function pointOnRing(float $lon, float $lat, array $ring): bool
     {
         $n = count($ring);
@@ -10087,9 +10405,9 @@ final class GeoJson
         return false;
     }
 
-    /**
-     * Validate MultiPoint coordinates [[lon,lat], [lon,lat], ...]
-     */
+
+
+
     private function validateGeoJSONMultiPoint($coords): array
     {
         if (!self::isJsonList($coords) || count($coords) < 1) {
@@ -10104,9 +10422,9 @@ final class GeoJson
         return ['valid' => true, 'error' => null, 'type' => 'MultiPoint'];
     }
 
-    /**
-     * Validate MultiLineString coordinates [[[lon,lat], ...], ...]
-     */
+
+
+
     private function validateGeoJSONMultiLineString($coords): array
     {
         if (!self::isJsonList($coords) || count($coords) < 1) {
@@ -10121,9 +10439,9 @@ final class GeoJson
         return ['valid' => true, 'error' => null, 'type' => 'MultiLineString'];
     }
 
-    /**
-     * Validate MultiPolygon coordinates [[[[lon,lat], ...], ...], ...]
-     */
+
+
+
     private function validateGeoJSONMultiPolygon($coords): array
     {
         if (!self::isJsonList($coords) || count($coords) < 1) {
@@ -10138,9 +10456,9 @@ final class GeoJson
         return ['valid' => true, 'error' => null, 'type' => 'MultiPolygon'];
     }
 
-    /**
-     * Validate GeometryCollection
-     */
+
+
+
     private function validateGeometryCollection(array $geometry): array
     {
         if (!isset($geometry['geometries']) || !self::isJsonList($geometry['geometries'])) {
@@ -10163,36 +10481,36 @@ namespace noneDB\Internal\Index\Spatial {
 
 use function array_merge, atan2, cos, count, deg2rad, max, min, sin, sqrt;
 
-/**
- * @internal
- */
+
+
+
 final class Geometry
 {
-    /**
-     * Bind what this service uses: the instance's values and the process-wide ones by reference, the
-     * other services by handle (Kernel calls it once every service exists)
-     */
+
+
+
+
     public function bind(): void
     {
     }
 
-    /**
-     * Drop the handles to the kernel and the other services (the instance is gone)
-     */
+
+
+
     public function unbind(): void
     {
     }
 
-    // ==========================================
-    // SPATIAL INDEX - GEOMETRY OPERATIONS
-    // ==========================================
 
-    /**
-     * Calculate Minimum Bounding Rectangle (MBR) for any GeoJSON geometry
-     * @param array $geometry GeoJSON geometry object
-     * @return array|null [minLon, minLat, maxLon, maxLat]; null for a geometry without any position
-     *                    (an empty GeometryCollection): it has no location and is never indexed or matched
-     */
+
+
+
+
+
+
+
+
+
     public function calculateMBR(array $geometry): ?array
     {
         $type = $geometry['type'] ?? '';
@@ -10207,7 +10525,7 @@ final class Geometry
                 return $this->mbrFromPoints($coords);
 
             case 'Polygon':
-                // Use outer ring (first ring)
+
                 return $this->mbrFromPoints($coords[0]);
 
             case 'MultiLineString':
@@ -10220,7 +10538,7 @@ final class Geometry
             case 'MultiPolygon':
                 $allPoints = [];
                 foreach ($coords as $polygon) {
-                    $allPoints = array_merge($allPoints, $polygon[0]); // outer ring
+                    $allPoints = array_merge($allPoints, $polygon[0]);
                 }
                 return $this->mbrFromPoints($allPoints);
 
@@ -10239,11 +10557,11 @@ final class Geometry
         }
     }
 
-    /**
-     * Calculate MBR from array of points
-     * @param array $points Array of [lon, lat] positions
-     * @return array [minLon, minLat, maxLon, maxLat]
-     */
+
+
+
+
+
     public function mbrFromPoints(array $points): ?array
     {
         if (empty($points)) {
@@ -10263,52 +10581,52 @@ final class Geometry
         return [$minLon, $minLat, $maxLon, $maxLat];
     }
 
-    /**
-     * Union two MBRs
-     * @param array $mbr1 [minLon, minLat, maxLon, maxLat]
-     * @param array $mbr2 [minLon, minLat, maxLon, maxLat]
-     * @return array [minLon, minLat, maxLon, maxLat]
-     */
+
+
+
+
+
+
     private function mbrUnion(array $mbr1, array $mbr2): array
     {
         return [
-            min($mbr1[0], $mbr2[0]), // minLon
-            min($mbr1[1], $mbr2[1]), // minLat
-            max($mbr1[2], $mbr2[2]), // maxLon
-            max($mbr1[3], $mbr2[3])  // maxLat
+            min($mbr1[0], $mbr2[0]),
+            min($mbr1[1], $mbr2[1]),
+            max($mbr1[2], $mbr2[2]),
+            max($mbr1[3], $mbr2[3])
         ];
     }
 
-    /**
-     * Check if two MBRs overlap
-     * @param array $mbr1 [minLon, minLat, maxLon, maxLat]
-     * @param array $mbr2 [minLon, minLat, maxLon, maxLat]
-     * @return bool
-     */
+
+
+
+
+
+
     public function mbrOverlaps(array $mbr1, array $mbr2): bool
     {
-        // Check if one MBR is completely to the left, right, above, or below the other
+
         if ($mbr1[2] < $mbr2[0] || $mbr2[2] < $mbr1[0]) {
             return false;
-        } // No horizontal overlap
+        }
         if ($mbr1[3] < $mbr2[1] || $mbr2[3] < $mbr1[1]) {
             return false;
-        } // No vertical overlap
+        }
         return true;
     }
 
-    /**
-     * Calculate Haversine distance between two points (in meters). Not memoized: a key for two points costs
-     * more than the formula
-     * @param float $lon1 Longitude of point 1
-     * @param float $lat1 Latitude of point 1
-     * @param float $lon2 Longitude of point 2
-     * @param float $lat2 Latitude of point 2
-     * @return float Distance in meters
-     */
+
+
+
+
+
+
+
+
+
     public function haversineDistance(float $lon1, float $lat1, float $lon2, float $lat2): float
     {
-        $earthRadius = 6371000.0; // meters
+        $earthRadius = 6371000.0;
 
         $latDelta = deg2rad($lat2 - $lat1);
         $lonDelta = deg2rad($lon2 - $lon1);
@@ -10322,38 +10640,38 @@ final class Geometry
         return $earthRadius * $c;
     }
 
-    /**
-     * Point-in-Polygon test using Winding Number algorithm
-     * More robust than ray casting for edge cases
-     *
-     * @param float $lon Point longitude
-     * @param float $lat Point latitude
-     * @param array $polygon GeoJSON Polygon coordinates [[[lon,lat], ...], ...]
-     * @return bool
-     */
+
+
+
+
+
+
+
+
+
     public function pointInPolygon(float $lon, float $lat, array $polygon): bool
     {
-        // Handle GeoJSON Polygon object or raw coordinates
+
         $coords = isset($polygon['coordinates']) ? $polygon['coordinates'] : $polygon;
 
-        // Check outer ring
+
         if (!$this->pointInRing($lon, $lat, $coords[0])) {
             return false;
         }
 
-        // Check holes (if any)
+
         for ($i = 1; $i < count($coords); $i++) {
             if ($this->pointInRing($lon, $lat, $coords[$i])) {
-                return false; // Inside a hole
+                return false;
             }
         }
 
         return true;
     }
 
-    /**
-     * Check if point is inside a ring using Winding Number algorithm
-     */
+
+
+
     public function pointInRing(float $lon, float $lat, array $ring): bool
     {
         $windingNumber = 0;
@@ -10367,14 +10685,14 @@ final class Geometry
 
             if ($y1 <= $lat) {
                 if ($y2 > $lat) {
-                    // Upward crossing
+
                     if ($this->isLeftOfLine($x1, $y1, $x2, $y2, $lon, $lat) > 0) {
                         $windingNumber++;
                     }
                 }
             } else {
                 if ($y2 <= $lat) {
-                    // Downward crossing
+
                     if ($this->isLeftOfLine($x1, $y1, $x2, $y2, $lon, $lat) < 0) {
                         $windingNumber--;
                     }
@@ -10385,26 +10703,26 @@ final class Geometry
         return $windingNumber !== 0;
     }
 
-    /**
-     * Determine if point is left of a line (using cross product)
-     * Returns: >0 if left, <0 if right, =0 if on line
-     */
+
+
+
+
     private function isLeftOfLine(float $x1, float $y1, float $x2, float $y2, float $px, float $py): float
     {
         return (($x2 - $x1) * ($py - $y1)) - (($px - $x1) * ($y2 - $y1));
     }
 
-    /**
-     * Cross product direction calculation
-     */
+
+
+
     public function crossProductDirection(array $p1, array $p2, array $p3): float
     {
         return ($p3[0] - $p1[0]) * ($p2[1] - $p1[1]) - ($p2[0] - $p1[0]) * ($p3[1] - $p1[1]);
     }
 
-    /**
-     * Check if point p is on segment p1-p2
-     */
+
+
+
     public function onSegment(array $p1, array $p2, array $p): bool
     {
         return min($p1[0], $p2[0]) <= $p[0] && $p[0] <= max($p1[0], $p2[0]) &&
@@ -10420,14 +10738,14 @@ strlen, strpos, substr, unpack;
 
 use const INF, SORT_NUMERIC;
 
-/**
- * @internal
- */
+
+
+
 final class RTree
 {
-    /** @var \noneDB\Internal\Core\Kernel */
+
     private $k;
-    /** @var \noneDB\Internal\Cache\Runtime */
+
     private $rt;
 
     private $globalSpatialIndexCache;
@@ -10460,10 +10778,10 @@ final class RTree
         unset($this->cache, $this->checkpoints, $this->fieldIndex, $this->geoJson, $this->geometry, $this->globalFieldIndex, $this->io, $this->layout, $this->locks, $this->records, $this->secondary, $this->segments);
     }
 
-    /**
-     * Bind what this service uses: the instance's values and the process-wide ones by reference, the
-     * other services by handle (Kernel calls it once every service exists)
-     */
+
+
+
+
     public function bind(): void
     {
         $this->globalSpatialIndexCache = &$this->k->globalSpatialIndexCache;
@@ -10478,17 +10796,17 @@ final class RTree
         $this->noWrites = &$this->rt->noWrites;
     }
 
-    /**
-     * A handle to another service, bound on first use
-     */
+
+
+
     public function __get(string $name)
     {
         return $this->$name = $this->k->$name;
     }
 
-    /**
-     * Drop the handles to the kernel and the other services (the instance is gone)
-     */
+
+
+
     public function unbind(): void
     {
         $this->cache = null;
@@ -10508,9 +10826,9 @@ final class RTree
     }
 
 
-    /**
-     * Path of a segment's R-tree
-     */
+
+
+
     public function getSpatialIndexPath(string $dbname, string $field, ?int $shardId = null): string
     {
         return $this->secondary->secondaryPath($dbname, 'rx', $field, $shardId);
@@ -10521,18 +10839,18 @@ final class RTree
         return $this->secondary->secondaryPath($dbname, 'grx', $field);
     }
 
-    /**
-     * Integer box of a geometry (outwards), or null when it has no position
-     */
+
+
+
     private function quantizedMBR(array $geometry): ?array
     {
         $mbr = $this->geometry->calculateMBR($geometry);
         return $mbr === null ? null : $this->quantizeBox($mbr);
     }
 
-    /**
-     * Integer box of [minLon, minLat, maxLon, maxLat] (clamped to the globe, rounded outwards)
-     */
+
+
+
     private function quantizeBox(array $box): array
     {
         $minX = max(-180.0, min(180.0, (float)$box[0]));
@@ -10572,12 +10890,12 @@ final class RTree
             'nodes' => [0 => [0, null, []]], 'root' => 0, 'next' => 1, 'mk' => -1, 'cnt' => 0, 'leafOf' => null, 'parent' => null];
     }
 
-    /**
-     * Bulk load (sort-tile-recursive): leaves 3/4 full, ties broken by key (the same tree on every PHP). The entries
-     * come as columns, sorted with array_multisort(): no array per entry until the leaves are made
-     * @param int[] $ids keys (the leaves), then node ids (the levels above)
-     * @param int[] $minX, $minY, $maxX, $maxY their boxes, in the same order
-     */
+
+
+
+
+
+
     private function rtreeBulkLoad(array &$tree, array $ids, array $minX, array $minY, array $maxX, array $maxY): void
     {
         $capacity = max(2, intdiv($tree['ns'] * 3, 4));
@@ -10595,16 +10913,16 @@ final class RTree
         for ($level = 0; ; $level++) {
             $count = count($ids);
             $perSlice = (int)ceil(sqrt((int)ceil($count / $capacity))) * $capacity;
-            // By the x center (doubled: min + max), then the id
+
             $center = [];
             for ($i = 0; $i < $count; $i++) {
                 $center[] = $minX[$i] + $maxX[$i];
             }
             array_multisort($center, SORT_NUMERIC, $ids, SORT_NUMERIC, $minX, $minY, $maxX, $maxY);
             $center = null;
-            $up = [[], [], [], [], []]; // the nodes made: ids and boxes
+            $up = [[], [], [], [], []];
             for ($i = 0; $i < $count; $i += $perSlice) {
-                // A vertical slice, by the y center, then the id
+
                 $sIds = array_slice($ids, $i, $perSlice);
                 $sMinX = array_slice($minX, $i, $perSlice);
                 $sMinY = array_slice($minY, $i, $perSlice);
@@ -10640,9 +10958,9 @@ final class RTree
         }
     }
 
-    /**
-     * Parent and leaf maps (built when the first change needs them)
-     */
+
+
+
     public function rtreeMaps(array &$tree): void
     {
         if ($tree['parent'] !== null) {
@@ -10665,10 +10983,10 @@ final class RTree
         $tree['leafOf'] = $leafOf;
     }
 
-    /**
-     * Insert (or move) a key with its box. The way down is remembered for the box updates and splits,
-     * so a key never seen before needs no parent map (built only when something is removed).
-     */
+
+
+
+
     private function rtreeInsert(array &$tree, int $key, array $box): void
     {
         if ($key <= $tree['mk']) {
@@ -10697,7 +11015,7 @@ final class RTree
                 }
             }
             if ($best === null) {
-                $tree['nodes'][$id] = [0, null, []]; // an internal node without children becomes a leaf
+                $tree['nodes'][$id] = [0, null, []];
                 break;
             }
             $path[] = $id;
@@ -10708,7 +11026,7 @@ final class RTree
             $tree['leafOf'][$key] = $id;
         }
         $tree['cnt']++;
-        // Widen the boxes on the way up while they change
+
         for ($node = $id, $i = count($path); ; $node = $path[--$i]) {
             $old = $tree['nodes'][$node][1];
             $new = self::boxUnion($old, $box);
@@ -10730,10 +11048,10 @@ final class RTree
         return $level === 0 ? [$item[1], $item[2], $item[3], $item[4]] : $tree['nodes'][$item][1];
     }
 
-    /**
-     * Split an overflowing node (linear seeds, least enlargement), up to the root
-     * @param array $path The node's ancestors, root first
-     */
+
+
+
+
     private function rtreeSplit(array &$tree, int $id, array $path): void
     {
         [$level, , $items] = $tree['nodes'][$id];
@@ -10742,7 +11060,7 @@ final class RTree
         foreach ($items as $i => $item) {
             $boxes[$i] = $this->rtreeBoxOf($tree, $level, $item) ?? [0, 0, 0, 0];
         }
-        // Seeds: the pair farthest apart along the axis with the greatest normalized separation
+
         $best = null;
         foreach ([0, 1] as $axis) {
             $lowHigh = 0;
@@ -10822,10 +11140,10 @@ final class RTree
         }
     }
 
-    /**
-     * Remove a key; emptied nodes go, boxes shrink up the tree, a root with one child is replaced by it
-     * @return bool True when the key was indexed
-     */
+
+
+
+
     private function rtreeRemove(array &$tree, int $key): bool
     {
         $this->rtreeMaps($tree);
@@ -10843,7 +11161,7 @@ final class RTree
         }
         $tree['nodes'][$id][2] = array_values($entries);
         $tree['cnt']--;
-        // Remove emptied nodes bottom-up
+
         while ($id !== $tree['root'] && empty($tree['nodes'][$id][2])) {
             $parentId = $tree['parent'][$id];
             $children = $tree['nodes'][$parentId][2];
@@ -10855,7 +11173,7 @@ final class RTree
             unset($tree['nodes'][$id], $tree['parent'][$id]);
             $id = $parentId;
         }
-        // Recompute boxes up the tree while they change
+
         while (true) {
             [$level, $old, $items] = $tree['nodes'][$id];
             $box = null;
@@ -10874,7 +11192,7 @@ final class RTree
             }
             $id = $tree['parent'][$id];
         }
-        // Collapse the root
+
         while (true) {
             [$level, , $items] = $tree['nodes'][$tree['root']];
             if ($level === 0) {
@@ -10895,9 +11213,9 @@ final class RTree
         return true;
     }
 
-    /**
-     * Keys whose boxes overlap one of the (integer) boxes
-     */
+
+
+
     private function rtreeSearch(array $tree, array $boxes): array
     {
         $found = [];
@@ -10934,9 +11252,9 @@ final class RTree
         return array_values($found);
     }
 
-    /**
-     * Apply one data line to an R-tree: the key now holds $record (null: deleted)
-     */
+
+
+
     private function rtreeApply(array &$tree, int $key, ?array $record): void
     {
         $geometry = $record === null ? null : ($record[$tree['field']] ?? null);
@@ -10952,15 +11270,15 @@ final class RTree
         $this->rtreeInsert($tree, $key, $box);
     }
 
-    /**
-     * Build a segment's R-tree from its data (covers the key index's bytes)
-     */
+
+
+
     public function buildSegmentSpatialIndex(string $dbname, string $field, ?int $shardId, array $options = []): array
     {
         $key = $this->secondary->keyIndexWithEpoch($dbname, $shardId);
         $nodeSize = isset($options['nodeSize']) && (int)$options['nodeSize'] >= 4 ? (int)$options['nodeSize'] : $this->rtreeNodeSize;
         $tree = $this->newRTree($field, $nodeSize);
-        $columns = [[], [], [], [], []]; // keys, then their boxes' minX, minY, maxX, maxY
+        $columns = [[], [], [], [], []];
         foreach ($this->records->eachSegmentBatch($dbname, $shardId) as $batch) {
             foreach ($batch as $k => $record) {
                 $geometry = $record[$field] ?? null;
@@ -10983,10 +11301,10 @@ final class RTree
         return $tree;
     }
 
-    /**
-     * A segment's R-tree, current (the data lines after the bytes it covers are replayed); null when
-     * none fits the segment (see ensureSegmentSpatialIndex)
-     */
+
+
+
+
     private function readSpatialIndex(string $dbname, string $field, ?int $shardId = null): ?array
     {
         $key = $this->secondary->currentKeyIndex($dbname, $shardId);
@@ -11007,7 +11325,7 @@ final class RTree
                         $this->spatialIndexCache[$path]['due'] = true;
                     }
                 } elseif (isset($tree['due']) && $this->noWrites === 0 && $this->multiLock === 0) {
-                    unset($tree['due'], $this->spatialIndexCache[$path]['due']); // a checkpoint a read-only load put off
+                    unset($tree['due'], $this->spatialIndexCache[$path]['due']);
                     if ($this->secondary->maybeSecondaryReaderCheckpoint($dbname, $shardId, 'rx', $field, $tree)) {
                         $this->spatialIndexCache[$path]['due'] = true;
                     }
@@ -11042,9 +11360,9 @@ final class RTree
         $tree['s'] = $to;
     }
 
-    /**
-     * Write an R-tree checkpoint
-     */
+
+
+
     public function writeSpatialIndex(string $dbname, string $field, array &$tree, ?int $shardId = null): bool
     {
         if ($tree['e'] === null) {
@@ -11055,7 +11373,7 @@ final class RTree
         if ($crc === null) {
             return false;
         }
-        // One line of nodes (a leaf: its number of entries), then the entries of the leaves in that order
+
         $nodes = [];
         $entries = '';
         foreach ($tree['nodes'] as $id => $node) {
@@ -11081,12 +11399,12 @@ final class RTree
         return true;
     }
 
-    /**
-     * The tree of an .rx file, or null when it holds none (STORAGE_FORMAT.md §6.5): the crc of the body doesn't fit, or a
-     * node isn't [level, box, items], where a box is four integers (null only without items), the items of a leaf a
-     * number of entries the body holds, the items above it nodes of a lower level, named once. So a walk meets every
-     * node it is sent to and ends. An entry is five integers by its format: no check per entry
-     */
+
+
+
+
+
+
     public function treeOf(string $field, array $header, string $body): ?array
     {
         [$root, $next, $size] = [$header['root'] ?? null, $header['next'] ?? null, $header['ns'] ?? null];
@@ -11148,13 +11466,13 @@ final class RTree
         return $tree;
     }
 
-    /** `lv` of a global spatial index: its `le` vouches for every entry (each was written or checked under it) */
+
     private const STAMP = 2;
 
-    /**
-     * Read the global spatial index: ['le', 'sh' => [shard => ['s','e','h','b' => box or null]]] (and 'due' while a
-     * file without the stamp waits to be written again)
-     */
+
+
+
+
     public function readGlobalSpatialIndex(string $dbname, string $field): ?array
     {
         $path = $this->getGlobalSpatialIndexPath($dbname, $field);
@@ -11169,9 +11487,9 @@ final class RTree
             $this->cacheGrew = true;
         }
         if (isset($global['due']) && $this->multiLock === 0) {
-            // Checked now, once: what fits its shard is written again at the end of the session, with the stamp
-            // (not under a snapshot, which writes nothing: it uses the entries one by one and leaves the file; the
-            // read-only checks don't read this file at all)
+
+
+
             unset($global['due']);
             $global = $this->secondary->freshGlobalEntries($dbname, $global);
             $this->globalFieldIndex->deferGlobalWrite($dbname, 'grx', $field, $global);
@@ -11179,10 +11497,10 @@ final class RTree
         return $global;
     }
 
-    /**
-     * What the header of a global spatial index file says, checked: ['le', 'sh'] and 'due' for a file without the
-     * stamp; null when there is no valid file
-     */
+
+
+
+
     private function globalSpatialHeader(string $path, string $field): ?array
     {
         $header = $this->secondary->readSecondaryHeader($path);
@@ -11196,20 +11514,20 @@ final class RTree
             }
         }
         if (($header['lv'] ?? null) !== self::STAMP) {
-            // The lock epoch vouches for the entries only in a file that says so (`lv` 2, §6.5). 4.0.0
-            // wrote none, and its compaction could keep the entries of shards it had just replaced under
-            // the new epoch: such a file is used entry by entry, and is due to be written again
+
+
+
             $global['le'] = null;
             $global['due'] = true;
         }
         return $global;
     }
 
-    /**
-     * For checkIntegrity(): a field's global spatial index as its file has it now (['le': null unless the file
-     * vouches for its entries, 'sh']); null when there is no valid file. Nothing is cached, and nothing is put off
-     * to be written.
-     */
+
+
+
+
+
     public function globalSpatialFile(string $dbname, string $field): ?array
     {
         $global = $this->globalSpatialHeader($this->getGlobalSpatialIndexPath($dbname, $field), $field);
@@ -11217,11 +11535,11 @@ final class RTree
         return $global;
     }
 
-    /**
-     * True when the box of a shard's global entry (null: the shard has no geometry) holds a geometry's box
-     * [minLon, minLat, maxLon, maxLat], as the index keeps boxes (integers, rounded outwards): a lookup that
-     * meets the geometry then meets the entry's box
-     */
+
+
+
+
+
     public function entryBoxHolds(?array $box, array $mbr): bool
     {
         $q = $this->quantizeBox($mbr);
@@ -11243,9 +11561,9 @@ final class RTree
         unset($this->lockRegistry[$this->locks->getLockPath($dbname)]['globals'][$path]);
     }
 
-    /**
-     * Record a shard's box (at the bytes its R-tree covers) in the global spatial index
-     */
+
+
+
     public function updateGlobalSpatialShard(string $dbname, string $field, int $shardId, array $tree): void
     {
         $entry = $this->globalSpatialEntry($dbname, $shardId, $tree);
@@ -11261,10 +11579,10 @@ final class RTree
         $this->globalFieldIndex->deferGlobalWrite($dbname, 'grx', $field, $global);
     }
 
-    /**
-     * A shard's entry in the global spatial index: its R-tree's root box at the bytes it covers (null:
-     * none can be recorded)
-     */
+
+
+
+
     private function globalSpatialEntry(string $dbname, int $shardId, array $tree): ?array
     {
         if ($tree['e'] === null) {
@@ -11274,9 +11592,9 @@ final class RTree
         return $crc === null ? null : ['s' => (int)$tree['s'], 'e' => $tree['e'], 'h' => $crc, 'b' => $tree['nodes'][$tree['root']][1]];
     }
 
-    /**
-     * A segment's R-tree: the current one, or built from the data (exclusive lock)
-     */
+
+
+
     public function ensureSegmentSpatialIndex(string $dbname, string $field, ?int $shardId): array
     {
         $tree = $this->readSpatialIndex($dbname, $field, $shardId);
@@ -11300,10 +11618,10 @@ final class RTree
         }, 'buildSpatialIndex');
     }
 
-    /**
-     * Keys of a segment whose geometry box may overlap the query boxes (float [minLon, minLat, maxLon,
-     * maxLat], or a list of them); every caller checks the exact geometry
-     */
+
+
+
+
     public function rtreeSearchMBR(string $dbname, string $field, array $searchMBR, ?int $shardId = null): array
     {
         $tree = $this->ensureSegmentSpatialIndex($dbname, $field, $shardId);
@@ -11311,9 +11629,9 @@ final class RTree
         return $this->rtreeSearch($tree, array_map([$this, 'quantizeBox'], $boxes));
     }
 
-    /**
-     * Rebuild a spatial index for the whole database (all segments + global shard boxes)
-     */
+
+
+
     public function rebuildSpatialIndexForDb($dbname, $field, $nodeSize = null)
     {
         $manifest = $this->fieldIndex->getIndexManifest($dbname);
@@ -11321,7 +11639,7 @@ final class RTree
         $options = $nodeSize ? ['nodeSize' => $nodeSize] : [];
         $segments = $this->segments->listSegments($dbname);
         if (!in_array(null, $segments, true)) {
-            $segments[] = null; // leftovers of the non-sharded database
+            $segments[] = null;
         }
         foreach ($segments as $segment) {
             $path = $this->getSpatialIndexPath($dbname, $field, $segment);
@@ -11331,7 +11649,7 @@ final class RTree
         $this->dropGlobalSpatialIndex($dbname, $field);
         $indexed = 0;
         $sharded = $this->segments->isSharded($dbname);
-        $global = ['le' => null, 'sh' => []]; // written once at the end (once per shard was O(shards²))
+        $global = ['le' => null, 'sh' => []];
         foreach ($this->segments->listSegments($dbname) as $segment) {
             $tree = $this->buildSegmentSpatialIndex($dbname, $field, $segment, $options);
             $this->writeSpatialIndex($dbname, $field, $tree, $segment);
@@ -11349,9 +11667,9 @@ final class RTree
         return $indexed;
     }
 
-    /**
-     * Delete the spatial index files of one shard (its entry in the global index: dropGlobalSpatialIndex())
-     */
+
+
+
     public function removeSpatialShardFiles($dbname, $shardId)
     {
         foreach ($this->segments->listFilesWithPrefix($this->layout->genDir($dbname) . 'spatial/s' . (int)$shardId . '.', '/\.rx$/') as $file) {
@@ -11360,10 +11678,10 @@ final class RTree
         }
     }
 
-    /**
-     * Remove a field's global spatial index (the file and what this process holds of it): the lookups make it again
-     * from the shards' trees
-     */
+
+
+
+
     public function dropGlobalSpatialIndex(string $dbname, string $field): void
     {
         $path = $this->getGlobalSpatialIndexPath($dbname, $field);
@@ -11371,10 +11689,10 @@ final class RTree
         unset($this->globalSpatialIndexCache[$path]);
     }
 
-    /**
-     * True when a shard can be skipped for the query boxes: its global entry fits the shard, its box
-     * misses every box, and the shard's newer lines hold no geometry in them
-     */
+
+
+
+
     public function globalSpatialSkips(string $dbname, string $field, int $shardId, ?array $global, array $boxes): bool
     {
         $entry = $global['sh'][$shardId] ?? null;
@@ -11402,13 +11720,13 @@ final class RTree
         });
     }
 
-    /**
-     * Check if a spatial index exists
-     * @param string $dbname Database name
-     * @param string $field Field name
-     * @param int|null $shardId Shard ID
-     * @return bool
-     */
+
+
+
+
+
+
+
     public function hasSpatialIndex(string $dbname, string $field, ?int $shardId = null): bool
     {
         $dbname = $this->layout->normalizeDbName($dbname);
@@ -11424,20 +11742,20 @@ final class RTree
         }
         return $shardId === null || in_array($shardId, $this->segments->listSegments($dbname), true);
     }
-    // ==========================================
-    // SPATIAL INDEX - R-TREE ENGINE
-    // ==========================================
-    // One R-tree per segment and indexed field: spatial/{seg}.{token}.rx (see SecondaryFiles), a
-    // checkpoint like the field indexes:
-    //   {"kind":"rx","v":1,"field":"loc","q":10000000,"ns":32,"s":…,"e":…,"h":…,"mk":…,"cnt":…,"root":3,"next":9}
-    //   {"0":[0,[minX,minY,maxX,maxY],[[key,minX,minY,maxX,maxY],…]],"3":[1,[…],[0,2]],…}
-    // A node is [level, box, payload]: level 0 holds entries [key, box], a higher level child node ids.
-    // Boxes are integers: degrees * 1e7 rounded outwards (1e-7° is about 1 cm), so they don't depend on
-    // serialize_precision, and every query re-checks the exact geometry. Built with sort-tile-recursive
-    // bulk loading; changes after the checkpoint are replayed from the data when the index is used.
-    // Sharded databases keep spatial/{token}.grx: each shard's box (null = empty) as of the bytes its
-    // entry covers; a shard is skipped only when its entry fits, its box misses the query and the shard's
-    // newer lines hold no geometry in it.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
     public const RTREE_SCALE = 10000000;
 }
@@ -11446,14 +11764,14 @@ namespace noneDB\Internal\Index\Spatial {
 
 use function array_diff, array_key_exists, array_merge, array_values, in_array, is_int;
 
-/**
- * @internal
- */
+
+
+
 final class SpatialIndexApi
 {
-    /** @var \noneDB\Internal\Core\Kernel */
+
     private $k;
-    /** @var \noneDB\Internal\Cache\Runtime */
+
     private $rt;
 
     private $autoCreateDB;
@@ -11475,10 +11793,10 @@ final class SpatialIndexApi
         unset($this->buffer, $this->db, $this->fieldIndex, $this->io, $this->layout, $this->locks, $this->rtree, $this->segments);
     }
 
-    /**
-     * Bind what this service uses: the instance's values and the process-wide ones by reference, the
-     * other services by handle (Kernel calls it once every service exists)
-     */
+
+
+
+
     public function bind(): void
     {
         $this->autoCreateDB = &$this->k->autoCreateDB;
@@ -11486,17 +11804,17 @@ final class SpatialIndexApi
         $this->spatialIndexEnabled = &$this->k->spatialIndexEnabled;
     }
 
-    /**
-     * A handle to another service, bound on first use
-     */
+
+
+
     public function __get(string $name)
     {
         return $this->$name = $this->k->$name;
     }
 
-    /**
-     * Drop the handles to the kernel and the other services (the instance is gone)
-     */
+
+
+
     public function unbind(): void
     {
         $this->buffer = null;
@@ -11511,17 +11829,17 @@ final class SpatialIndexApi
         $this->rt = null;
     }
 
-    // ==========================================
-    // SPATIAL INDEX - PUBLIC API
-    // ==========================================
 
-    /**
-     * Create a spatial index on a GeoJSON field
-     * @param string $dbname Database name
-     * @param string $field Field name containing GeoJSON
-     * @param array $options Options ['nodeSize' => 32]
-     * @return array ['success' => bool, 'indexed' => int, 'error' => ?string]
-     */
+
+
+
+
+
+
+
+
+
+
     public function createSpatialIndex(string $dbname, string $field, array $options = []): array
     {
         \noneDB\Internal\Config\Configuration::checkNames($options, ['nodeSize'], 'option', ' of createSpatialIndex()');
@@ -11554,7 +11872,7 @@ final class SpatialIndexApi
         if (in_array($field, $manifest['spatial'], true)) {
             return ['success' => false, 'indexed' => 0, 'error' => "Spatial index already exists for field '$field'"];
         }
-        // Build first, list it last: an index that fails half-way is never listed
+
         $nodeSize = $options['nodeSize'] ?? null;
         $indexed = $this->rtree->rebuildSpatialIndexForDb($dbname, $field, $nodeSize);
         $manifest = $this->fieldIndex->getIndexManifest($dbname);
@@ -11566,12 +11884,12 @@ final class SpatialIndexApi
         return ['success' => true, 'indexed' => $indexed, 'error' => null];
     }
 
-    /**
-     * Drop a spatial index
-     * @param string $dbname Database name
-     * @param string $field Field name
-     * @return array ['success' => bool, 'error' => ?string]
-     */
+
+
+
+
+
+
     public function dropSpatialIndex(string $dbname, string $field): array
     {
         $dbname = $this->layout->normalizeDbName($dbname);
@@ -11599,11 +11917,11 @@ final class SpatialIndexApi
         return ['success' => true, 'error' => null];
     }
 
-    /**
-     * Get list of spatial indexes for a database
-     * @param string $dbname Database name
-     * @return array List of indexed field names
-     */
+
+
+
+
+
     public function getSpatialIndexes(string $dbname): array
     {
         $dbname = $this->layout->normalizeDbName($dbname);
@@ -11617,12 +11935,12 @@ final class SpatialIndexApi
         return $this->segments->dbExists($dbname) ? $this->fieldIndex->getIndexManifest($dbname)['spatial'] : [];
     }
 
-    /**
-     * Rebuild a spatial index
-     * @param string $dbname Database name
-     * @param string $field Field name
-     * @return array Result from createSpatialIndex
-     */
+
+
+
+
+
+
     public function rebuildSpatialIndex(string $dbname, string $field): array
     {
         $dbname = $this->layout->normalizeDbName($dbname);
@@ -11634,7 +11952,7 @@ final class SpatialIndexApi
     private function rebuildSpatialIndexUnlocked(string $dbname, string $field): array
     {
         if (!$this->spatialIndexEnabled) {
-            // Checked before dropping anything: a drop must not succeed where the create then fails
+
             return ['success' => false, 'indexed' => 0, 'error' => 'Spatial indexing is disabled'];
         }
         $options = [];
@@ -11654,14 +11972,14 @@ microtime, random_bytes, strlen, substr, time;
 
 use const SORT_NUMERIC;
 
-/**
- * @internal
- */
+
+
+
 final class Compaction
 {
-    /** @var \noneDB\Internal\Core\Kernel */
+
     private $k;
-    /** @var \noneDB\Internal\Cache\Runtime */
+
     private $rt;
 
     private $indexCache;
@@ -11683,10 +12001,10 @@ final class Compaction
         unset($this->checkpoints, $this->io, $this->locks, $this->recovery, $this->recoveryLog, $this->scope, $this->segments);
     }
 
-    /**
-     * Bind what this service uses: the instance's values and the process-wide ones by reference, the
-     * other services by handle (Kernel calls it once every service exists)
-     */
+
+
+
+
     public function bind(): void
     {
         $this->indexCache = &$this->k->indexCache;
@@ -11695,17 +12013,17 @@ final class Compaction
         $this->metrics = &$this->rt->metrics;
     }
 
-    /**
-     * A handle to another service, bound on first use
-     */
+
+
+
     public function __get(string $name)
     {
         return $this->$name = $this->k->$name;
     }
 
-    /**
-     * Drop the handles to the kernel and the other services (the instance is gone)
-     */
+
+
+
     public function unbind(): void
     {
         $this->checkpoints = null;
@@ -11720,12 +12038,12 @@ final class Compaction
     }
 
 
-    /**
-     * After a write that left old lines in a segment ($index: the segment's index as the write left it).
-     * Compaction replaces the data file, so it runs after the write committed (see the rollback scope); whether it
-     * is due is decided here, with the index in hand: a write over many segments doesn't load each evicted index
-     * again only to find nothing due
-     */
+
+
+
+
+
+
     public function deferCompaction($dbname, $shardId, array $index)
     {
         if (!$this->compactionDue($index)) {
@@ -11739,33 +12057,33 @@ final class Compaction
         });
     }
 
-    /** True once a segment's garbage (old versions, tombstones) exceeds the threshold share of its lines */
+
     private function compactionDue(array $index)
     {
         $garbage = (int)$index['d'];
         return $garbage > 0 && $garbage > (\noneDB\Internal\Storage\KeyIndex::count($index) + $garbage) * $this->autoCompactThreshold;
     }
 
-    /**
-     * Compact a segment: rewrite live records (keys and order preserved), drop old versions and
-     * tombstones. Crash-safe: the data file is replaced first; if the index rename doesn't happen,
-     * the shorter data file is detected and the index rebuilt from it.
-     * @param string $dbname
-     * @param int|null $shardId
-     * @return array ['compacted' => int, 'freed' => int]
-     */
+
+
+
+
+
+
+
+
     public function compactJsonl($dbname, $shardId = null)
     {
         return $this->locks->withLock($dbname, true, function () use ($dbname, $shardId) {
             $started = microtime(true);
             $this->scope->refuseUncommittedFile($this->segments->segDataPath($dbname, $shardId), 'compaction');
-            $this->recovery->removeStaleTemp($this->segments->segDataPath($dbname, $shardId)); // {seg}.jsonl[.kix].tmp{8 hex}
+            $this->recovery->removeStaleTemp($this->segments->segDataPath($dbname, $shardId));
             $plan = null;
             for ($attempt = 0; $plan === null; $attempt++) {
                 if ($attempt > 1) {
                     throw new \RuntimeException("noneDB: data file of database '{$dbname}' is corrupt and could not be repaired");
                 }
-                // A record the index points at must verify; if not, rebuild the index once and plan again
+
                 $index = $attempt === 0 ? $this->checkpoints->writableSegmentIndex($dbname, $shardId) : $this->checkpoints->repairSegmentIndex($dbname, $shardId, true);
                 if ($index === null) {
                     return ['compacted' => 0, 'freed' => 0];
@@ -11774,7 +12092,7 @@ final class Compaction
             }
             $path = $this->segments->segDataPath($dbname, $shardId);
             $live = $plan['live'];
-            unset($plan['live']); // held once: each record's bytes are released once they are in the buffer
+            unset($plan['live']);
             ksort($live, SORT_NUMERIC);
 
             $newIndex = $this->checkpoints->newJsonlIndex();
@@ -11783,27 +12101,27 @@ final class Compaction
             $buffer = '';
             $offset = 0;
             $maxKey = -1;
-            // A fresh index of distinct keys: its arrays filled directly (KeyIndex::set() per key checks a body)
+
             foreach ($live as $key => &$json) {
                 $newIndex['p'][$key] = $offset;
                 $newIndex['l'][$key] = strlen($json);
                 $buffer .= $json . "\n";
                 $offset += strlen($json) + 1;
                 $maxKey = $key;
-                $json = null; // in the buffer now: the record's string is freed, the peak stays near one copy
+                $json = null;
             }
             unset($json);
             $newIndex['live'] = count($live);
             $live = null;
-            // Keep the highest key ever used: an index rebuilt from this file must never hand it out again. A segment
-            // that never used one (a listed shard an undone insert had begun) has none: the key before its first
-            // would be a line of another shard
+
+
+
             $highest = ($shardId === null ? 0 : $shardId * $this->segments->shardSizeOf($dbname)) + (int)$index['n'] - 1;
             if ((int)$index['n'] > 0 && $maxKey < $highest) {
                 $buffer .= '{"__nonedb_deleted":' . $highest . "}\n";
                 $newIndex['t'] = 1;
             }
-            // Lines that don't decode are dropped from the data file: their bytes go to quarantine first
+
             $events = [];
             foreach ($plan['bad'] as $region) {
                 $quarantine = $this->recovery->quarantineBytes($dbname, $shardId, $path, $region[0], $region[0] + $region[1]);
@@ -11811,7 +12129,7 @@ final class Compaction
                     'quarantine' => $quarantine['file'], 'bytesVerified' => true, 'powerLossDurable' => $quarantine['durable']];
             }
 
-            // The checkpoint goes first: it must never be taken for the new data file
+
             $this->locks->bumpEpoch($dbname);
             $this->io->fsUnlink(\noneDB\Internal\Storage\Checkpoints::ckptPath($path));
             try {
@@ -11836,23 +12154,23 @@ final class Compaction
         }, 'compact');
     }
 
-    /**
-     * Read a segment line by line for compaction: the JSON of every live record (verified against its
-     * key) and the byte ranges of lines that are neither records nor tombstones
-     * @return array|null ['live' => [key => json], 'bad' => [[offset, length], ...]]; null if the index
-     *                    doesn't match the data
-     */
+
+
+
+
+
+
     private function planCompaction($dbname, $shardId, array $index)
     {
-        // Every live key's offset and length (a decoded index: its arrays as they are; no array per record)
+
         [$offsets, $lengths] = \noneDB\Internal\Storage\KeyIndex::locate($index, null);
-        asort($offsets, SORT_NUMERIC); // offsets are distinct: file order (a sort without a callback)
-        // File order as two lists, no array per record: where each live line starts, and its key
+        asort($offsets, SORT_NUMERIC);
+
         $starts = array_values($offsets);
         $keys = array_keys($offsets);
         unset($offsets);
         $count = count($keys);
-        // Keys of this segment: a line with another shard's key is damaged, never a superseded record
+
         $size = $shardId === null ? null : $this->segments->shardSizeOf($dbname);
         $base = $shardId === null ? 0 : $shardId * $size;
         $limit = $shardId === null ? null : $base + $size;
@@ -11868,7 +12186,7 @@ final class Compaction
             while (($line = fgets($fp)) !== false) {
                 $length = strlen($line);
                 $end = $pos + $length;
-                $owned = []; // positions in the lists of the records this line holds
+                $owned = [];
                 while ($next < $count && $starts[$next] < $end) {
                     $owned[] = $next++;
                 }
@@ -11876,7 +12194,7 @@ final class Compaction
                     if (!empty($owned)) {
                         return null;
                     }
-                    $bad[] = [$pos, $length]; // unterminated tail
+                    $bad[] = [$pos, $length];
                     break;
                 }
                 $json = substr($line, 0, -1);
@@ -11892,9 +12210,9 @@ final class Compaction
                 }
                 if (!$whole) {
                     if (!empty($owned)) {
-                        $bad[] = [$pos, $length]; // a salvaged record inside other bytes: keep the line
+                        $bad[] = [$pos, $length];
                     } elseif ($this->checkpoints->classifyLine($json, $base, $limit) === null) {
-                        $bad[] = [$pos, $length]; // neither a record nor a tombstone of this segment
+                        $bad[] = [$pos, $length];
                     }
                 }
                 $pos = $end;
@@ -11917,17 +12235,17 @@ str_replace, strcmp, stream_get_contents, strlen, strncmp, substr, time, trim, u
 
 use const DIRECTORY_SEPARATOR, LOCK_SH, SORT_STRING;
 
-/**
- * @internal
- */
+
+
+
 final class BackupRestore
 {
-    /** @var \noneDB\Internal\Core\Kernel */
+
     private $k;
-    /** @var \noneDB\Internal\Cache\Runtime */
+
     private $rt;
 
-    // The files of a backup (§10.1): those of a generation by §5.1, the recovery files by name
+
     private const SEGMENT = '(?:main|s(?:0|[1-9][0-9]*))';
     private const TOKEN = '(?:[a-z0-9_]{1,40}|[a-z0-9_]{0,24}-[0-9a-f]{12})';
     private const GENERATION_FILE = '#^(?:metadata|shards\.json|indexes\.json|rules|segments/' . self::SEGMENT . '\.(?:jsonl|kix)'
@@ -11962,27 +12280,27 @@ final class BackupRestore
         unset($this->buffer, $this->cache, $this->checkpoints, $this->integrity, $this->io, $this->layout, $this->locks, $this->recovery, $this->recoveryLog, $this->scope, $this->shardInfo, $this->store, $this->sync, $this->txnJournal);
     }
 
-    /**
-     * Bind what this service uses: the instance's values and the process-wide ones by reference, the
-     * other services by handle (Kernel calls it once every service exists)
-     */
+
+
+
+
     public function bind(): void
     {
         $this->dbDir = &$this->k->dbDir;
         $this->noWrites = &$this->rt->noWrites;
     }
 
-    /**
-     * A handle to another service, bound on first use
-     */
+
+
+
     public function __get(string $name)
     {
         return $this->$name = $this->k->$name;
     }
 
-    /**
-     * Drop the handles to the kernel and the other services (the instance is gone)
-     */
+
+
+
     public function unbind(): void
     {
         $this->buffer = null;
@@ -12003,13 +12321,13 @@ final class BackupRestore
         $this->rt = null;
     }
 
-    // ---------------------------------------------------------------- backup (§10.2)
 
-    /**
-     * Copy a database, as it is at one moment, into $dir (STORAGE_FORMAT.md §10.2)
-     * @return array ['database', 'dir', 'databaseId', 'generation', 'nextKey', 'records', 'bufferedRecords', 'files', 'bytes']
-     * @throws \InvalidArgumentException $dir inside dbDir, or not an empty directory
-     */
+
+
+
+
+
+
     public function backup($dbname, $dir)
     {
         $dbname = $this->layout->normalizeDbName($dbname);
@@ -12017,8 +12335,8 @@ final class BackupRestore
         if (!$this->store->openStore(false)) {
             throw new \RuntimeException("noneDB: database '{$dbname}' does not exist");
         }
-        // STORE.LOCK, then the database's LOCK, both shared until the copy is complete: one moment of the
-        // database and of the store record
+
+
         return $this->store->withStoreLock(LOCK_SH, function () use ($dbname, $target) {
             $this->store->checkMaintenanceJournal();
             $store = $this->store->loadStoreRecord();
@@ -12030,7 +12348,7 @@ final class BackupRestore
                 if (!$this->layout->dbPresent($dbname)) {
                     throw new \RuntimeException("noneDB: database '{$dbname}' does not exist");
                 }
-                $this->noWrites++; // nothing of the database is written: no flush, no checkpoint
+                $this->noWrites++;
                 try {
                     return $this->copyDatabase($dbname, $target, $store);
                 } finally {
@@ -12040,17 +12358,17 @@ final class BackupRestore
         });
     }
 
-    /**
-     * The backup directory resolved (§10.2 step 1): outside dbDir once links are resolved, absent or empty
-     * @throws \InvalidArgumentException
-     */
+
+
+
+
     private function backupTarget($dir)
     {
         if (!is_string($dir) || trim($dir) === '') {
             throw new \InvalidArgumentException('noneDB: backup() needs a directory');
         }
         $resolved = \noneDB\Internal\Config\Configuration::canonicalPath($dir);
-        $root = rtrim($this->dbDir, '/\\'); // canonical (Configuration::resolveDbDir())
+        $root = rtrim($this->dbDir, '/\\');
         if ($resolved === $root || strncmp($resolved . DIRECTORY_SEPARATOR, $root . DIRECTORY_SEPARATOR, strlen($root) + 1) === 0) {
             throw new \InvalidArgumentException("noneDB: the backup directory {$dir} must lie outside dbDir");
         }
@@ -12060,9 +12378,9 @@ final class BackupRestore
         return $resolved;
     }
 
-    /**
-     * The copy (§10.2 steps 3-5) under both locks; what it created is removed when it fails
-     */
+
+
+
     private function copyDatabase($dbname, $target, array $store)
     {
         $takenAt = time();
@@ -12096,7 +12414,7 @@ final class BackupRestore
             $this->makeBackupDirectory($target, $created);
             $files = [];
             foreach ($sources as $path => $source) {
-                // A data or buffer file up to its last "\n": an unterminated tail is never a record (§6.1)
+
                 clearstatcache(true, $source);
                 $length = preg_match(self::COMPLETE_LINES, $path) === 1 ? $this->checkpoints->lastNewlineIn($source, 0, (int)@filesize($source)) + 1
                     : (int)@filesize($source);
@@ -12138,10 +12456,10 @@ final class BackupRestore
             'files' => count($entries), 'bytes' => array_sum(array_column($entries, 'size'))];
     }
 
-    /**
-     * Regular files under a database directory, relative, sorted; a symbolic link is an error
-     * @return string[]
-     */
+
+
+
+
     private function filesUnder($dir)
     {
         $files = [];
@@ -12161,17 +12479,17 @@ final class BackupRestore
             }
         };
         $walk($dir, '');
-        $walk = null; // the closure refers to itself: freed now, not by the garbage collector
+        $walk = null;
         sort($files, SORT_STRING);
         return $files;
     }
 
-    // The backup directory belongs to no database: its files are written here (0700 directories, 0600
-    // files), synced in durable mode; what a failed backup created is removed
 
-    /**
-     * Create a directory of a backup and its missing parents (0700), recording the ones created
-     */
+
+
+
+
+
     private function makeBackupDirectory($dir, array &$created)
     {
         $missing = [];
@@ -12188,10 +12506,10 @@ final class BackupRestore
         @chmod($dir, 0700);
     }
 
-    /**
-     * Write a new file of a backup from $chunks
-     * @return array [size, SHA-256] of the bytes written
-     */
+
+
+
+
     private function writeBackupFile($path, iterable $chunks, array &$created)
     {
         if (!is_dir(dirname($path))) {
@@ -12234,14 +12552,14 @@ final class BackupRestore
         }
     }
 
-    // ---------------------------------------------------------------- restore (§10.3)
 
-    /**
-     * Make a backup the content of a database, with one commit (STORAGE_FORMAT.md §10.3)
-     * @param array $options ['force' => bool]
-     * @return array ['database', 'generation', 'nextKey', 'records', 'bufferedRecords', 'target' => 'present'|'absent'|'damaged', 'foreign' => bool]
-     * @throws \RuntimeException RESTORE_REFUSED (nothing changed)
-     */
+
+
+
+
+
+
+
     public function restore($dir, $dbname, array $options)
     {
         $dbname = $this->layout->normalizeDbName($dbname);
@@ -12251,32 +12569,32 @@ final class BackupRestore
         try {
             return $this->restoreBackup($dbname, $backup, $force);
         } catch (\Throwable $e) {
-            // A damaged database is handed to restore() instead of failing (LockManager::lockSession()), and what
-            // the call read of it, a valid FORMAT, is what the next session would take a present database by
-            // (prepareDb()): a restore that did not happen leaves the database as damaged to this process as it
-            // is to every other
+
+
+
+
             $this->layout->forgetDatabaseLayout($dbname);
             throw $e;
         }
     }
 
-    /**
-     * restore() once the backup is read: the identity under the read lock, then the restore under the write lock
-     */
+
+
+
     private function restoreBackup($dbname, array $backup, $force)
     {
-        // A refusal is decided before anything is written: first under the read lock (a missing database is
-        // answered without creating anything), then again under the write lock
+
+
         $this->locks->withLock($dbname, false, function () use ($dbname, $backup, $force) {
             $this->restoreIdentity($dbname, $backup, $force);
         }, 'restore');
         return $this->locks->withLock($dbname, true, function () use ($dbname, $backup, $force) {
             $this->scope->refuseInUncommittedWrite($dbname, 'restore');
             [$state, $identity, $foreign] = $this->restoreIdentity($dbname, $backup, $force);
-            // A transaction the session could not settle (it can't be undone, or its state record is lost): the
-            // database is restored as a damaged one, and stays stopped until CURRENT names the new generation
+
+
             $path = $this->locks->getLockPath($dbname);
-            $late = $this->txnJournal->unsettled($path); // (never of an absent database: its session closed the header, §7.4 step 0)
+            $late = $this->txnJournal->unsettled($path);
             if ($late) {
                 $state = 'damaged';
             }
@@ -12297,9 +12615,9 @@ final class BackupRestore
             } else {
                 $generation = $this->layout->replaceDamagedGeneration($dbname, $identity, $prepare, $late);
             }
-            // A header that is open still names lines of a generation that is no more: closed, under a new epoch and
-            // without "m", in one write (after a transaction that could not be undone: the first state record of
-            // this restore)
+
+
+
             $this->txnJournal->discard($dbname, $path);
             $this->cache->invalidateDbCaches($dbname);
             $manifest = $backup['manifest'];
@@ -12310,10 +12628,10 @@ final class BackupRestore
         }, 'restore');
     }
 
-    /**
-     * A valid backup (§10.1): ['dir', 'manifest', 'format', 'metadata']
-     * @throws \RuntimeException RESTORE_REFUSED
-     */
+
+
+
+
     private function readBackup($dir)
     {
         $root = is_string($dir) && $dir !== '' ? realpath($dir) : false;
@@ -12373,9 +12691,9 @@ final class BackupRestore
         return true;
     }
 
-    /**
-     * A path a backup of generation $generation may hold (§10.1)
-     */
+
+
+
     private function backupFile($path, $generation)
     {
         $prefix = 'generations/' . $generation . '/';
@@ -12388,11 +12706,11 @@ final class BackupRestore
         return new \RuntimeException('noneDB: the backup in ' . (is_string($dir) ? $dir : '(no directory)') . " can't be restored: {$why}", \noneDB::RESTORE_REFUSED);
     }
 
-    /**
-     * The identity a restore gives the database (§10.3 step 3), decided before anything is written
-     * @return array [target state, identity, foreign]
-     * @throws \RuntimeException RESTORE_REFUSED
-     */
+
+
+
+
+
     private function restoreIdentity($dbname, array $backup, $force)
     {
         $state = $this->layout->restoreTargetState($dbname);
@@ -12421,10 +12739,10 @@ final class BackupRestore
         return [$state, $identity, $foreign];
     }
 
-    /**
-     * Next key of a damaged database: 1 + the highest key of any complete line in any of its segment files
-     * (the keys it handed out are not known otherwise, §10.3 step 4.3)
-     */
+
+
+
+
     private function damagedNextKey($dbname)
     {
         $next = 0;
@@ -12451,19 +12769,19 @@ final class BackupRestore
         return $next;
     }
 
-    /**
-     * PREPARE of a restore (§10.3 step 4): generation $generation in $dir as the backup's copy with its
-     * metadata, the next key kept, then verified with checkIntegrity() over it
-     * @return int the next key of the restored database
-     * @throws \RuntimeException RESTORE_REFUSED when the generation does not verify
-     */
+
+
+
+
+
+
     private function prepareRestored($dbname, $dir, $generation, array $backup, array $identity, $nextKey)
     {
         $manifest = $backup['manifest'];
         $layout = $backup['metadata']['layout'];
         $prefix = 'generations/' . $manifest['generation'] . '/';
         $top = max($nextKey, $manifest['nextKey']);
-        // Keys the database handed out after the backup stay used: a top tombstone of the highest one
+
         $tombstone = '';
         $tombstoned = null;
         if ($nextKey > $manifest['nextKey']) {
@@ -12480,7 +12798,7 @@ final class BackupRestore
             $copied[$file] = true;
         }
         if ($tombstoned !== null && !isset($copied[$tombstoned])) {
-            $this->copyIntoGeneration(null, 0, hash('sha256', ''), $dir . $tombstoned, $tombstone); // a new shard holding it
+            $this->copyIntoGeneration(null, 0, hash('sha256', ''), $dir . $tombstoned, $tombstone);
         }
         $this->layout->writeGenerationMetadata($dbname, $generation, $identity, $layout);
         if ($layout === 'sharded' && $tombstoned !== null) {
@@ -12520,14 +12838,14 @@ final class BackupRestore
         return $top;
     }
 
-    /**
-     * Write a file of the restored generation from the backup's bytes (and $suffix) with the durability of
-     * its kind (DURABILITY.md §3), then read it back
-     */
+
+
+
+
     private function copyIntoGeneration($source, $size, $sha256, $target, $suffix)
     {
         $file = basename(dirname($target)) . '/' . basename($target);
-        // Data and the rules (nothing could make them again) are synced in both modes
+
         $mode = preg_match('#(?:^|/)(?:segments|buffer)/[^/]+\.jsonl$#', $file) === 1 || basename($target) === 'rules' ? 'replace'
             : (in_array(basename($target), ['shards.json', 'indexes.json'], true) ? 'durable' : 'derived');
         if (!$this->io->writeFileAtomic($target, $this->chunks($source, $size, $sha256, $suffix), $mode)) {
@@ -12538,11 +12856,11 @@ final class BackupRestore
         }
     }
 
-    // ---------------------------------------------------------------- bytes
 
-    /**
-     * The first $length bytes of $path in chunks (checked against $sha256 when one is given), then $suffix
-     */
+
+
+
+
     private function chunks($path, $length, $sha256, $suffix)
     {
         if ($path !== null) {
@@ -12572,9 +12890,9 @@ final class BackupRestore
         }
     }
 
-    /**
-     * A regular file of $size bytes with SHA-256 $sha256, followed by $suffix exactly
-     */
+
+
+
     private function fileHolds($path, $size, $sha256, $suffix)
     {
         clearstatcache(true, $path);
@@ -12604,14 +12922,14 @@ str_pad, trim, unlink;
 use const JSON_PRESERVE_ZERO_FRACTION, JSON_UNESCAPED_SLASHES, JSON_UNESCAPED_UNICODE, LOCK_EX, LOCK_NB,
 LOCK_UN, SORT_STRING;
 
-/**
- * @internal
- */
+
+
+
 final class KeyMaintenance
 {
-    /** @var \noneDB\Internal\Core\Kernel */
+
     private $k;
-    /** @var \noneDB\Internal\Cache\Runtime */
+
     private $rt;
 
     private $dbDir;
@@ -12631,10 +12949,10 @@ final class KeyMaintenance
         unset($this->io, $this->locks, $this->recovery, $this->store, $this->sync, $this->txnJournal);
     }
 
-    /**
-     * Bind what this service uses: the instance's values and the process-wide ones by reference, the
-     * other services by handle (Kernel calls it once every service exists)
-     */
+
+
+
+
     public function bind(): void
     {
         $this->dbDir = &$this->k->dbDir;
@@ -12642,17 +12960,17 @@ final class KeyMaintenance
         $this->storeState = &$this->rt->storeState;
     }
 
-    /**
-     * A handle to another service, bound on first use
-     */
+
+
+
     public function __get(string $name)
     {
         return $this->$name = $this->k->$name;
     }
 
-    /**
-     * Drop the handles to the kernel and the other services (the instance is gone)
-     */
+
+
+
     public function unbind(): void
     {
         $this->io = null;
@@ -12665,23 +12983,23 @@ final class KeyMaintenance
         $this->rt = null;
     }
 
-    // ==========================================
-    // KEY MAINTENANCE (docs/STORAGE_FORMAT.md §9)
-    // ==========================================
-    //
-    // Every operation follows the maintenance order: STORE.LOCK (exclusive, non-blocking), then every
-    // target database's LOCK (non-blocking; one busy lock: nothing written, MAINTENANCE_BUSY), then the
-    // journal .nonedb-maintenance/journal.json, then "m" and a new epoch in every target's state record.
-    // The logical commit point is the journal in state COMMITTED with the complete target STORE record;
-    // the STORE copies, clearing "m" and closing the journal follow and are repeated by a re-run.
 
-    /**
-     * Rotate the secret key of every database in $dbDir that belongs to $oldKey: their directories are
-     * renamed to the new key's locators (contents unchanged: FORMAT and metadata hold no key) and STORE
-     * registers $newKey instead of $oldKey. Application processes must be stopped. Re-running after an
-     * interruption finishes the rotation; ['abort' => true] undoes one that did not commit yet.
-     * @return array ['success' => bool, 'databases' => string[], 'storeManifest' => array|null, 'error' => ?string, 'code' => ?int]
-     */
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
     public static function migrateKey(string $dbDir, string $oldKey, string $newKey, array $options = []): array
     {
         self::checkOptions($options, ['abort', 'durability'], 'migrateKey()');
@@ -12703,10 +13021,10 @@ final class KeyMaintenance
         });
     }
 
-    /**
-     * Register a further key for the store in $dbDir; $registeredKey must already be registered
-     * @return array ['success' => bool, 'storeManifest' => array|null, 'error' => ?string, 'code' => ?int]
-     */
+
+
+
+
     public static function registerKey(string $dbDir, string $registeredKey, string $newKey, array $options = []): array
     {
         self::checkOptions($options, ['durability'], 'registerKey()');
@@ -12720,15 +13038,15 @@ final class KeyMaintenance
         });
     }
 
-    /**
-     * Rebuild a store record whose two copies are both invalid (STORAGE_FORMAT.md §9.4). Every database
-     * directory must belong to one of $keys. ['manifest' => path or array]: a verified STORE record (a
-     * backup's store.json, a maintenance result's storeManifest) is restored (complete). Without one, only
-     * ['confirmManualRebuild' => true] rebuilds the record from $keys (not complete: keys without
-     * databases that were registered before are lost).
-     * @return array ['success' => bool, 'mode' => 'manifest'|'manual'|null, 'complete' => bool, 'storeManifest' => array|null,
-     *               'error' => ?string (lists databases no key owns), 'code' => ?int]
-     */
+
+
+
+
+
+
+
+
+
     public static function repairStore(string $dbDir, array $keys, array $options = []): array
     {
         self::checkOptions($options, ['manifest', 'confirmManualRebuild', 'durability'], 'repairStore()');
@@ -12743,11 +13061,11 @@ final class KeyMaintenance
         });
     }
 
-    /**
-     * The options of a maintenance method are the ones it names, of their types (API.md "Key maintenance"), checked
-     * before anything is done
-     * @throws \InvalidArgumentException
-     */
+
+
+
+
+
     private static function checkOptions(array $options, array $known, string $method): void
     {
         \noneDB\Internal\Config\Configuration::checkNames($options, $known, 'option', " of {$method}");
@@ -12760,15 +13078,15 @@ final class KeyMaintenance
             throw new \InvalidArgumentException("noneDB: 'manifest' must be a file path or a store record (array)");
         }
         if (array_key_exists('durability', $options)) {
-            \noneDB\Internal\Config\Configuration::durabilityValue($options['durability']); // the platform: as the setting's (UNSUPPORTED_DURABILITY)
+            \noneDB\Internal\Config\Configuration::durabilityValue($options['durability']);
         }
     }
 
-    /**
-     * Run a maintenance operation with an instance for $dbDir and $key (no config file involved).
-     * $options['durability']: 'performance' (default) or 'durable', as the setting (docs/DURABILITY.md).
-     * @throws \InvalidArgumentException an invalid durability mode
-     */
+
+
+
+
+
     private static function maintenanceCall(string $dbDir, string $key, array $result, array $options, callable $fn): array
     {
         if (!empty(\noneDB\Internal\Cache\Runtime::get()->lockRegistry)) {
@@ -12782,14 +13100,14 @@ final class KeyMaintenance
         }
         try {
             \noneDB\Internal\Cache\CacheManager::clearStaticCache();
-            // The instance stays referenced while its kernel works: its destructor forgets the key
+
             $instance = new \noneDB(['secretKey' => $key, 'dbDir' => $dbDir, 'autoCreateDB' => false,
                 'durability' => $options['durability'] ?? 'performance']);
             $out = $fn(\noneDB\Internal\Core\Kernel::of($instance)->keyMaintenance);
             unset($instance);
             \noneDB\Internal\Cache\CacheManager::clearStaticCache();
             if (is_array($out['storeManifest'] ?? null)) {
-                // The complete STORE record with its checksum: usable as repairStore()'s manifest as it is
+
                 $out['storeManifest'] = json_decode(\noneDB\Internal\Storage\StoreRecord::sealRecord($out['storeManifest']), true);
             }
             return array_merge($result, $out, ['success' => true]);
@@ -12799,7 +13117,7 @@ final class KeyMaintenance
         }
     }
 
-    // ---------------------------------------------------------------- the maintenance order
+
 
     private function journalPath()
     {
@@ -12831,29 +13149,29 @@ final class KeyMaintenance
         }
     }
 
-    /**
-     * Remove the journal: the maintenance is complete. In durable mode a removal that may not survive a power
-     * loss is an unknown outcome (the journal could come back and close the store until a re-run).
-     * @throws \RuntimeException OUTCOME_UNKNOWN
-     */
+
+
+
+
+
     private function closeJournal()
     {
         @unlink($this->journalPath());
-        $this->recovery->removeStaleTemp($this->journalPath()); // a crashed journal write's temp (an abort writes none)
+        $this->recovery->removeStaleTemp($this->journalPath());
         $this->sync->requireSync(null, $this->dbDir . '.nonedb-maintenance', 'dir', true);
     }
 
-    /**
-     * Lock every target database (locator order, non-blocking). All or nothing: a busy one releases the
-     * others and fails with MAINTENANCE_BUSY before anything was written.
-     * @param string[] $locators
-     * @return array locator => handle
-     */
-    /**
-     * Lock every target database exclusively without waiting, in locator order (§9.2 step 2); one busy:
-     * all released, MAINTENANCE_BUSY, nothing written
-     * @param array $names locator => database name (for the message)
-     */
+
+
+
+
+
+
+
+
+
+
+
     private function lockMaintenanceTargets(array $names)
     {
         $locators = array_keys($names);
@@ -12863,9 +13181,9 @@ final class KeyMaintenance
             $path = $this->dbDir . $locator . '.ndb4/LOCK';
             $fp = is_dir(dirname($path)) ? @fopen($path, 'c+be') : false;
             $locked = $fp !== false && flock($fp, LOCK_EX | LOCK_NB);
-            // A transaction header that is still open (settleTransactions() could not close it, or a process was
-            // killed inside a transaction since): "m" with a new epoch would turn a pending transaction into an
-            // abandoned one (STORAGE_FORMAT.md §9.2 step 2)
+
+
+
             $open = $locked && fseek($fp, \noneDB\Internal\Recovery\TxnJournal::HEADER) === 0
                 && \noneDB\Internal\Recovery\TxnJournal::parseHeader((string)fread($fp, \noneDB\Internal\Recovery\TxnJournal::LINES - \noneDB\Internal\Recovery\TxnJournal::HEADER)) !== null;
             if (!$locked || $open) {
@@ -12893,9 +13211,9 @@ final class KeyMaintenance
         }
     }
 
-    /**
-     * Set or clear "m" in a held database lock's state record, always with a new epoch (synced)
-     */
+
+
+
     private function markMaintenance($fp, $on, $path)
     {
         fseek($fp, 0);
@@ -12914,13 +13232,13 @@ final class KeyMaintenance
         if (fwrite($fp, $record) !== \noneDB\Internal\Concurrency\LockManager::LOCK_STATE_SIZE || !fflush($fp)) {
             throw new \RuntimeException("noneDB: cannot write a database state record in {$this->dbDir}");
         }
-        // Durable mode: "m" and its epoch are synced before the work, the cleared record before the journal goes
+
         $this->sync->requireSync($fp, $path, 'file');
     }
 
-    /**
-     * Clear "m" of databases after the commit (their locks are taken again, waiting up to lockTimeout)
-     */
+
+
+
     private function clearMaintenanceMarks(array $locators)
     {
         foreach ($locators as $locator) {
@@ -12942,9 +13260,9 @@ final class KeyMaintenance
         }
     }
 
-    /**
-     * Apply a committed journal: STORE copies, "m" cleared, journal closed
-     */
+
+
+
     private function applyCommittedJournal(array $journal)
     {
         try {
@@ -12953,54 +13271,54 @@ final class KeyMaintenance
             $this->closeJournal();
         } catch (\RuntimeException $e) {
             if ($e->getCode() === \noneDB::OUTCOME_UNKNOWN) {
-                throw $e; // the journal is gone in this process; whether that is durable is unknown
+                throw $e;
             }
-            // Committed but not completed: never reported as success; the journal stays open (the store stays
-            // closed) until a re-run applies it (STORAGE_FORMAT.md §9.2)
+
+
             throw new \RuntimeException("noneDB: the maintenance of the store in {$this->dbDir} is committed but not completed ("
                 . $e->getMessage() . "); run it again", \noneDB::MAINTENANCE_IN_PROGRESS, $e);
         }
         unset($this->storeState[$this->dbDir]);
-        $this->txnJournal->removeUnnamedMarkers(); // STORE.LOCK is held exclusively: no transaction runs (§7.4)
+        $this->txnJournal->removeUnnamedMarkers();
         return $journal['store'];
     }
 
-    // ---------------------------------------------------------------- operations
 
-    /**
-     * With STORE.LOCK held exclusively (no transaction runs, and none can begin), before a target is locked: the
-     * transactions the lock files of this key's databases name are settled by usual sessions (STORAGE_FORMAT.md
-     * §7.4): a pending one is undone or completed, as by any session; an abandoned one is closed as it is and
-     * logged. A database some process holds is left alone (no waiting: it is found busy when the targets are
-     * locked), and what can't be settled is found open again there.
-     */
+
+
+
+
+
+
+
+
     private function settleTransactions(): void
     {
         $depth = $this->maintenanceDepth;
-        $this->maintenanceDepth = 0; // usual sessions: they recover what they find
+        $this->maintenanceDepth = 0;
         try {
             foreach (@scandir($this->dbDir) ?: [] as $entry) {
                 $fp = preg_match('/^[0-9a-f]{32}\.ndb4$/', $entry) === 1 && !is_link($this->dbDir . $entry) ? \noneDB\Internal\Recovery\TxnJournal::openLockFile($this->dbDir . $entry . '/LOCK') : false;
                 if ($fp === false) {
                     continue;
                 }
-                // (a header that can't be read is that of a database some process holds: left alone as well)
+
                 $open = is_array($this->txnJournal->headerThrough($fp)) && flock($fp, LOCK_EX | LOCK_NB);
-                fclose($fp); // (and the lock with it)
+                fclose($fp);
                 $format = $open ? \noneDB\Internal\Storage\StoreRecord::openRecord(@file_get_contents($this->dbDir . $entry . '/FORMAT'), 'database') : null;
                 if (!is_array($format) || !is_string($format['name'] ?? null)) {
                     continue;
                 }
                 $lock = $this->locks->getLockPath($format['name']);
                 if ($lock !== $this->dbDir . $entry . '/LOCK') {
-                    continue; // a database of another key
+                    continue;
                 }
                 try {
                     $this->locks->withLock($format['name'], true, function () use ($format, $lock) {
                         $this->txnJournal->closeAbandoned($format['name'], $lock);
                     }, 'recovery');
                 } catch (\RuntimeException $e) {
-                    // (a transaction that can't be undone: found open again when the targets are locked)
+
                 }
             }
         } finally {
@@ -13023,7 +13341,7 @@ final class KeyMaintenance
                 if ($store === null || !in_array($oldCheck, $store['keys'], true)) {
                     throw new \RuntimeException("noneDB: the old key is not registered for the store in {$this->dbDir}", \noneDB::KEY_NOT_REGISTERED);
                 }
-                // The databases of the old key and where they go
+
                 $targets = [];
                 foreach (@scandir($this->dbDir) ?: [] as $entry) {
                     if (preg_match('/^([0-9a-f]{32})\.ndb4$/', $entry, $m) !== 1 || is_link($this->dbDir . $entry)) {
@@ -13052,7 +13370,7 @@ final class KeyMaintenance
                         $this->markMaintenance($handles[$t['from']], true, $this->dbDir . $t['from'] . '.ndb4/LOCK');
                     }
                 } finally {
-                    self::releaseMaintenanceTargets($handles); // "m" keeps every process out from here on
+                    self::releaseMaintenanceTargets($handles);
                 }
                 return $this->resumeRotation($journal, $abort);
             }, true);
@@ -13061,9 +13379,9 @@ final class KeyMaintenance
         }
     }
 
-    /**
-     * Continue a rotation from its journal: rename what is left, verify, commit, apply
-     */
+
+
+
     private function resumeRotation(array $journal, $abort)
     {
         if ($journal['op'] !== 'rotate') {
@@ -13086,7 +13404,7 @@ final class KeyMaintenance
                 }
             }
             $journal['targets'][$i]['done'] = true;
-            // Verified before the commit: FORMAT, CURRENT and its generation belong to this database
+
             $format = \noneDB\Internal\Storage\StoreRecord::openRecord(@file_get_contents($to . '/FORMAT'), 'database');
             $current = \noneDB\Internal\Storage\StoreRecord::openRecord(@file_get_contents($to . '/CURRENT'), 'current');
             $metadata = $current === null || !is_int($current['generation'] ?? null) ? null
@@ -13097,7 +13415,7 @@ final class KeyMaintenance
                 throw new \RuntimeException("noneDB: database '{$t['name']}' failed verification during the key rotation; nothing was changed", \noneDB::FORMAT_DAMAGED);
             }
         }
-        // The renames are durable before the commit (DURABILITY.md §3)
+
         $this->sync->requireSync(null, $this->dbDir, 'dir');
         $journal['state'] = 'COMMITTED';
         $this->writeJournal($journal);
@@ -13105,11 +13423,11 @@ final class KeyMaintenance
         return ['databases' => array_column($journal['targets'], 'name'), 'storeManifest' => $store];
     }
 
-    /**
-     * Move every renamed directory of an uncommitted rotation back (abort, failed verification), then clear
-     * "m" and close the journal. A rename that fails keeps the journal open: the store stays closed until
-     * a re-run with ['abort' => true] finishes it (§9.3).
-     */
+
+
+
+
+
     private function undoRotationRenames(array $journal)
     {
         foreach (array_reverse($journal['targets']) as $t) {
@@ -13177,7 +13495,7 @@ final class KeyMaintenance
                 if ($copy1 !== null || $copy2 !== null) {
                     throw new \RuntimeException("noneDB: a valid store record exists in {$this->dbDir}; it is repaired automatically, repairStore() is only for two invalid copies", \noneDB::FORMAT_DAMAGED);
                 }
-                // Ownership: every database directory must belong to one of the keys
+
                 $unattributed = [];
                 foreach (@scandir($this->dbDir) ?: [] as $entry) {
                     if (preg_match('/^([0-9a-f]{32})\.ndb4$/', $entry, $m) !== 1 || is_link($this->dbDir . $entry)) {
@@ -13200,8 +13518,8 @@ final class KeyMaintenance
                 }
                 $keyChecks = array_map([\noneDB\Internal\Storage\StoreRecord::class, 'keyCheckOf'], $keys);
                 if (isset($options['manifest'])) {
-                    // A path (store.json, a saved STORE copy) or the storeManifest array of a maintenance result;
-                    // either way its checksum must verify
+
+
                     $source = $options['manifest'];
                     $raw = is_array($source) ? json_encode($source, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION) . "\n"
                         : (is_string($source) ? @file_get_contents($source) : false);
@@ -13239,14 +13557,14 @@ namespace noneDB\Internal\Maintenance {
 
 use function array_keys, clearstatcache, count, file_exists, filesize, intdiv, max;
 
-/**
- * @internal
- */
+
+
+
 final class Maintenance
 {
-    /** @var \noneDB\Internal\Core\Kernel */
+
     private $k;
-    /** @var \noneDB\Internal\Cache\Runtime */
+
     private $rt;
 
     private $bufferCountLimit;
@@ -13279,10 +13597,10 @@ final class Maintenance
         unset($this->buffer, $this->cache, $this->checkpoints, $this->compaction, $this->db, $this->fieldIndex, $this->globalFieldIndex, $this->io, $this->layout, $this->layoutSwitch, $this->locks, $this->rtree, $this->scope, $this->segments, $this->shardMeta);
     }
 
-    /**
-     * Bind what this service uses: the instance's values and the process-wide ones by reference, the
-     * other services by handle (Kernel calls it once every service exists)
-     */
+
+
+
+
     public function bind(): void
     {
         $this->bufferCountLimit = &$this->k->bufferCountLimit;
@@ -13294,17 +13612,17 @@ final class Maintenance
         $this->lockRegistry = &$this->rt->lockRegistry;
     }
 
-    /**
-     * A handle to another service, bound on first use
-     */
+
+
+
     public function __get(string $name)
     {
         return $this->$name = $this->k->$name;
     }
 
-    /**
-     * Drop the handles to the kernel and the other services (the instance is gone)
-     */
+
+
+
     public function unbind(): void
     {
         $this->buffer = null;
@@ -13326,15 +13644,15 @@ final class Maintenance
         $this->rt = null;
     }
 
-    // ==========================================
-    // WRITE BUFFER PUBLIC API
-    // ==========================================
 
-    /**
-     * Manually flush buffer for a database
-     * @param string $dbname
-     * @return array ['success' => bool, 'flushed' => int, 'error' => string|null]
-     */
+
+
+
+
+
+
+
+
     public function flush($dbname)
     {
         $dbname = $this->layout->normalizeDbName($dbname);
@@ -13349,15 +13667,15 @@ final class Maintenance
         return ['success' => true, 'flushed' => $flushed, 'error' => null];
     }
 
-    /**
-     * Flush the write buffers of every database (of this secretKey) in dbDir
-     * @return array ['databases' => int, 'flushed' => int]
-     */
+
+
+
+
     public function flushAllBuffers()
     {
         $names = [];
         if (!empty($this->lockRegistry)) {
-            return ['databases' => 0, 'flushed' => 0]; // inside an interrupted operation (see releaseInterruptedSessions)
+            return ['databases' => 0, 'flushed' => 0];
         }
         foreach ($this->db->getDBs(false) as $dbname) {
             $buffered = $this->locks->withLock($dbname, false, function () use ($dbname) {
@@ -13375,11 +13693,11 @@ final class Maintenance
         return ['databases' => count($names), 'flushed' => $total];
     }
 
-    /**
-     * Get buffer information for a database
-     * @param string $dbname
-     * @return array
-     */
+
+
+
+
+
     public function getBufferInfo($dbname)
     {
         $dbname = $this->layout->normalizeDbName($dbname);
@@ -13411,57 +13729,57 @@ final class Maintenance
         return $info;
     }
 
-    /**
-     * Enable or disable write buffering
-     * @param bool $enable
-     */
+
+
+
+
     public function enableBuffering($enable = true)
     {
         $this->bufferEnabled = (bool)$enable;
     }
 
-    /**
-     * Check if buffering is enabled
-     * @return bool
-     */
+
+
+
+
     public function isBufferingEnabled()
     {
         return $this->bufferEnabled;
     }
 
-    /**
-     * Set buffer size limit (in bytes)
-     * @param int $bytes
-     */
+
+
+
+
     public function setBufferSizeLimit($bytes)
     {
-        $this->bufferSizeLimit = max(1024, (int)$bytes); // Minimum 1KB
+        $this->bufferSizeLimit = max(1024, (int)$bytes);
     }
 
-    /**
-     * Set buffer flush interval (in seconds)
-     * @param int $seconds 0 to disable time-based flush
-     */
+
+
+
+
     public function setBufferFlushInterval($seconds)
     {
         $this->bufferFlushInterval = max(0, (int)$seconds);
     }
 
-    /**
-     * Set buffer count limit
-     * @param int $count
-     */
+
+
+
+
     public function setBufferCountLimit($count)
     {
-        $this->bufferCountLimit = max(10, (int)$count); // Minimum 10 records
+        $this->bufferCountLimit = max(10, (int)$count);
     }
 
-    /**
-     * Compact a database: drop old record versions and deleted records from the data files.
-     * Keys are preserved (sharded and non-sharded alike); indexes stay valid.
-     * @param string $dbname
-     * @return array ['success' => bool, 'freedSlots' => int, 'totalRecords' => int, 'sharded' => bool]
-     */
+
+
+
+
+
+
     public function compact($dbname)
     {
         $dbname = $this->layout->normalizeDbName($dbname);
@@ -13516,10 +13834,10 @@ final class Maintenance
         return $result;
     }
 
-    /**
-     * Remove shards without records (keys never move, so nothing else changes). The shard that holds
-     * the newest key is kept: new records go there.
-     */
+
+
+
+
     private function removeEmptyShards($dbname)
     {
         $meta = $this->shardMeta->getCachedMeta($dbname, true);
@@ -13529,7 +13847,7 @@ final class Maintenance
         $lastShard = intdiv(max(0, (int)$meta['nextKey'] - 1), (int)$meta['shardSize']);
         $kept = [];
         $removed = [];
-        $done = false; // a shard was read: the cache may drop what it loaded before the next one
+        $done = false;
         foreach ($meta['shards'] as $shard) {
             if ($done) {
                 $this->cache->evictBetweenSegments();
@@ -13547,11 +13865,11 @@ final class Maintenance
             return;
         }
         $meta['shards'] = $kept;
-        // The meta must not lose this change in a power loss after the files are gone (where PHP can sync)
+
         $this->shardMeta->writeMeta($dbname, $meta, true);
 
         $manifest = $this->fieldIndex->getIndexManifest($dbname);
-        $this->locks->bumpEpoch($dbname); // shard files go away
+        $this->locks->bumpEpoch($dbname);
         foreach ($removed as $shardId) {
             $dataPath = $this->segments->getShardPath($dbname, $shardId);
             foreach ($manifest['fields'] as $field) {
@@ -13561,27 +13879,27 @@ final class Maintenance
             $this->io->fsUnlink(\noneDB\Internal\Storage\Checkpoints::ckptPath($dataPath));
             $this->io->fsUnlink($dataPath);
         }
-        // Nothing of them stays in this process, but that their data files are not there
+
         $this->cache->forgetShards($dbname, $removed);
         foreach ($removed as $shardId) {
             $this->cache->markFileNotExists($this->segments->getShardPath($dbname, $shardId));
         }
-        // The shard list no longer names them: their removal only frees space. A power loss may bring them
-        // back as files no shard entry names (set aside when a shard with that number is created again).
+
+
         foreach ($manifest['fields'] as $field) {
             $this->globalFieldIndex->rebuildGlobalFieldIndex($dbname, $field);
         }
-        // A global spatial index names the shards that are gone, and its other entries are of the files the
-        // compaction replaced before it came here: written again under the new lock epoch it would vouch for them
+
+
         foreach ($manifest['spatial'] as $field) {
             $this->rtree->dropGlobalSpatialIndex($dbname, $field);
         }
     }
-    /**
-     * Switch a database of the single layout to the sharded layout (STORAGE_FORMAT.md §5.2)
-     * @param string $dbname
-     * @return array ["success" => bool, "status" => string]
-     */
+
+
+
+
+
     public function convertToSharded($dbname)
     {
         $dbname = $this->layout->normalizeDbName($dbname);
@@ -13609,19 +13927,19 @@ final class Maintenance
         return array("success" => false, "status" => "conversion_failed");
     }
 
-    /**
-     * Check if sharding is enabled
-     * @return bool
-     */
+
+
+
+
     public function isShardingEnabled()
     {
         return $this->shardingEnabled;
     }
 
-    /**
-     * Get current shard size setting
-     * @return int
-     */
+
+
+
+
     public function getShardSize()
     {
         return $this->shardSize;
@@ -13632,29 +13950,29 @@ namespace noneDB\Internal\Query {
 
 use function abs, is_finite, is_float, is_int, is_numeric, is_string;
 
-/**
- * The numbers of sum(), avg(), having() and aggregate(): ints, finite floats and numeric strings with a finite
- * number. Ints are added exactly while the sum fits in an int; from the first overflow, or with any float, the sum
- * is a float: the Neumaier-compensated sum of every number, so its error does not grow with the count or depend on
- * the order (ten times 0.1 is 1.0).
- * @internal
- */
+
+
+
+
+
+
+
 final class Accumulator
 {
-    /** @var int Numbers added */
+
     public $count = 0;
-    /** @var int The exact sum of the ints not yet moved into the float sum */
+
     private $int = 0;
-    /** @var bool A float was added or the int sum overflowed: the result is a float */
+
     private $float = false;
-    /** @var float Float sum and its compensation */
+
     private $sum = 0.0;
     private $compensation = 0.0;
 
-    /**
-     * The number of a value: an int, a finite float, or the number of a numeric string when it is finite; else null
-     * @return int|float|null
-     */
+
+
+
+
     public static function number($value)
     {
         if (is_string($value)) {
@@ -13669,9 +13987,9 @@ final class Accumulator
         return null;
     }
 
-    /**
-     * Add a value when it is a number (anything else is left out)
-     */
+
+
+
     public function add($value): void
     {
         if (!is_int($value)) {
@@ -13685,7 +14003,7 @@ final class Accumulator
             if (is_int($sum)) {
                 $this->int = $sum;
             } else {
-                // Overflow: the int part goes into the float sum, the result is a float from now on
+
                 $this->addFloat((float)$this->int);
                 $this->addFloat((float)$value);
                 $this->int = 0;
@@ -13709,10 +14027,10 @@ final class Accumulator
         $this->sum = $total;
     }
 
-    /**
-     * The sum: an int while every number was an int and the sum fits, else a float (0 when nothing was added)
-     * @return int|float
-     */
+
+
+
+
     public function sum(): int|float
     {
         if (!$this->float) {
@@ -13723,9 +14041,9 @@ final class Accumulator
         return $copy->sum + $copy->compensation;
     }
 
-    /**
-     * The mean as a float (0.0 when nothing was added)
-     */
+
+
+
     public function avg(): float
     {
         return $this->count === 0 ? 0.0 : $this->sum() / $this->count;
@@ -13734,14 +14052,14 @@ final class Accumulator
 }
 namespace noneDB\Internal\Query {
 
-/**
- * @internal
- */
+
+
+
 final class Aggregation
 {
-    /** @var \noneDB\Internal\Core\Kernel */
+
     private $k;
-    /** @var \noneDB\Internal\Cache\Runtime */
+
     private $rt;
 
     private $layout;
@@ -13755,25 +14073,25 @@ final class Aggregation
         unset($this->layout, $this->locks, $this->planner);
     }
 
-    /**
-     * Bind what this service uses: the instance's values and the process-wide ones by reference, the
-     * other services by handle (Kernel calls it once every service exists)
-     */
+
+
+
+
     public function bind(): void
     {
     }
 
-    /**
-     * A handle to another service, bound on first use
-     */
+
+
+
     public function __get(string $name)
     {
         return $this->$name = $this->k->$name;
     }
 
-    /**
-     * Drop the handles to the kernel and the other services (the instance is gone)
-     */
+
+
+
     public function unbind(): void
     {
         $this->layout = null;
@@ -13783,17 +14101,17 @@ final class Aggregation
         $this->rt = null;
     }
 
-    // ==========================================
-    // AGGREGATION METHODS
-    // ==========================================
 
-    /**
-     * Sum of the numbers of a field (ints exact while the sum fits, else a float)
-     * @param string $dbname
-     * @param string $field
-     * @param mixed $filter
-     * @return float|int
-     */
+
+
+
+
+
+
+
+
+
+
     public function sum($dbname, $field, $filter = 0)
     {
         $dbname = $this->layout->normalizeDbName($dbname);
@@ -13807,9 +14125,9 @@ final class Aggregation
         return $this->total($dbname, $field, $filter)->sum();
     }
 
-    /**
-     * The numbers of a field in the records matching the filter (Accumulator: ints exact, floats compensated)
-     */
+
+
+
     private function total($dbname, $field, $filter)
     {
         $total = new Accumulator();
@@ -13821,13 +14139,13 @@ final class Aggregation
         return $total;
     }
 
-    /**
-     * Mean of the numbers of a field (0.0 when there is none)
-     * @param string $dbname
-     * @param string $field
-     * @param mixed $filter
-     * @return float
-     */
+
+
+
+
+
+
+
     public function avg($dbname, $field, $filter = 0)
     {
         $dbname = $this->layout->normalizeDbName($dbname);
@@ -13841,13 +14159,13 @@ final class Aggregation
         return $this->total($dbname, $field, $filter)->avg();
     }
 
-    /**
-     * Get minimum value of a field
-     * @param string $dbname
-     * @param string $field
-     * @param mixed $filter
-     * @return mixed|null
-     */
+
+
+
+
+
+
+
     public function min($dbname, $field, $filter = 0)
     {
         $dbname = $this->layout->normalizeDbName($dbname);
@@ -13858,7 +14176,7 @@ final class Aggregation
 
     private function minUnlocked($dbname, $field, $filter = 0)
     {
-        // The order of sort() (and of the query builder's min()); loose < depended on the insertion order
+
         $min = null;
         $this->planner->eachMatch($dbname, $filter, function (array $records) use ($field, &$min) {
             foreach ($records as $record) {
@@ -13871,13 +14189,13 @@ final class Aggregation
         return $min;
     }
 
-    /**
-     * Get maximum value of a field
-     * @param string $dbname
-     * @param string $field
-     * @param mixed $filter
-     * @return mixed|null
-     */
+
+
+
+
+
+
+
     public function max($dbname, $field, $filter = 0)
     {
         $dbname = $this->layout->normalizeDbName($dbname);
@@ -13908,14 +14226,14 @@ use noneDB\Internal\Storage\Segments;
 use function array_chunk, array_fill_keys, array_flip, array_key_exists, array_values, count, is_array, is_int, is_string, preg_match,
 sort;
 
-/**
- * @internal
- */
+
+
+
 final class FindFilter
 {
-    /** @var \noneDB\Internal\Core\Kernel */
+
     private $k;
-    /** @var \noneDB\Internal\Cache\Runtime */
+
     private $rt;
 
     private $cache;
@@ -13933,25 +14251,25 @@ final class FindFilter
         unset($this->cache, $this->checkpoints, $this->fieldIndex, $this->globalFieldIndex, $this->planner, $this->records, $this->segments);
     }
 
-    /**
-     * Bind what this service uses: the instance's values and the process-wide ones by reference, the
-     * other services by handle (Kernel calls it once every service exists)
-     */
+
+
+
+
     public function bind(): void
     {
     }
 
-    /**
-     * A handle to another service, bound on first use
-     */
+
+
+
     public function __get(string $name)
     {
         return $this->$name = $this->k->$name;
     }
 
-    /**
-     * Drop the handles to the kernel and the other services (the instance is gone)
-     */
+
+
+
     public function unbind(): void
     {
         $this->cache = null;
@@ -13966,11 +14284,11 @@ final class FindFilter
     }
 
 
-    /**
-     * The filter parameter of find(), count(), sum(), ...: 0, null (all records) and arrays are filters,
-     * anything else is invalid (null)
-     * @return array|null
-     */
+
+
+
+
+
     public function normalizeFilter($filter)
     {
         if ($filter === null || is_int($filter)) {
@@ -13979,14 +14297,14 @@ final class FindFilter
         return is_array($filter) ? $filter : null;
     }
 
-    // ==========================================
-    // FILTER MATCHING (find / update / delete)
-    // ==========================================
 
-    /**
-     * Normalize a "key" filter value to a list of int keys (invalid values match nothing)
-     * @return array
-     */
+
+
+
+
+
+
+
     public static function normalizeKeyFilter($value)
     {
         $values = is_array($value) ? $value : [$value];
@@ -13994,7 +14312,7 @@ final class FindFilter
         foreach ($values as $v) {
             if (is_int($v)) {
                 $k = $v;
-            } elseif (is_string($v) && preg_match('/\A(0|[1-9][0-9]*)\z/', $v)) { // \z: "5\n" is not 5
+            } elseif (is_string($v) && preg_match('/\A(0|[1-9][0-9]*)\z/', $v)) {
                 $k = (int)$v;
             } else {
                 continue;
@@ -14006,19 +14324,19 @@ final class FindFilter
         return array_values($keys);
     }
 
-    /**
-     * True when a filter selects by a list of record keys: a plain "key" entry (find() keeps its order). An
-     * operator spec on "key" is a condition like any other.
-     */
+
+
+
+
     public static function hasKeyList(array $filters)
     {
         return array_key_exists('key', $filters) && (!is_array($filters['key']) || !Matcher::isOperatorSpec($filters['key']));
     }
 
-    /**
-     * Records matching $filters, in key order (or in the order of a "key" filter)
-     * @return array [key => record]
-     */
+
+
+
+
     public function selectRecords($dbname, array $filters)
     {
         $result = [];
@@ -14037,15 +14355,15 @@ final class FindFilter
         return $result;
     }
 
-    /**
-     * The records matching $filters one segment at a time: yields segment id (null: a single-layout database)
-     * => [key => record], in key order (a "key" filter: in its order within the segment). Once the consumer is
-     * done with a segment the cache may drop what it loaded (evictBetweenSegments()), so a write by filter
-     * over a large database holds one segment's records. Caller holds the lock.
-     * One generator per kind of filter: a generator's frame lives on the heap with a slot for every variable and
-     * temporary of its function, so each holds what its own path needs and no more.
-     * @return \Generator
-     */
+
+
+
+
+
+
+
+
+
     public function segmentMatches($dbname, array $filters)
     {
         if (array_key_exists('key', $filters) && self::hasKeyList($filters)) {
@@ -14054,10 +14372,10 @@ final class FindFilter
         [$plain, $conditions] = Matcher::compileFacade($filters);
         return $conditions === [] ? $this->plainMatches($dbname, $plain) : $this->plannedMatches($dbname, $filters, $plain, $conditions);
     }
-    /**
-     * segmentMatches() of a filter with a key list
-     * @return \Generator
-     */
+
+
+
+
     private function keyListMatches($dbname, array $filters)
     {
         $bySegment = [];
@@ -14069,7 +14387,7 @@ final class FindFilter
         }
         unset($filters['key']);
         $compiled = $filters === [] ? null : Matcher::compileFacade($filters);
-        $done = false; // a segment was read: the cache may drop what it loaded before the next one (not after the last)
+        $done = false;
         foreach ($bySegment as $segment => $keys) {
             if ($done) {
                 $this->cache->evictBetweenSegments();
@@ -14077,7 +14395,7 @@ final class FindFilter
             $done = true;
             $segment = $segment === '' ? null : (int)$segment;
             foreach (array_chunk($keys, \noneDB\Internal\Storage\RecordIO::BATCH) as $chunk) {
-                // In the order of the filter's keys
+
                 $found = $this->records->readSegmentRecords($dbname, $segment, $chunk);
                 $matches = [];
                 foreach ($chunk as $key) {
@@ -14093,23 +14411,23 @@ final class FindFilter
         }
     }
 
-    /**
-     * segmentMatches() of top-level fields compared with === (the common filter): the shards the global field
-     * indexes allow and the usable field indexes, found once; per segment the candidates of those indexes
-     * @return \Generator
-     */
+
+
+
+
+
     private function plainMatches($dbname, array $plain)
     {
         $files = $this->segments->files($dbname, Segments::INDEXES | Segments::SHARDS);
         if (($files & (Segments::INDEXES << 1)) === 0) {
-            // No index at all: every segment is read (and no index service is made to learn that)
+
             $targets = null;
             $usable = [];
         } else {
-            // (a database without shards has no global index, and makes no service for one)
+
             $targets = ($files & (Segments::SHARDS << 1)) !== 0 ? $this->globalFieldIndex->targetShardsFromGlobalIndex($dbname, $plain) : null;
             if ($targets === []) {
-                return; // no segment can hold a match: none is listed
+                return;
             }
             $usable = $this->fieldIndex->indexedFilters($dbname, $plain);
         }
@@ -14138,7 +14456,7 @@ final class FindFilter
                     }
                     $matches[$key] = $record;
                 }
-                $batch = null; // the records that don't match go before the caller writes the matches
+                $batch = null;
                 if (!empty($matches)) {
                     yield $segment => $matches;
                 }
@@ -14148,17 +14466,17 @@ final class FindFilter
         }
     }
 
-    /**
-     * segmentMatches() of a filter with operators, paths or groups: by its plan
-     * @return \Generator
-     */
+
+
+
+
     private function plannedMatches($dbname, array $filters, array $plain, array $conditions)
     {
         $plan = Planner::groupPlan($filters);
-        // Shards the plan allows (global field indexes, key ranges; null: every segment)
+
         $shards = $this->planner->planShards($dbname, $plan);
         if ($shards === []) {
-            return; // no segment can hold a match: none is listed
+            return;
         }
         $plan = $this->planner->resolvePlan($dbname, $plan);
         $done = false;
@@ -14188,7 +14506,7 @@ final class FindFilter
                         $matches[$key] = $record;
                     }
                 }
-                $batch = null; // the records that don't match go before the caller writes the matches
+                $batch = null;
                 if (!empty($matches)) {
                     yield $segment => $matches;
                 }
@@ -14198,10 +14516,10 @@ final class FindFilter
         }
     }
 
-    /**
-     * The allowed shards that exist (a global index may still name a removed one), in key order
-     * @param array $shards shard id => true
-     */
+
+
+
+
     private function allowedSegments($dbname, array $shards): array
     {
         $present = array_flip($this->segments->listSegments($dbname));
@@ -14221,18 +14539,18 @@ namespace noneDB\Internal\Query {
 use function array_flip, array_is_list, array_key_exists, array_keys, array_values, count, implode, in_array, is_array,
 is_bool, is_finite, is_float, is_int, is_scalar, is_string, preg_match, preg_replace, stripos, strpos, var_export;
 
-/**
- * @internal
- */
+
+
+
 final class Matcher
 {
     public const OPERATORS = ['$gt', '$gte', '$lt', '$lte', '$ne', '$eq', '$in', '$nin', '$exists', '$like', '$regex', '$contains',
         '$all', '$size', '$elemMatch', '$type', '$mod', '$not'];
 
-    /**
-     * True for a filter value that is an operator spec: a non-empty array whose keys all start with "$"
-     * @throws \InvalidArgumentException when operators and plain keys are mixed
-     */
+
+
+
+
     public static function isOperatorSpec($value): bool
     {
         if (!is_array($value) || empty($value)) {
@@ -14250,15 +14568,15 @@ final class Matcher
         return $operators > 0;
     }
 
-    /** Reserved top-level names of a filter: the logical operators and their condition kinds */
+
     private const LOGICAL = ['$or' => '#or', '$and' => '#and', '$nor' => '#nor'];
 
-    /**
-     * Compile filters once per query run (where()/orWhere() groups): operators are validated and patterns
-     * turned into regexes here instead of for every record.
-     * @return array[] per filter its conditions (compileFilter())
-     * @throws \InvalidArgumentException for unknown operators or invalid operands
-     */
+
+
+
+
+
+
     public static function compileGroups(array $groups): array
     {
         $compiled = [];
@@ -14268,12 +14586,12 @@ final class Matcher
         return $compiled;
     }
 
-    /**
-     * Compile one filter: its entries are AND-ed. field => plain value (===) or operator spec; "key" => a key or
-     * a list of keys; "$or"/"$and"/"$nor" => a non-empty list of filters.
-     * @return array list of [field, null (plain value) | '#keys' | '#or' | '#and' | '#nor' | operator, operand]
-     * @throws \InvalidArgumentException for unknown operators or invalid operands
-     */
+
+
+
+
+
+
     public static function compileFilter(array $filter): array
     {
         $conditions = [];
@@ -14286,10 +14604,10 @@ final class Matcher
                     $conditions[] = [$field, $operator, self::compileOperand($operator, $operand)];
                 }
             } elseif ($field === 'key') {
-                // As find(): key 5, "5" or a list of them
+
                 $conditions[] = ['key', '#keys', array_flip(FindFilter::normalizeKeyFilter($value))];
             } elseif (Values::pathSegments($field) !== null) {
-                $conditions[] = [$field, '#path', $value]; // equality of a value read as a path
+                $conditions[] = [$field, '#path', $value];
             } else {
                 $conditions[] = [$field, null, $value];
             }
@@ -14297,11 +14615,11 @@ final class Matcher
         return $conditions;
     }
 
-    /**
-     * Throw what compileFilter() throws, without compiling what can't be wrong (a plain value): the check of a filter
-     * before a write takes its lock
-     * @throws \InvalidArgumentException for an invalid operator, operand or $or/$and/$nor list
-     */
+
+
+
+
+
     public static function checkFilter(array $filter): void
     {
         foreach ($filter as $field => $value) {
@@ -14311,9 +14629,9 @@ final class Matcher
         }
     }
 
-    /**
-     * The sub-filters of $or/$and/$nor, compiled
-     */
+
+
+
     private static function compileFilterList(string $operator, $filters): array
     {
         if (!is_array($filters) || $filters === [] || !array_is_list($filters)) {
@@ -14329,15 +14647,15 @@ final class Matcher
         return $compiled;
     }
 
-    /**
-     * A filter of find(), count(), update(), delete(), ... compiled once per call: [field => value of the entries
-     * an === on a top-level field answers (names without "."), the other conditions]. A record matches when every field is present
-     * and identical and the conditions match (matchesGroup()).
-     */
+
+
+
+
+
     public static function compileFacade(array $filter): array
     {
-        // The common filter: top-level fields compared with === (no array value, no path, no key, no $or/$and/$nor).
-        // It is its own compiled form
+
+
         foreach ($filter as $field => $value) {
             if (is_array($value) || $field === 'key' || isset(self::LOGICAL[$field]) || strpos((string)$field, '.') !== false) {
                 $plain = [];
@@ -14355,9 +14673,9 @@ final class Matcher
         return [$filter, []];
     }
 
-    /**
-     * Whether a record matches a filter compiled by compileFacade()
-     */
+
+
+
     public static function matches(array $record, array $compiled): bool
     {
         foreach ($compiled[0] as $field => $value) {
@@ -14404,7 +14722,7 @@ final class Matcher
                 if (!is_array($operand) || $operand === []) {
                     throw new \InvalidArgumentException('noneDB: $elemMatch needs a filter or operators');
                 }
-                // Operators apply to the element itself; a filter to an element that is an array
+
                 return self::isOperatorSpec($operand) ? ['ops', self::compileSpec($operand)] : ['filter', self::compileFilter($operand)];
             case '$type':
                 $types = is_array($operand) ? $operand : [$operand];
@@ -14432,9 +14750,9 @@ final class Matcher
         }
     }
 
-    /**
-     * The operators of a spec, compiled: [[operator, operand], ...]
-     */
+
+
+
     private static function compileSpec(array $spec): array
     {
         $compiled = [];
@@ -14444,9 +14762,9 @@ final class Matcher
         return $compiled;
     }
 
-    /**
-     * Whether every operator of a compiled spec holds for the field (a missing field: as each operator says)
-     */
+
+
+
     private static function matchesSpec(array $record, string $field, array $spec): bool
     {
         foreach ($spec as [$operator, $operand]) {
@@ -14457,10 +14775,10 @@ final class Matcher
         return true;
     }
 
-    /**
-     * Check if a record matches one compiled filter (AND of its conditions): plain values compare with ===,
-     * $or/$and/$nor apply to their sub-filters, operator conditions apply the operator.
-     */
+
+
+
+
     public static function matchesGroup(array $record, array $conditions): bool
     {
         foreach ($conditions as [$field, $operator, $operand]) {
@@ -14502,11 +14820,11 @@ final class Matcher
         return true;
     }
 
-    /**
-     * where() groups AND-ed, OR any orWhere() group. Without where(), only orWhere() groups decide.
-     * @param array[] $where compiled where() groups
-     * @param array[] $orWhere compiled orWhere() groups
-     */
+
+
+
+
+
     public static function matchesWhereLogic(array $record, array $where, array $orWhere): bool
     {
         if (!empty($where)) {
@@ -14529,9 +14847,9 @@ final class Matcher
         return false;
     }
 
-    /**
-     * Compiled like()/$like pattern ("^" start anchor, trailing "$" end anchor, rest literal)
-     */
+
+
+
     public static function likeSpec($pattern): array
     {
         if (!is_scalar($pattern)) {
@@ -14540,16 +14858,16 @@ final class Matcher
         return Values::compileLike((string)$pattern);
     }
 
-    /**
-     * Regex for a $regex operand: the pattern body, case-insensitive (delimiter added here)
-     */
+
+
+
     private static function regexOperand($pattern): string
     {
         if (!is_string($pattern) || $pattern === '') {
             throw new \InvalidArgumentException('noneDB: $regex needs a non-empty string pattern');
         }
-        // Escape the delimiter, but not where "~" is already escaped: skip every "\x" pair first (a "\\"
-        // before "~" is an escaped backslash, the "~" still needs escaping)
+
+
         $body = preg_replace('/\\\\.(*SKIP)(*FAIL)|~/s', '\\~', $pattern);
         $regex = '~' . $body . '~i' . (preg_match('//u', $pattern) === 1 ? 'u' : '');
         if (@preg_match($regex, '') === false) {
@@ -14558,16 +14876,16 @@ final class Matcher
         return $regex;
     }
 
-    /**
-     * Apply a single comparison operator (operand compiled by compileOperand(): $like/$regex are regexes)
-     */
+
+
+
     private static function matchesOperator(array $record, string $field, string $operator, $operand): bool
     {
         if (array_key_exists($field, $record)) {
             $hasField = true;
             $fieldValue = $record[$field];
         } else {
-            $fieldValue = Values::fieldValue($record, $field, $hasField); // a name with "." as a path
+            $fieldValue = Values::fieldValue($record, $field, $hasField);
         }
 
         switch ($operator) {
@@ -14616,7 +14934,7 @@ final class Matcher
                 return false;
             case '$all':
                 if (!is_array($fieldValue) || $operand === []) {
-                    return false; // an empty $all matches nothing
+                    return false;
                 }
                 foreach ($operand as $item) {
                     if (!in_array($item, $fieldValue, true)) {
@@ -14640,7 +14958,7 @@ final class Matcher
             case '$type':
                 return $hasField && Values::hasType($fieldValue, $operand);
             case '$mod':
-                // An int, or a finite float in the int range taken toward zero; PHP's sign rule; -1 divides everything
+
                 if (is_float($fieldValue) && is_finite($fieldValue) && $fieldValue >= -9.2233720368547758E18 && $fieldValue < 9.2233720368547758E18) {
                     $fieldValue = (int)$fieldValue;
                 }
@@ -14652,11 +14970,11 @@ final class Matcher
         }
     }
 
-    /**
-     * Value list for strict membership tests: longer lists become a hash set of exact identities
-     * (Values::valueKey: same result as in_array(..., true), without scanning the list per record)
-     * @return array|\stdClass
-     */
+
+
+
+
+
     public static function membership(array $values)
     {
         if (count($values) <= 8) {
@@ -14677,9 +14995,9 @@ final class Matcher
         return in_array($value, $membership, true);
     }
 
-    /**
-     * Case-insensitive substring test with Unicode case folding when mbstring is available
-     */
+
+
+
     public static function containsIgnoreCase(string $haystack, string $needle): bool
     {
         if (Values::hasMbstring() && preg_match('//u', $haystack) === 1 && preg_match('//u', $needle) === 1) {
@@ -14696,14 +15014,14 @@ array_values, count, in_array, intdiv, is_array, is_object, is_scalar, max, min,
 
 use const PHP_INT_MIN, SORT_NUMERIC;
 
-/**
- * @internal
- */
+
+
+
 final class Planner
 {
-    /** @var \noneDB\Internal\Core\Kernel */
+
     private $k;
-    /** @var \noneDB\Internal\Cache\Runtime */
+
     private $rt;
 
     private $autoCreateDB;
@@ -14725,10 +15043,10 @@ final class Planner
         unset($this->cache, $this->checkpoints, $this->fieldIndex, $this->findFilter, $this->globalFieldIndex, $this->locks, $this->records, $this->segments);
     }
 
-    /**
-     * Bind what this service uses: the instance's values and the process-wide ones by reference, the
-     * other services by handle (Kernel calls it once every service exists)
-     */
+
+
+
+
     public function bind(): void
     {
         $this->autoCreateDB = &$this->k->autoCreateDB;
@@ -14736,17 +15054,17 @@ final class Planner
         $this->noWrites = &$this->rt->noWrites;
     }
 
-    /**
-     * A handle to another service, bound on first use
-     */
+
+
+
     public function __get(string $name)
     {
         return $this->$name = $this->k->$name;
     }
 
-    /**
-     * Drop the handles to the kernel and the other services (the instance is gone)
-     */
+
+
+
     public function unbind(): void
     {
         $this->cache = null;
@@ -14761,25 +15079,25 @@ final class Planner
         $this->rt = null;
     }
 
-    // ==========================================
-    // QUERY PLANS AND CURSORS
-    // ==========================================
-    // A plan is a tree of what a query's filters ask for that indexes can answer:
-    //   ['eq', field, value]  ['in', field, values]  ['range', field, operator, operand]
-    //   ['keys', [key, ...]]  ['keyrange', from, to]  ['any']  ['and', [nodes]]  ['or', [nodes]]
-    // For each segment it gives candidate keys (a superset of the matches: the caller checks every record
-    // with the whole filter) or null (scan the segment); shards it can rule out (global field indexes,
-    // key ranges) are skipped. Negations (whereNot, $ne, $nin, notLike, ...) never use indexes.
-    // scanRecords() reads the candidates of every segment in key order, in batches (32, growing to 4096),
-    // and stops as soon as the visitor says so: first(), exists() and limit() read what they need.
 
-    /**
-     * Plan of one filter (all its entries: field => plain value or operator spec, $or/$and/$nor => filters).
-     * A filter Matcher::compileFilter() refuses is never planned: it throws first.
-     */
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
     public static function groupPlan(array $group): array
     {
-        // The common filter: fields with plain values that aren't arrays, each an equality node
+
         $and = [];
         foreach ($group as $field => $value) {
             if (is_array($value) || $field === 'key' || $field === '$or' || $field === '$and' || $field === '$nor') {
@@ -14803,7 +15121,7 @@ final class Planner
                 continue;
             }
             if ($field === '$nor') {
-                continue; // a negation: checked on the records only
+                continue;
             }
             if (!Matcher::isOperatorSpec($value)) {
                 if ($field === 'key') {
@@ -14821,15 +15139,15 @@ final class Planner
                 } elseif (in_array($operator, ['$gt', '$gte', '$lt', '$lte'], true) && $field !== 'key' && !is_array($operand)) {
                     $and[] = ['range', $field, $operator, $operand];
                 }
-                // $ne, $nin, $exists, $like, $regex, $contains, $all, $size, $elemMatch, $type, $mod, $not: checked on the records only
+
             }
         }
         return self::simplifyPlan(['and', $and]);
     }
 
-    /**
-     * Plan of a membership test: ['in', field, values], or ['any'] when a value is an array (indexes hold none)
-     */
+
+
+
     public static function inPlan(string $field, array $values): array
     {
         foreach ($values as $value) {
@@ -14840,9 +15158,9 @@ final class Planner
         return ['in', $field, array_values($values)];
     }
 
-    /**
-     * A plan without its "any" nodes: AND with anything is the rest, OR with anything is anything
-     */
+
+
+
     public static function simplifyPlan(array $node): array
     {
         if ($node[0] !== 'and' && $node[0] !== 'or') {
@@ -14853,9 +15171,9 @@ final class Planner
             $child = self::simplifyPlan($child);
             if ($child[0] === 'any') {
                 if ($node[0] === 'or') {
-                    return ['any']; // a branch that matches anything
+                    return ['any'];
                 }
-                continue; // AND with "anything" is the rest
+                continue;
             }
             $children[] = $child;
         }
@@ -14865,11 +15183,11 @@ final class Planner
         return count($children) === 1 ? $children[0] : [$node[0], $children];
     }
 
-    /**
-     * A plan with what the indexes decide once per operation instead of once per segment: an equality or a
-     * membership on a field without a usable field index becomes "any" (planShards() and planCandidates() answer
-     * null for it either way); one on an indexed field is marked as checked
-     */
+
+
+
+
+
     public function resolvePlan($dbname, array $node): array
     {
         switch ($node[0]) {
@@ -14889,11 +15207,11 @@ final class Planner
         return $node;
     }
 
-    /**
-     * Candidate keys of a segment for a plan node; null when the node can't narrow the segment down
-     * @param array|null $key The segment's key index, when the caller just read it
-     * @return int[]|null sorted
-     */
+
+
+
+
+
     public function planCandidates($dbname, $shardId, array $node, $key = null)
     {
         switch ($node[0]) {
@@ -14903,7 +15221,7 @@ final class Planner
                 if (!isset($node[3]) && (!$this->fieldIndexEnabled || !$this->fieldIndex->isIndexableValue($node[2]) || !$this->fieldIndex->isFieldIndexed($dbname, $node[1]))) {
                     return null;
                 }
-                // The field's index answers (checked above, or by resolvePlan())
+
                 return $this->fieldIndex->segmentCandidates($dbname, $shardId, [$node[1] => $node[2]], $key);
             case 'in':
                 if (!isset($node[3]) && (!$this->fieldIndexEnabled || !$this->fieldIndex->isFieldIndexed($dbname, $node[1]))) {
@@ -14926,8 +15244,8 @@ final class Planner
             case 'range':
                 return $this->fieldIndex->fieldIndexRangeCandidates($dbname, $shardId, $node[1], [$node[2] => $node[3]]);
             case 'keyrange':
-                // The live keys from $node[1] to $node[2] (a cursor's window): looked up one by one, so a window costs
-                // its width, never the segment's size
+
+
                 $index = $key ?? $this->checkpoints->readJsonlIndex($dbname, $shardId);
                 if ($index === null) {
                     return [];
@@ -14973,7 +15291,7 @@ final class Planner
                 foreach ($node[1] as $child) {
                     $found = $this->planCandidates($dbname, $shardId, $child, $key);
                     if ($found === null) {
-                        return null; // one branch needs a scan: the whole segment
+                        return null;
                     }
                     foreach ($found as $k) {
                         $keys[$k] = $k;
@@ -14984,15 +15302,15 @@ final class Planner
         return null;
     }
 
-    /**
-     * Shards a plan node can match in (null: all). Only skips a shard when it can't hold a match.
-     * @return array|null shard id => true
-     */
+
+
+
+
     public function planShards($dbname, array $node)
     {
         switch ($node[0]) {
             case 'eq':
-                // null for a database without shards, a field without a global index or a value no index holds
+
                 $shards = $this->segments->isSharded($dbname) ? $this->globalFieldIndex->targetShardsFromGlobalIndex($dbname, [$node[1] => $node[2]]) : null;
                 return $shards === null ? null : array_fill_keys($shards, true);
             case 'in':
@@ -15050,25 +15368,25 @@ final class Planner
         return null;
     }
 
-    /**
-     * Read the records a plan allows, segment by segment in key order, in batches: $visit([key => record])
-     * gets each batch (never an empty one) in key order and returns false to stop. Caller holds the lock.
-     * @param bool $whole The visitor never stops (count, top-k): each segment is read in one go (RecordIO::BATCH records at a time when it is larger)
-     * @return array ['segments', 'skipped', 'indexed', 'scanned', 'recordsRead', 'plan']
-     */
+
+
+
+
+
+
     public function scanRecords($dbname, array $plan, callable $visit, $whole = false)
     {
         $stats = ['segments' => 0, 'skipped' => 0, 'indexed' => 0, 'scanned' => 0, 'recordsRead' => 0, 'plan' => []];
         $shards = $this->planShards($dbname, $plan);
         if ($shards === []) {
-            return $stats; // no segment can hold a match: none is listed
+            return $stats;
         }
         $segments = $this->segments->listSegments($dbname);
         if (empty($segments)) {
-            return $stats; // no database: nothing is asked of an index (and so nothing kept of one that is not there)
+            return $stats;
         }
         $plan = $this->resolvePlan($dbname, $plan);
-        $done = false; // a segment was read: the cache may drop what it loaded before the next one (not after the last)
+        $done = false;
         foreach ($segments as $segment) {
             if ($done) {
                 $this->cache->evictBetweenSegments();
@@ -15088,7 +15406,7 @@ final class Planner
                 $stats['scanned']++;
                 $index = $this->checkpoints->readJsonlIndex($dbname, $segment);
                 $count = $index === null ? 0 : \noneDB\Internal\Storage\KeyIndex::count($index);
-                // A scan that can't stop early reads the segment as a whole (RecordIO::eachSegmentBatch()): no key list
+
                 $keys = $whole || $count === 0 ? null : \noneDB\Internal\Storage\KeyIndex::keys($index);
             } else {
                 $stats['indexed']++;
@@ -15110,8 +15428,8 @@ final class Planner
                 $done = true;
                 continue;
             }
-            // Keys come in ascending order almost always (they are assigned in order, an update keeps a
-            // key's place in the index): sorted only when they aren't
+
+
             $previous = PHP_INT_MIN;
             foreach ($keys as $k) {
                 if ($k < $previous) {
@@ -15121,7 +15439,7 @@ final class Planner
                 $previous = $k;
             }
             if ($whole) {
-                // Index candidates for a visitor that never stops: a batch at a time (RecordIO::BATCH)
+
                 foreach ($this->records->eachSegmentBatch($dbname, $segment, $keys) as $records) {
                     $stats['recordsRead'] += count($records);
                     if ($visit($records) === false) {
@@ -15131,7 +15449,7 @@ final class Planner
                 $done = true;
                 continue;
             }
-            // Batches that grow from 32: a visitor that stops early reads little
+
             $n = count($keys);
             for ($i = 0, $batch = 32; $i < $n; $i += $batch, $batch = min(4096, $batch * 4)) {
                 $records = $this->records->readSegmentRecords($dbname, $segment, $access === 'scan' && $i === 0 && $batch >= $n ? null : array_slice($keys, $i, $batch));
@@ -15145,10 +15463,10 @@ final class Planner
         return $stats;
     }
 
-    /**
-     * explain(): what scanRecords() would do, without reading records or building anything (an index that
-     * a read would build counts as a scan)
-     */
+
+
+
+
     public function explainPlan($dbname, array $plan)
     {
         $explain = function () use ($dbname, $plan) {
@@ -15193,16 +15511,16 @@ final class Planner
     }
 
 
-    /**
-     * Visit the records matching the filter parameter of find(), count(), sum(), ... (FindFilter::normalizeFilter)
-     * in find()'s order, none kept: $visit([key => record]) gets the matching records of each batch read and
-     * returns false to stop. One segment's records are held at a time (a "key" list: the records of its keys,
-     * in its order, in one batch); indexes plan the scan. False for a filter that isn't an array (or 0/null) or a
-     * missing database without autoCreateDB (where find() returns false). Caller holds the lock.
-     * @throws \InvalidArgumentException for an invalid operator or operand (Matcher::compileFilter())
-     * @param bool $whole The visitor never stops (count, aggregations): each segment is read in one go (RecordIO::BATCH records at a time when it is larger)
-     * @return bool
-     */
+
+
+
+
+
+
+
+
+
+
     public function eachMatch($dbname, $filter, callable $visit, $whole = false)
     {
         $filters = $this->findFilter->normalizeFilter($filter);
@@ -15245,14 +15563,14 @@ namespace noneDB\Internal\Query {
 use function array_column, array_values, count, is_array, is_bool, is_scalar, strtolower,
 usort;
 
-/**
- * @internal
- */
+
+
+
 final class QueryMethods
 {
-    /** @var \noneDB\Internal\Core\Kernel */
+
     private $k;
-    /** @var \noneDB\Internal\Cache\Runtime */
+
     private $rt;
 
     private $checkpoints;
@@ -15270,25 +15588,25 @@ final class QueryMethods
         unset($this->checkpoints, $this->findFilter, $this->layout, $this->locks, $this->planner, $this->segments, $this->shardMeta);
     }
 
-    /**
-     * Bind what this service uses: the instance's values and the process-wide ones by reference, the
-     * other services by handle (Kernel calls it once every service exists)
-     */
+
+
+
+
     public function bind(): void
     {
     }
 
-    /**
-     * A handle to another service, bound on first use
-     */
+
+
+
     public function __get(string $name)
     {
         return $this->$name = $this->k->$name;
     }
 
-    /**
-     * Drop the handles to the kernel and the other services (the instance is gone)
-     */
+
+
+
     public function unbind(): void
     {
         $this->checkpoints = null;
@@ -15302,16 +15620,16 @@ final class QueryMethods
         $this->rt = null;
     }
 
-    // ==========================================
-    // QUERY METHODS
-    // ==========================================
 
-    /**
-     * Get unique values for a field
-     * @param string $dbname
-     * @param string $field
-     * @return array|false
-     */
+
+
+
+
+
+
+
+
+
     public function distinct($dbname, $field)
     {
         $dbname = $this->layout->normalizeDbName($dbname);
@@ -15330,13 +15648,13 @@ final class QueryMethods
         return $found ? $values : false;
     }
 
-    /**
-     * Sort array by field
-     * @param array $array Result from find()
-     * @param string $field Field to sort by
-     * @param string $order 'asc' or 'desc'
-     * @return array|false
-     */
+
+
+
+
+
+
+
     public function sort($array, $field, $order = 'asc')
     {
         if (!is_array($array)) {
@@ -15355,17 +15673,17 @@ final class QueryMethods
             if ($desc) {
                 $result = -$result;
             }
-            return $result !== 0 ? $result : $a[1] <=> $b[1]; // stable
+            return $result !== 0 ? $result : $a[1] <=> $b[1];
         });
         return array_column($items, 2);
     }
 
-    /**
-     * Count records matching filter
-     * @param string $dbname
-     * @param mixed $filter
-     * @return int
-     */
+
+
+
+
+
+
     public function count($dbname, $filter = 0)
     {
         $dbname = $this->layout->normalizeDbName($dbname);
@@ -15378,9 +15696,9 @@ final class QueryMethods
     {
         $filters = $this->findFilter->normalizeFilter($filter);
         if ($filters === null) {
-            return 0; // a filter find() rejects matches nothing
+            return 0;
         }
-        // Fast-path: no filter = use index/meta counters
+
         if (empty($filters)) {
             return $this->countFast($dbname);
         }
@@ -15391,11 +15709,11 @@ final class QueryMethods
         return $count;
     }
 
-    /**
-     * Count without reading records: index entries (non-sharded) or meta totalRecords (sharded)
-     * @param string $dbname Already normalized
-     * @return int
-     */
+
+
+
+
+
     public function countFast($dbname)
     {
         if (!$this->segments->dbExists($dbname)) {
@@ -15409,13 +15727,13 @@ final class QueryMethods
         return $index !== null ? \noneDB\Internal\Storage\KeyIndex::count($index) : 0;
     }
 
-    /**
-     * Pattern matching search (LIKE)
-     * @param string $dbname
-     * @param string $field
-     * @param string $pattern Use ^ for starts with, $ for ends with
-     * @return array|false
-     */
+
+
+
+
+
+
+
     public function like($dbname, $field, $pattern)
     {
         $dbname = $this->layout->normalizeDbName($dbname);
@@ -15427,14 +15745,14 @@ final class QueryMethods
     private function likeUnlocked($dbname, $field, $pattern)
     {
         if (!is_scalar($pattern)) {
-            return false; // an array is never a pattern subject
+            return false;
         }
         $result = [];
         $like = \noneDB\Internal\Query\Values::compileLike((string)$pattern);
         $found = $this->planner->eachMatch($dbname, [], function (array $records) use ($field, $like, &$result) {
             foreach ($records as $record) {
                 $value = Values::fieldValue($record, $field);
-                // Only strings and numbers (true used to match "1", like in the query builder it never does)
+
                 if (is_scalar($value) && !is_bool($value) && \noneDB\Internal\Query\Values::likeMatch($like, (string)$value)) {
                     $result[] = $record;
                 }
@@ -15452,14 +15770,14 @@ is_nan, max, min, round, sin, sort, sqrt, usort;
 
 use const INF;
 
-/**
- * @internal
- */
+
+
+
 final class SpatialQueries
 {
-    /** @var \noneDB\Internal\Core\Kernel */
+
     private $k;
-    /** @var \noneDB\Internal\Cache\Runtime */
+
     private $rt;
 
     private $indexedCandidates;
@@ -15482,27 +15800,27 @@ final class SpatialQueries
         unset($this->cache, $this->fieldIndex, $this->geoJson, $this->geometry, $this->layout, $this->locks, $this->queryMethods, $this->records, $this->rtree, $this->segments);
     }
 
-    /**
-     * Bind what this service uses: the instance's values and the process-wide ones by reference, the
-     * other services by handle (Kernel calls it once every service exists)
-     */
+
+
+
+
     public function bind(): void
     {
         $this->indexedCandidates = &$this->k->indexedCandidates;
         $this->spatialIndexEnabled = &$this->k->spatialIndexEnabled;
     }
 
-    /**
-     * A handle to another service, bound on first use
-     */
+
+
+
     public function __get(string $name)
     {
         return $this->$name = $this->k->$name;
     }
 
-    /**
-     * Drop the handles to the kernel and the other services (the instance is gone)
-     */
+
+
+
     public function unbind(): void
     {
         $this->cache = null;
@@ -15519,17 +15837,17 @@ final class SpatialQueries
         $this->rt = null;
     }
 
-    // ==========================================
-    // SPATIAL QUERIES
-    // ==========================================
 
-    /**
-     * Records whose geometry may overlap the search boxes, in key order, one segment at a time (the cache may
-     * drop what a segment loaded once it is done): yields key => record. Uses the R-tree (and shard boxes)
-     * when the field is indexed; otherwise every record.
-     * @param array $boxes List of MBRs
-     * @return \Generator
-     */
+
+
+
+
+
+
+
+
+
+
     private function spatialCandidates(string $dbname, string $field, array $boxes)
     {
         if (!$this->segments->dbExists($dbname)) {
@@ -15539,30 +15857,30 @@ final class SpatialQueries
         $sharded = $this->segments->isSharded($dbname);
         $global = ($indexed && $sharded) ? $this->rtree->readGlobalSpatialIndex($dbname, $field) : null;
 
-        $done = false; // a segment was read: the cache may drop what it loaded before the next one (not after the last)
+        $done = false;
         try {
             foreach ($this->segments->listSegments($dbname) as $segment) {
                 if ($done) {
                     $this->cache->evictBetweenSegments();
                     $done = false;
                 }
-                $keys = null; // null: every record of the segment
-                // Shard skip: only with an entry that fits the shard, misses the boxes, and no newer geometry of
-                // the shard in them. A missing entry (or global file) means unknown: searched.
+                $keys = null;
+
+
                 if ($indexed && $global !== null && $this->rtree->globalSpatialSkips($dbname, $field, $segment, $global, $boxes)) {
                     continue;
                 }
                 if ($indexed) {
                     try {
                         $keys = $this->rtree->rtreeSearchMBR($dbname, $field, $boxes, $segment);
-                        // The keys the segment's R-tree gives (its caller doesn't validate their geometries again):
-                        // those of one segment at a time, as its records are
+
+
                         $this->indexedCandidates = array_fill_keys($keys, true);
                     } catch (\Throwable $e) {
                         if ($e->getCode() === \noneDB::LOCK_FAILED) {
                             throw $e;
                         }
-                        $keys = null; // the index can't be built: scan
+                        $keys = null;
                     }
                 }
                 if ($keys === null || !empty($keys)) {
@@ -15573,14 +15891,14 @@ final class SpatialQueries
                 $done = true;
             }
         } finally {
-            $this->indexedCandidates = []; // they belong to the query: nothing of it stays with the instance
+            $this->indexedCandidates = [];
         }
     }
 
-    /**
-     * Search boxes for a circle; splits at the antimeridian and covers all longitudes near the poles
-     * @return array List of [minLon, minLat, maxLon, maxLat]
-     */
+
+
+
+
     private function circleToBBoxes(float $lon, float $lat, float $radiusMeters): array
     {
         $latDeg = $radiusMeters / 111000.0;
@@ -15605,10 +15923,10 @@ final class SpatialQueries
         return [[$minLon, $minLat, $maxLon, $maxLat]];
     }
 
-    /**
-     * Distance in meters from a point to a geometry: 0 inside a polygon, otherwise to the nearest
-     * vertex or edge (edges use a local equirectangular approximation)
-     */
+
+
+
+
     public function distanceToGeometry(float $lon, float $lat, array $geometry): float
     {
         $type = $geometry['type'] ?? '';
@@ -15655,13 +15973,13 @@ final class SpatialQueries
         return INF;
     }
 
-    /**
-     * Distance from a point to a polyline (meters): to its nearest point, an edge being straight in
-     * longitude/latitude. Exact up to floating point: every vertex is measured, and every edge whose
-     * bounding box could hold a nearer point is searched (golden section on the haversine of the point at
-     * t along the edge, which wraps at the antimeridian by itself); the other edges are skipped by a lower
-     * bound of the haversine over their box.
-     */
+
+
+
+
+
+
+
     private function distanceToPath(float $lon, float $lat, array $points): float
     {
         $n = count($points);
@@ -15671,7 +15989,7 @@ final class SpatialQueries
         $cosLat = cos(deg2rad($lat));
         $xs = [];
         $ys = [];
-        $best = INF; // the haversine "a" of the nearest point found (monotonic in the distance)
+        $best = INF;
         foreach ($points as $i => $point) {
             $xs[$i] = (float)$point[0];
             $ys[$i] = (float)$point[1];
@@ -15690,7 +16008,7 @@ final class SpatialQueries
         asort($bounds);
         foreach ($bounds as $e => $bound) {
             if ($bound >= $best) {
-                break; // every other edge is at least this far
+                break;
             }
             $i = $points[$e];
             $j = $points[$e + 1];
@@ -15699,9 +16017,9 @@ final class SpatialQueries
         return 6371000.0 * (2 * atan2(sqrt($best), sqrt(1 - $best)));
     }
 
-    /**
-     * The "a" of haversineDistance() (the same operations, so a vertex gives the same distance)
-     */
+
+
+
     private function haversineA(float $lon, float $lat, float $cosLat, float $x, float $y): float
     {
         $latDelta = deg2rad($y - $lat);
@@ -15709,11 +16027,11 @@ final class SpatialQueries
         return sin($latDelta / 2) * sin($latDelta / 2) + $cosLat * cos(deg2rad($y)) * sin($lonDelta / 2) * sin($lonDelta / 2);
     }
 
-    /**
-     * A lower bound of haversineA() over the bounding box of an edge: a = hav(dlat) + cos(lat) cos(lat2)
-     * hav(dlon), each term bounded by the box's smallest latitude and longitude difference to the point
-     * and its smallest cosine
-     */
+
+
+
+
+
     private function edgeBoxLowerBound(float $lon, float $lat, float $cosLat, float $ax, float $ay, float $bx, float $by): float
     {
         $loY = min($ay, $by);
@@ -15737,10 +16055,10 @@ final class SpatialQueries
         return $sLat * $sLat + $cosLat * $cosMin * $sLon * $sLon;
     }
 
-    /**
-     * The smallest haversineA() of the points of an edge: golden-section search over t (60 steps: t to
-     * about 1e-13), plus the point a local flat projection picks, whichever is nearer
-     */
+
+
+
+
     private function edgeMinimumA(float $lon, float $lat, float $cosLat, float $ax, float $ay, float $bx, float $by): float
     {
         $dx = $bx - $ax;
@@ -15748,7 +16066,7 @@ final class SpatialQueries
         $at = function (float $t) use ($lon, $lat, $cosLat, $ax, $ay, $dx, $dy) {
             return $this->haversineA($lon, $lat, $cosLat, $ax + $dx * $t, $ay + $dy * $t);
         };
-        // Local projection around the point, the longitude of the edge's start taken on the point's side
+
         $px = fmod($ax - $lon + 540.0, 360.0) - 180.0;
         $qx = ($px + $dx) * $cosLat;
         $px *= $cosLat;
@@ -15783,16 +16101,16 @@ final class SpatialQueries
         return min($best, $fc, $fd);
     }
 
-    /**
-     * Find records within a distance from a point (distance to the nearest point of the geometry)
-     * @param string $dbname Database name
-     * @param string $field GeoJSON field name
-     * @param float $lon Center longitude
-     * @param float $lat Center latitude
-     * @param float $distanceMeters Distance in meters
-     * @param array $options ['includeDistance' => false]
-     * @return array Matching records (sorted by distance, with _distance in meters if includeDistance=true)
-     */
+
+
+
+
+
+
+
+
+
+
     public function withinDistance(string $dbname, string $field, float $lon, float $lat, float $distanceMeters, array $options = []): array
     {
         \noneDB\Internal\Config\Configuration::checkNames($options, ['includeDistance'], 'option', ' of withinDistance()');
@@ -15811,12 +16129,12 @@ final class SpatialQueries
         if ($distanceMeters < 0 || is_nan($distanceMeters) || !is_finite($lon) || !is_finite($lat)) {
             return [];
         }
-        $distanceMeters = min($distanceMeters, self::EARTH_HALF_CIRCUMFERENCE); // infinite: everything
+        $distanceMeters = min($distanceMeters, self::EARTH_HALF_CIRCUMFERENCE);
         $results = [];
         foreach ($this->spatialCandidates($dbname, $field, $this->circleToBBoxes($lon, $lat, $distanceMeters)) as $record) {
             $geometry = $record[$field] ?? null;
             if (!isset($this->indexedCandidates[$record['key']]) && (!is_array($geometry) || !$this->geoJson->validateGeoJSON($geometry)['valid'])) {
-                continue; // a candidate of an R-tree has a valid geometry: checked when it was indexed
+                continue;
             }
             $distance = $this->distanceToGeometry($lon, $lat, $geometry);
             if (is_finite($distance) && $distance <= $distanceMeters) {
@@ -15836,11 +16154,11 @@ final class SpatialQueries
         return $results;
     }
 
-    /**
-     * Find records within a bounding box (geometries whose bounding box overlaps it).
-     * minLon > maxLon means the box crosses the antimeridian.
-     * @return array Matching records
-     */
+
+
+
+
+
     public function withinBBox(string $dbname, string $field, float $minLon, float $minLat, float $maxLon, float $maxLat): array
     {
         $dbname = $this->layout->normalizeDbName($dbname);
@@ -15854,7 +16172,7 @@ final class SpatialQueries
         if (is_nan($minLon) || is_nan($minLat) || is_nan($maxLon) || is_nan($maxLat)) {
             return [];
         }
-        // Infinite edges reach the edge of the map
+
         $minLon = max(-180.0, min(180.0, $minLon));
         $maxLon = max(-180.0, min(180.0, $maxLon));
         $minLat = max(-90.0, min(90.0, $minLat));
@@ -15870,7 +16188,7 @@ final class SpatialQueries
         foreach ($this->spatialCandidates($dbname, $field, $boxes) as $record) {
             $geometry = $record[$field] ?? null;
             if (!isset($this->indexedCandidates[$record['key']]) && (!is_array($geometry) || !$this->geoJson->validateGeoJSON($geometry)['valid'])) {
-                continue; // a candidate of an R-tree has a valid geometry: checked when it was indexed
+                continue;
             }
             $recordMBR = $this->geometry->calculateMBR($geometry);
             if ($recordMBR === null) {
@@ -15886,16 +16204,16 @@ final class SpatialQueries
         return $results;
     }
 
-    /**
-     * Find K nearest records to a point
-     * @param string $dbname Database name
-     * @param string $field GeoJSON field name
-     * @param float $lon Center longitude
-     * @param float $lat Center latitude
-     * @param int $k Number of nearest records
-     * @param array $options ['maxDistance' => null (meters), 'includeDistance' => true]
-     * @return array Up to k records sorted by distance (fewer when maxDistance cuts them off)
-     */
+
+
+
+
+
+
+
+
+
+
     public function nearest(string $dbname, string $field, float $lon, float $lat, int $k, array $options = []): array
     {
         \noneDB\Internal\Config\Configuration::checkNames($options, ['maxDistance', 'includeDistance'], 'option', ' of nearest()');
@@ -15911,9 +16229,9 @@ final class SpatialQueries
         });
     }
 
-    /**
-     * True when spatial queries on the field use the R-tree (used by the query builder)
-     */
+
+
+
     public function usesSpatialIndex(string $dbname, string $field): bool
     {
         $dbname = $this->layout->normalizeDbName($dbname);
@@ -15925,22 +16243,22 @@ final class SpatialQueries
 
     private function nearestUnlocked(string $dbname, string $field, float $lon, float $lat, int $k, array $options = []): array
     {
-        $maxDistance = isset($options['maxDistance']) ? (float)$options['maxDistance'] : null; // an int or a float (nearest())
+        $maxDistance = isset($options['maxDistance']) ? (float)$options['maxDistance'] : null;
         $includeDistance = $options['includeDistance'] ?? true;
-        // NaN matches nothing (and NaN radii made the expanding search below loop forever)
+
         if ($k <= 0 || !is_finite($lon) || !is_finite($lat) || ($maxDistance !== null && is_nan($maxDistance)) || !$this->segments->dbExists($dbname)) {
             return [];
         }
 
         $indexed = $this->spatialIndexEnabled && in_array($field, $this->fieldIndex->getIndexManifest($dbname)['spatial'], true);
-        // Half the earth's circumference covers everything (also an infinite maxDistance)
+
         $limit = min($maxDistance ?? self::EARTH_HALF_CIRCUMFERENCE, self::EARTH_HALF_CIRCUMFERENCE);
         $results = [];
 
         if ($indexed && $k < $this->queryMethods->countFast($dbname)) {
-            // Expanding search: nothing outside radius r is closer than r. Results are ordered by the
-            // rounded distance, so only records rounded below round(r) are certainly in final order
-            // (a record just outside r can round to the same value and has to win a key tie).
+
+
+
             $radius = 1000.0;
             while (true) {
                 $radius = min($radius, $limit);
@@ -15952,7 +16270,7 @@ final class SpatialQueries
                 $radius *= 4;
             }
         } else {
-            // Every record by its distance; only the best k are kept (pruned as they come)
+
             $order = function ($a, $b) {
                 return $a['_distance'] <=> $b['_distance'] ?: $a['key'] <=> $b['key'];
             };
@@ -15990,13 +16308,13 @@ final class SpatialQueries
         return $results;
     }
 
-    /**
-     * Find records whose geometry lies within a Polygon or MultiPolygon (holes excluded)
-     * @param string $dbname Database name
-     * @param string $field GeoJSON field name
-     * @param array $polygon GeoJSON Polygon or MultiPolygon geometry
-     * @return array Matching records
-     */
+
+
+
+
+
+
+
     public function withinPolygon(string $dbname, string $field, array $polygon): array
     {
         $dbname = $this->layout->normalizeDbName($dbname);
@@ -16017,7 +16335,7 @@ final class SpatialQueries
             $boxes[] = $this->geometry->mbrFromPoints($coords[0]);
         }
 
-        // One point inside each hole of the query: a record polygon that contains one covers part of the hole
+
         $parts = [];
         foreach ($polygons as $coords) {
             $holePoints = [];
@@ -16034,7 +16352,7 @@ final class SpatialQueries
         foreach ($this->spatialCandidates($dbname, $field, $boxes) as $record) {
             $geometry = $record[$field] ?? null;
             if (!isset($this->indexedCandidates[$record['key']]) && (!is_array($geometry) || !$this->geoJson->validateGeoJSON($geometry)['valid'])) {
-                continue; // a candidate of an R-tree has a valid geometry: checked when it was indexed
+                continue;
             }
             if ($this->geometryWithinParts($geometry, $parts)) {
                 $results[] = $record;
@@ -16043,11 +16361,11 @@ final class SpatialQueries
         return $results;
     }
 
-    /**
-     * Within a Polygon or MultiPolygon query (its parts): a single geometry must fit one part; every
-     * component of a multi-part geometry must fit some part. A component spanning two adjacent
-     * parts doesn't fit (the union of the parts isn't computed).
-     */
+
+
+
+
+
     private function geometryWithinParts(array $geometry, array $parts): bool
     {
         $type = $geometry['type'] ?? '';
@@ -16066,7 +16384,7 @@ final class SpatialQueries
                 return ['type' => 'Polygon', 'coordinates' => $p];
             }, $coords);
         } elseif ($type === 'GeometryCollection') {
-            // Members without a position don't count; a collection without any position is never within
+
             $components = array_values(array_filter($geometry['geometries'] ?? [], function ($g) {
                 return is_array($g) && $this->geometry->calculateMBR($g) !== null;
             }));
@@ -16090,10 +16408,10 @@ final class SpatialQueries
         return false;
     }
 
-    /**
-     * A point strictly inside a ring: the middle of the first span a horizontal line between the two
-     * lowest distinct y values has inside the ring. Null for a degenerate ring.
-     */
+
+
+
+
     private function pointInsideRing(array $ring): ?array
     {
         $ys = array_values(array_unique(array_map(function ($p) {
@@ -16117,13 +16435,13 @@ final class SpatialQueries
         return count($xs) >= 2 ? [($xs[0] + $xs[1]) / 2, $y] : null;
     }
 
-    /**
-     * Check if a single geometry (a Point, a LineString or a Polygon: geometryWithinParts() takes the others
-     * apart) lies entirely within a polygon. The polygon is closed (its boundary, also a hole's boundary,
-     * belongs to it, as in withinBBox). Every vertex is inside, no edge crosses a ring of the polygon, and every
-     * piece of an edge between polygon vertices on it is inside; a record polygon must also not contain a point
-     * inside one of the polygon's holes ($holePoints).
-     */
+
+
+
+
+
+
+
     private function geometryWithinPolygon(array $geometry, array $polygonCoords, array $holePoints): bool
     {
         $coords = $geometry['coordinates'] ?? [];
@@ -16138,10 +16456,10 @@ final class SpatialQueries
         return false;
     }
 
-    /**
-     * A polygon (record) within a polygon (query): all its rings within, and no point inside one of the
-     * query's holes inside it (a record around a hole has its whole boundary inside the query)
-     */
+
+
+
+
     private function polygonWithinPolygon(array $rings, array $polygonCoords, array $holePoints): bool
     {
         foreach ($rings as $ring) {
@@ -16157,9 +16475,9 @@ final class SpatialQueries
         return true;
     }
 
-    /**
-     * Point inside a polygon or on its boundary (holes excluded, their boundary included)
-     */
+
+
+
     private function pointInPolygonClosed(float $lon, float $lat, array $polygonCoords): bool
     {
         if (!$this->geoJson->pointOnRing($lon, $lat, $polygonCoords[0]) && !$this->geometry->pointInRing($lon, $lat, $polygonCoords[0])) {
@@ -16173,11 +16491,11 @@ final class SpatialQueries
         return true;
     }
 
-    /**
-     * A path within the closed polygon: every vertex inside, no segment properly crossing a ring, and
-     * every piece of a segment between polygon vertices lying on it inside (a segment can run along a
-     * boundary or through a hole between two of its vertices)
-     */
+
+
+
+
+
     private function pathWithinPolygon(array $points, array $polygonCoords): bool
     {
         foreach ($points as $point) {
@@ -16215,15 +16533,15 @@ final class SpatialQueries
                     }
                 }
             } elseif (!$this->pointInPolygonClosed(($a[0] + $b[0]) / 2, ($a[1] + $b[1]) / 2, $polygonCoords)) {
-                return false; // e.g. a chord between two boundary vertices across a concave notch
+                return false;
             }
         }
         return true;
     }
 
-    /**
-     * True when two segments cross at a single interior point (touching endpoints don't count)
-     */
+
+
+
     private function segmentsCrossProperly(array $p1, array $p2, array $p3, array $p4): bool
     {
         $d1 = $this->geometry->crossProductDirection($p3, $p4, $p1);
@@ -16233,7 +16551,7 @@ final class SpatialQueries
         return (($d1 > 0 && $d2 < 0) || ($d1 < 0 && $d2 > 0)) && (($d3 > 0 && $d4 < 0) || ($d3 < 0 && $d4 > 0));
     }
 
-    public const EARTH_HALF_CIRCUMFERENCE = 20040000.0; // meters: no two points are farther apart
+    public const EARTH_HALF_CIRCUMFERENCE = 20040000.0;
 }
 }
 namespace noneDB\Internal\Query {
@@ -16245,28 +16563,28 @@ use const NAN, PHP_INT_MIN;
 use function array_flip, array_is_list, array_key_exists, array_key_last, array_keys, array_merge, array_pop, array_shift, array_slice, count,
 implode, in_array, is_array, is_finite, is_float, is_int, is_string, preg_match, strlen, strncmp, strpos;
 
-/**
- * The operators of update(), modify(), upsert(), findOneAndUpdate() and bulkWrite() (docs/API.md "update
- * operators"). A spec maps each operator to its fields: set => [path => value], unset => [path, ...], ...
- * Fields are paths (Values::fieldValue()); "key" is never one.
- * @internal
- */
+
+
+
+
+
+
 final class UpdateOps
 {
-    /** The operators, in the order they apply to a record (setOnInsert: only to the record an upsert inserts) */
+
     public const OPERATORS = ['set', 'unset', 'rename', 'inc', 'mul', 'min', 'max', 'push', 'addToSet', 'pull', 'pop', 'setOnInsert'];
 
-    /**
-     * Why a spec can't be applied (the "error" of the call), or null. Checked before anything is read.
-     * $set is given the fields of a spec that is one "set" of top-level names (plainSet()), else null
-     */
+
+
+
+
     public static function check($ops, bool $upsert, &$set = null): ?string
     {
         $set = null;
         if (!is_array($ops) || $ops === []) {
             return 'Please check your update parameters';
         }
-        // The common call, one "set" of top-level fields: distinct keys of one array can't conflict
+
         $set = self::plainSet($ops);
         if ($set !== null) {
             return null;
@@ -16338,9 +16656,9 @@ final class UpdateOps
         return null;
     }
 
-    /**
-     * Two paths name the same value, or one lies inside the other ("a" and "a.b")
-     */
+
+
+
     private static function overlaps(string $a, string $b): bool
     {
         if ($a === $b) {
@@ -16352,10 +16670,10 @@ final class UpdateOps
         return strncmp($b, $a . '.', strlen($a) + 1) === 0;
     }
 
-    /**
-     * The operand of push/addToSet/pull as [values, slice]: a value or ['$each' => list] (push: + '$slice' => int;
-     * pull: ['$in' => list] instead); null when invalid
-     */
+
+
+
+
     private static function listOperand(string $op, $value): ?array
     {
         $dollar = false;
@@ -16387,10 +16705,10 @@ final class UpdateOps
         return [$list, $slice];
     }
 
-    /**
-     * The amount of decrement(): the negated number; NAN (refused by check()) for PHP_INT_MIN, which has no int
-     * negation; anything else as it is (check() refuses it)
-     */
+
+
+
+
     public static function negated($amount)
     {
         if (is_int($amount)) {
@@ -16399,10 +16717,10 @@ final class UpdateOps
         return is_float($amount) ? -$amount : $amount;
     }
 
-    /**
-     * The fields of a spec that is one "set" of top-level names other than "key" (the common call), or null: such a
-     * spec needs no walk through the operators, and a record takes it as array_replace() does
-     */
+
+
+
+
     public static function plainSet(array $ops): ?array
     {
         if (count($ops) !== 1 || !isset($ops['set']) || !is_array($ops['set'])) {
@@ -16416,14 +16734,14 @@ final class UpdateOps
         return $ops['set'];
     }
 
-    /**
-     * A record with the spec applied (setOnInsert left out); its "key", if any, stays its last member (as a record
-     * read back). $label names the record in messages ("record 5").
-     * @throws WriteRejected when an operator doesn't apply to the record's value
-     */
+
+
+
+
+
     public static function apply(array $record, array $ops, string $label): array
     {
-        // One operator (the common call): no need to walk the order of all of them
+
         foreach (count($ops) === 1 ? $ops : array_flip(self::OPERATORS) as $op => $unused) {
             if (!isset($ops[$op]) || $op === 'setOnInsert') {
                 continue;
@@ -16431,7 +16749,7 @@ final class UpdateOps
             if ($op === 'set') {
                 foreach ($ops['set'] as $path => $operand) {
                     if (array_key_exists($path, $record) || strpos((string)$path, '.') === false) {
-                        $record[$path] = $operand; // a top-level field (what write() does for it)
+                        $record[$path] = $operand;
                     } else {
                         $record = self::write($record, (string)$path, $operand, $label);
                     }
@@ -16514,10 +16832,10 @@ final class UpdateOps
         return $record;
     }
 
-    /**
-     * The new value of inc/mul
-     * @throws WriteRejected
-     */
+
+
+
+
     private static function arithmetic(string $op, bool $found, $current, $amount, string $path, string $label)
     {
         if (!$found) {
@@ -16536,10 +16854,10 @@ final class UpdateOps
         return $result;
     }
 
-    /**
-     * The value of a list operator's field: a list ([] included)
-     * @throws WriteRejected
-     */
+
+
+
+
     private static function listOf(string $op, $value, string $path, string $label): array
     {
         if (!is_array($value) || !array_is_list($value)) {
@@ -16548,11 +16866,11 @@ final class UpdateOps
         return $value;
     }
 
-    /**
-     * A record with a value written at a field: the top-level key when the record has it or the name isn't a path;
-     * else along the path, missing levels created as objects; a list takes only an index up to its length
-     * @throws WriteRejected when a level on the way is not an array, or a list without that index
-     */
+
+
+
+
+
     public static function write(array $record, string $path, $value, string $label): array
     {
         $segments = array_key_exists($path, $record) ? null : Values::pathSegments($path);
@@ -16584,10 +16902,10 @@ final class UpdateOps
         return $node;
     }
 
-    /**
-     * A record without a field: the top-level key when the record has it or the name isn't a path; else along the
-     * path (an element of a list becomes null, a list never gets a hole); a missing level: unchanged
-     */
+
+
+
+
     public static function remove(array $record, string $path): array
     {
         $segments = array_key_exists($path, $record) ? null : Values::pathSegments($path);
@@ -16618,12 +16936,12 @@ final class UpdateOps
         return $node;
     }
 
-    /**
-     * The record an upsert inserts when nothing matched: the equality fields of the filters (plain values and $eq,
-     * those of $and too; $or and $nor are left out), then setOnInsert, then the other operators
-     * @param array[] $filters The filters (the query builder: its where() groups)
-     * @throws WriteRejected
-     */
+
+
+
+
+
+
     public static function upsertRecord(array $filters, array $ops): array
     {
         $record = [];
@@ -16661,9 +16979,9 @@ final class UpdateOps
         return $record;
     }
 
-    /**
-     * True when a filter names "key" (at its top level or in $and): an upsert can't choose a record's key
-     */
+
+
+
     public static function filterNamesKey(array $filter): bool
     {
         foreach ($filter as $field => $value) {
@@ -16686,14 +17004,14 @@ namespace noneDB\Internal\Query {
 
 use function array_key_exists, end, reset;
 
-/**
- * @internal
- */
+
+
+
 final class Utility
 {
-    /** @var \noneDB\Internal\Core\Kernel */
+
     private $k;
-    /** @var \noneDB\Internal\Cache\Runtime */
+
     private $rt;
 
     private $fieldIndexEnabled;
@@ -16713,26 +17031,26 @@ final class Utility
         unset($this->cache, $this->fieldIndex, $this->findFilter, $this->layout, $this->locks, $this->planner, $this->records, $this->segments);
     }
 
-    /**
-     * Bind what this service uses: the instance's values and the process-wide ones by reference, the
-     * other services by handle (Kernel calls it once every service exists)
-     */
+
+
+
+
     public function bind(): void
     {
         $this->fieldIndexEnabled = &$this->k->fieldIndexEnabled;
     }
 
-    /**
-     * A handle to another service, bound on first use
-     */
+
+
+
     public function __get(string $name)
     {
         return $this->$name = $this->k->$name;
     }
 
-    /**
-     * Drop the handles to the kernel and the other services (the instance is gone)
-     */
+
+
+
     public function unbind(): void
     {
         $this->cache = null;
@@ -16747,16 +17065,16 @@ final class Utility
         $this->rt = null;
     }
 
-    // ==========================================
-    // UTILITY METHODS
-    // ==========================================
 
-    /**
-     * Get first matching record
-     * @param string $dbname
-     * @param mixed $filter
-     * @return array|null
-     */
+
+
+
+
+
+
+
+
+
     public function first($dbname, $filter = 0)
     {
         $dbname = $this->layout->normalizeDbName($dbname);
@@ -16775,12 +17093,12 @@ final class Utility
         return $first;
     }
 
-    /**
-     * Get last matching record
-     * @param string $dbname
-     * @param mixed $filter
-     * @return array|null
-     */
+
+
+
+
+
+
     public function last($dbname, $filter = 0)
     {
         $dbname = $this->layout->normalizeDbName($dbname);
@@ -16798,12 +17116,12 @@ final class Utility
         return $last;
     }
 
-    /**
-     * Check if records exist matching filter
-     * @param string $dbname
-     * @param mixed $filter
-     * @return bool
-     */
+
+
+
+
+
+
     public function exists($dbname, $filter)
     {
         $dbname = $this->layout->normalizeDbName($dbname);
@@ -16822,15 +17140,15 @@ final class Utility
         return $found;
     }
 
-    /**
-     * Range query (min <= value <= max)
-     * @param string $dbname
-     * @param string $field
-     * @param mixed $min
-     * @param mixed $max
-     * @param mixed $filter Additional filter
-     * @return array|false
-     */
+
+
+
+
+
+
+
+
+
     public function between($dbname, $field, $min, $max, $filter = 0)
     {
         $dbname = $this->layout->normalizeDbName($dbname);
@@ -16841,15 +17159,15 @@ final class Utility
 
     private function betweenUnlocked($dbname, $field, $min, $max, $filter = 0)
     {
-        // Same comparison as query()->between(): numbers (and numeric strings) numerically, strings
-        // lexically; null, booleans, arrays and number-vs-text are never in range
+
+
         $result = [];
         $collect = function (array $records) use ($field, $min, $max, &$result) {
             foreach ($records as $record) {
                 if (array_key_exists($field, $record)) {
                     $value = $record[$field];
                 } else {
-                    $value = Values::fieldValue($record, $field, $has); // a path
+                    $value = Values::fieldValue($record, $field, $has);
                     if (!$has) {
                         continue;
                     }
@@ -16861,7 +17179,7 @@ final class Utility
                 }
             }
         };
-        // An indexed field: only the records whose value the field index puts in range are read
+
         if (!$this->eachRangeCandidate($dbname, $field, ['$gte' => $min, '$lte' => $max], $filter, $collect)
             && !$this->planner->eachMatch($dbname, $filter, $collect, true)) {
             return false;
@@ -16869,13 +17187,13 @@ final class Utility
         return $result;
     }
 
-    /**
-     * Visit the records matching a filter parameter whose field value may satisfy the range conditions, read
-     * through the field index of every segment (a superset: the visitor checks the range), in key order, one
-     * segment at a time: $visit([key => record]) gets a segment's (never none). False when it can't: no index
-     * of the field, a key filter decides, an invalid filter or no database (the caller scans).
-     * @return bool
-     */
+
+
+
+
+
+
+
     private function eachRangeCandidate($dbname, $field, array $conditions, $filter, callable $visit)
     {
         $filters = $this->findFilter->normalizeFilter($filter);
@@ -16884,7 +17202,7 @@ final class Utility
             return false;
         }
         $compiled = $filters === [] ? null : Matcher::compileFacade($filters);
-        $done = false; // a segment was read: the cache may drop what it loaded before the next one (not after the last)
+        $done = false;
         foreach ($this->segments->listSegments($dbname) as $segment) {
             if ($done) {
                 $this->cache->evictBetweenSegments();
@@ -16920,35 +17238,35 @@ preg_match, preg_quote, spl_object_id, str_replace, strcmp, strlen, strncmp, str
 
 use const MB_CASE_FOLD, PREG_BAD_UTF8_ERROR, PREG_BAD_UTF8_OFFSET_ERROR, PREG_NO_ERROR;
 
-/**
- * @internal
- */
+
+
+
 final class Values
 {
-    /** The type names of $type and of a schema's type */
+
     public const TYPES = ['string', 'int', 'float', 'number', 'bool', 'null', 'array', 'object'];
 
-    /**
-     * Bind what this service uses: the instance's values and the process-wide ones by reference, the
-     * other services by handle (Kernel calls it once every service exists)
-     */
+
+
+
+
     public function bind(): void
     {
     }
 
-    /**
-     * Drop the handles to the kernel and the other services (the instance is gone)
-     */
+
+
+
     public function unbind(): void
     {
     }
 
 
-    /**
-     * The segments of a field name read as a path: a name with "." and no empty segment ("a.b.c"); null for a
-     * name of its own ("city", "a..b", ".a")
-     * @return string[]|null
-     */
+
+
+
+
+
     public static function pathSegments($field)
     {
         $field = (string)$field;
@@ -16964,13 +17282,13 @@ final class Values
         return $segments;
     }
 
-    /**
-     * The value of a field in a record (QUERY.md "Field paths"): its top-level key when the record has it, else
-     * the path of its segments (pathSegments()) through nested arrays; a digit segment indexes a list. No array is
-     * traversed implicitly.
-     * @param bool|null $found Set to whether the field is there (a null value is there)
-     * @return mixed null when not found
-     */
+
+
+
+
+
+
+
     public static function fieldValue(array $record, $field, &$found = null)
     {
         if (array_key_exists($field, $record)) {
@@ -16994,9 +17312,9 @@ final class Values
         return $value;
     }
 
-    /**
-     * A value of one of the type names (TYPES): array a list ([] included), object any other array ([] included)
-     */
+
+
+
     public static function hasType($value, array $types): bool
     {
         foreach ($types as $type) {
@@ -17015,7 +17333,7 @@ final class Values
                     break;
                 case 'array': $ok = is_array($value) && array_is_list($value);
                     break;
-                default: $ok = is_array($value) && ($value === [] || !array_is_list($value)); // object
+                default: $ok = is_array($value) && ($value === [] || !array_is_list($value));
             }
             if ($ok) {
                 return true;
@@ -17024,20 +17342,20 @@ final class Values
         return false;
     }
 
-    /**
-     * valueKey() for the query builder
-     * @return \Closure
-     */
+
+
+
+
     public function valueKeyFunction()
     {
         return \Closure::fromCallable([self::class, 'valueKey']);
     }
 
-    /**
-     * Add the records' values of a field to the distinct values seen so far (null excluded), in first-seen
-     * order, same identity as in_array($value, $values, true), in linear time ($seen: a hash set of their
-     * valueKey()s): distinct() batch by batch, the records never held together
-     */
+
+
+
+
+
     public static function collectUnique(array $records, $field, array &$seen, array &$values)
     {
         foreach ($records as $record) {
@@ -17052,11 +17370,11 @@ final class Values
         }
     }
 
-    /**
-     * A string that is equal for two values exactly when they are identical (===): typed, -0.0 is 0.0,
-     * arrays by their typed keys and values in order (lengths make the encoding unambiguous).
-     * Floats by their bits, so neither precision nor locale settings matter.
-     */
+
+
+
+
+
     public static function valueKey($v)
     {
         if ($v === null) {
@@ -17072,8 +17390,8 @@ final class Values
             return 'i' . $v;
         }
         if (is_float($v)) {
-            // -0.0 is 0.0: by a comparison, never by "+ 0.0" (the optimizer of opcache takes that sum of a float
-            // for the float itself, and the two zeros were two values in every process that has opcache on)
+
+
             return 'd' . bin2hex(pack('E', $v == 0 ? 0.0 : $v));
         }
         if (is_string($v)) {
@@ -17088,25 +17406,25 @@ final class Values
             }
             return $key;
         }
-        return is_object($v) ? 'o' . spl_object_id($v) : 'r' . (int)$v; // identical only to itself
+        return is_object($v) ? 'o' . spl_object_id($v) : 'r' . (int)$v;
     }
 
-    /**
-     * Total order used by sort(), min() and max() (and the query builder): missing/null < booleans <
-     * numbers < numeric strings (by their number) < other strings (byte order) < arrays.
-     * @return int
-     */
+
+
+
+
+
     public static function compareSortValues($a, $b)
     {
         return self::sortKey($a) <=> self::sortKey($b);
     }
 
-    /**
-     * Sort key of a value: [kind, comparable value]. Two keys compare with <=> in the order above
-     * (kind first, then the value; arrays by their JSON), so sorts compute each key once instead of
-     * classifying both values in every comparison.
-     * @return array
-     */
+
+
+
+
+
+
     public static function sortKey($v)
     {
         if ($v === null) {
@@ -17119,41 +17437,41 @@ final class Values
             return [2, $v];
         }
         if (is_string($v)) {
-            // Numeric strings (is_numeric()) never meet other strings, so <=> never mixes numeric and byte
-            // comparison (mixed, "9" < "10" < "1a" < "9" would be a cycle).
+
+
             return is_numeric($v) ? [3, $v + 0] : [4, $v];
         }
         return [5, (string)json_encode($v)];
     }
 
-    /**
-     * sortKey() for the query builder
-     * @return \Closure
-     */
+
+
+
+
     public function sortKeyFunction()
     {
         return \Closure::fromCallable([self::class, 'sortKey']);
     }
-    /**
-     * True when mbstring can be used for Unicode case folding (like(), search())
-     * @internal used by noneDBQuery; not part of the public API
-     */
+
+
+
+
     public static function hasMbstring(): bool
     {
         return function_exists('mb_convert_case');
     }
-    /**
-     * Compare two values for ordering operators ($gt, between, ...).
-     * Numbers (and numeric strings) compare numerically, other strings lexically; anything else
-     * (null, booleans, arrays, number vs. non-numeric string) is not comparable.
-     * @return int|null
-     */
+
+
+
+
+
+
     public static function compareValues($a, $b): ?int
     {
         if ($a === null || $b === null || is_bool($a) || is_bool($b) || is_array($a) || is_array($b) || is_object($a) || is_object($b)) {
             return null;
         }
-        // NAN compares as greater than everything with <=> ($gt NAN matched every number)
+
         if ((is_float($a) && is_nan($a)) || (is_float($b) && is_nan($b))) {
             return null;
         }
@@ -17167,11 +17485,11 @@ final class Values
         }
         return null;
     }
-    /**
-     * The number of an int, float or numeric string (is_numeric(): leading and trailing whitespace
-     * allowed), else null. The sort order and range indexes use the same rule.
-     * @return int|float|null
-     */
+
+
+
+
+
     public static function numberOf($value)
     {
         if (is_int($value) || is_float($value)) {
@@ -17182,16 +17500,16 @@ final class Values
         }
         return null;
     }
-    /**
-     * Run preg_match, turning compile errors and backtrack-limit failures into exceptions
-     */
+
+
+
     public static function regexMatch(string $regex, string $subject): bool
     {
         $result = @preg_match($regex, $subject);
         if ($result === false) {
             $error = preg_last_error();
             if ($error === PREG_BAD_UTF8_ERROR || $error === PREG_BAD_UTF8_OFFSET_ERROR) {
-                return false; // subject isn't UTF-8: can't match a UTF-8 pattern
+                return false;
             }
             if ($error === PREG_NO_ERROR) {
                 throw new \InvalidArgumentException('noneDB: invalid regular expression');
@@ -17200,20 +17518,20 @@ final class Values
         }
         return $result === 1;
     }
-    /**
-     * Case folding for matching (Unicode full folding: "ß" and "ẞ" are "ss", "ſ" is "s", "ς" is "σ").
-     * "İ" folds to "i" + combining dot (U+0307); the dot is dropped so "İzmir", "IZMIR" and "izmir" all
-     * match each other. Language independent: "I" and "ı" don't match.
-     */
+
+
+
+
+
     public static function foldCase(string $s): string
     {
         return str_replace("\u{0307}", '', mb_convert_case($s, MB_CASE_FOLD, 'UTF-8'));
     }
-    /**
-     * Compile a like() pattern: a leading "^" anchors the start, a trailing "$" the end, everything else
-     * is literal and case-insensitive.
-     * @return array
-     */
+
+
+
+
+
     public static function compileLike(string $pattern): array
     {
         $start = $pattern !== '' && $pattern[0] === '^';
@@ -17222,16 +17540,16 @@ final class Values
         $utf8 = preg_match('//u', $body) === 1;
         return [
             'start' => $start, 'end' => $end,
-            // Folded body for UTF-8 subjects (null: no mbstring, or the pattern isn't UTF-8)
+
             'folded' => $utf8 && self::hasMbstring() ? self::foldCase($body) : null,
-            // Otherwise a regex (PCRE /iu: simple case folding)
-            // ("D": the end anchor is the end of the value, not also before a final newline)
+
+
             'regex' => '~' . ($start ? '^' : '') . preg_quote($body, '~') . ($end ? '$' : '') . '~D' . ($utf8 ? 'iu' : 'i'),
         ];
     }
-    /**
-     * Match a compiled like() pattern
-     */
+
+
+
     public static function likeMatch(array $like, string $subject): bool
     {
         if ($like['folded'] === null || preg_match('//u', $subject) !== 1) {
@@ -17258,14 +17576,14 @@ use function array_filter, array_keys, array_map, array_merge, array_values, bas
 fflush, file_exists, filesize, fopen, fread, fseek, fwrite, hash_file, hash_final, hash_init, hash_update,
 in_array, is_dir, is_file, is_int, min, random_bytes, rename, rtrim, strlen, strpos, substr, unlink;
 
-/**
- * @internal
- */
+
+
+
 final class Recovery
 {
-    /** @var \noneDB\Internal\Core\Kernel */
+
     private $k;
-    /** @var \noneDB\Internal\Cache\Runtime */
+
     private $rt;
 
     private $durable;
@@ -17289,10 +17607,10 @@ final class Recovery
         unset($this->cache, $this->checkpoints, $this->io, $this->layout, $this->locks, $this->recoveryLog, $this->secondary, $this->segments, $this->shardMeta, $this->sync);
     }
 
-    /**
-     * Bind what this service uses: the instance's values and the process-wide ones by reference, the
-     * other services by handle (Kernel calls it once every service exists)
-     */
+
+
+
+
     public function bind(): void
     {
         $this->durable = &$this->k->durable;
@@ -17300,17 +17618,17 @@ final class Recovery
         $this->noWrites = &$this->rt->noWrites;
     }
 
-    /**
-     * A handle to another service, bound on first use
-     */
+
+
+
     public function __get(string $name)
     {
         return $this->$name = $this->k->$name;
     }
 
-    /**
-     * Drop the handles to the kernel and the other services (the instance is gone)
-     */
+
+
+
     public function unbind(): void
     {
         $this->cache = null;
@@ -17329,11 +17647,11 @@ final class Recovery
 
 
 
-    /**
-     * Recovery of a database a writer left half-updated (journal j/J; caller holds the exclusive lock):
-     * key indexes are checked against the data (field and spatial indexes follow by themselves), temp
-     * files of interrupted atomic writes are removed and the shard counters recounted from the data
-     */
+
+
+
+
+
     public function recoverPendingIndexes($dbname, $path)
     {
         $pending = $this->lockRegistry[$path]['flags']['j'] ?? [];
@@ -17344,7 +17662,7 @@ final class Recovery
         $segments = array_values(array_filter($segments, function ($shardId) use ($known) {
             return in_array($shardId, $known, true);
         }));
-        $covered = []; // segment => the bytes of its complete lines
+        $covered = [];
         foreach ($segments as $shardId) {
             $index = $this->checkpoints->readJsonlIndex($dbname, $shardId);
             $covered[\noneDB\Internal\Storage\Layout::segmentName($shardId)] = $index === null ? 0 : (int)$index['s'];
@@ -17355,23 +17673,23 @@ final class Recovery
             $this->removeUnprovenFiles($dbname, $this->layout->genDir($dbname), $covered);
         }
         if ($this->segments->isSharded($dbname)) {
-            // A write may have died between its data and its counters
+
             $this->shardMeta->recountMeta($dbname);
         }
         unset($this->lockRegistry[$path]['flags']['j']);
         $this->locks->saveLockState($path);
     }
 
-    /**
-     * A full recovery: nothing is known of what the writer left (a rollback that could not finish, a lost state
-     * record). The derived files nothing bears out go, and are made again from the data (STORAGE_FORMAT.md §7.3):
-     *  - the global indexes: one is used on the word of the lock epoch it was written under (§6.5);
-     *  - a segment's checkpoint or index that covers more bytes than the segment has: its lines were cut, and bytes
-     *    written there later could make it fit again.
-     * While one of them can't be removed the database stays unrecovered.
-     * @param array $covered segment name => the bytes of its complete lines
-     * @throws \RuntimeException
-     */
+
+
+
+
+
+
+
+
+
+
     private function removeUnprovenFiles($dbname, $gen, array $covered)
     {
         $unproven = array_merge(
@@ -17395,12 +17713,12 @@ final class Recovery
         }
     }
 
-    /**
-     * Remove bytes [$from, $to) at the end of a data or buffer file, keeping them in a quarantine file
-     * first (exclusive lock). Fails closed: if the bytes can't be stored and verified, nothing is cut
-     * and the write that needed the cut is refused.
-     * @throws \RuntimeException
-     */
+
+
+
+
+
+
     public function quarantineAndCut($dbname, $shardId, $path, $from, $to, $action = 'cut-tail')
     {
         $quarantine = $this->quarantineBytes($dbname, $shardId, $path, $from, $to);
@@ -17412,13 +17730,13 @@ final class Recovery
         return $quarantine;
     }
 
-    /**
-     * Copy bytes [$from, $to) of a file into recovery/q.{segment}.{offset}.{length}.{sha256}.bin
-     * (segment: main, s{N}, or buffer for a buffer file: $shardId 'b')
-     * and verify the copy. An existing file with the same name is reused only if its bytes match.
-     * @return array ['id' => string, 'file' => string, 'durable' => true|false|'unknown']
-     * @throws \RuntimeException
-     */
+
+
+
+
+
+
+
     public function quarantineBytes($dbname, $shardId, $path, $from, $to)
     {
         $length = $to - $from;
@@ -17455,7 +17773,7 @@ final class Recovery
                 $left -= strlen($chunk);
             }
             $sha = hash_final($hash);
-            // Synced in both modes (DURABILITY.md §3): required in durable mode, else reported in the log
+
             $fileSynced = fflush($out) ? $this->sync->syncHandle($out, $tmp) : false;
             fclose($out);
             $out = null;
@@ -17471,14 +17789,14 @@ final class Recovery
             $target = $dir . $name;
             clearstatcache(true, $target);
             if (file_exists($target)) {
-                @unlink($tmp); // the same event again (e.g. the cut didn't happen last time): keep the first copy
+                @unlink($tmp);
                 $fileSynced = null;
             } elseif (!@rename($tmp, $target)) {
                 throw new \RuntimeException("noneDB: could not publish a quarantine file for database '{$dbname}'");
             }
             $dirSynced = $this->sync->syncDirectory(rtrim($dir, '/'));
             if ($this->durable) {
-                // The copy must be durable before the source bytes are cut
+
                 $this->sync->noteRequired('dir', $dirSynced === true);
                 if ($dirSynced !== true) {
                     throw $this->sync->failure('dir', $dir, false);
@@ -17506,11 +17824,11 @@ final class Recovery
         }
     }
 
-    /**
-     * Remove every temp file of a database (STORAGE_FORMAT.md §2): what a writer that died inside an atomic
-     * replacement left in its directories. The recovery of a journal flag does it, and the undo of a pending
-     * transaction (caller holds the exclusive lock).
-     */
+
+
+
+
+
     public function removeStaleTemps($dbname)
     {
         $home = $this->layout->dbHome($dbname);
@@ -17520,10 +17838,10 @@ final class Recovery
         }
     }
 
-    /**
-     * Delete temp files ("*.tmp" + 8 hex digits) starting with $prefix: what a writer that died left
-     * behind. Exclusive lock only: no other writer can be in the middle of an atomic write.
-     */
+
+
+
+
     public function removeStaleTemp($prefix)
     {
         if ($this->noWrites > 0) {
@@ -17542,14 +17860,14 @@ fopen, is_array, is_dir, json_decode, json_encode, max, strpos, substr, time;
 
 use const LOCK_EX;
 
-/**
- * @internal
- */
+
+
+
 final class RecoveryLog
 {
-    /** @var \noneDB\Internal\Core\Kernel */
+
     private $k;
-    /** @var \noneDB\Internal\Cache\Runtime */
+
     private $rt;
 
     private $lockRegistry;
@@ -17567,10 +17885,10 @@ final class RecoveryLog
         unset($this->io, $this->layout, $this->locks);
     }
 
-    /**
-     * Bind what this service uses: the instance's values and the process-wide ones by reference, the
-     * other services by handle (Kernel calls it once every service exists)
-     */
+
+
+
+
     public function bind(): void
     {
         $this->lockRegistry = &$this->rt->lockRegistry;
@@ -17579,17 +17897,17 @@ final class RecoveryLog
         $this->pendingRecoveryEvents = &$this->rt->pendingRecoveryEvents;
     }
 
-    /**
-     * A handle to another service, bound on first use
-     */
+
+
+
     public function __get(string $name)
     {
         return $this->$name = $this->k->$name;
     }
 
-    /**
-     * Drop the handles to the kernel and the other services (the instance is gone)
-     */
+
+
+
     public function unbind(): void
     {
         $this->io = null;
@@ -17605,10 +17923,10 @@ final class RecoveryLog
         return $this->layout->dbHome($dbname) . 'recovery/log.jsonl';
     }
 
-    /**
-     * Append an entry to the database's recovery log (caller holds the exclusive lock). Best effort: a
-     * failure to log never fails the operation. Past 1 MiB the log moves to log.1.jsonl (replacing it).
-     */
+
+
+
+
     public function logRecoveryEvent($dbname, array $event, $dedupId = null)
     {
         try {
@@ -17617,9 +17935,9 @@ final class RecoveryLog
                 $id = '"id":' . json_encode($dedupId);
                 foreach ([substr($path, 0, -6) . '.1.jsonl', $path] as $file) {
                     $content = @file_get_contents($file);
-                    // the id is followed by the next member or ends the entry
+
                     if ($content !== false && (strpos($content, $id . ',') !== false || strpos($content, $id . '}') !== false)) {
-                        return; // already logged
+                        return;
                     }
                 }
             }
@@ -17639,10 +17957,10 @@ final class RecoveryLog
         }
     }
 
-    /**
-     * A recovery decision: logged at once under the exclusive lock, else kept in memory and logged by the
-     * next exclusive session of this process (readers never write); getRecoveryLog() shows both
-     */
+
+
+
+
     public function reportRecoveryEvent($dbname, array $event)
     {
         $lock = $this->locks->getLockPath($dbname);
@@ -17677,7 +17995,7 @@ final class RecoveryLog
     {
         $dbname = $this->layout->normalizeDbName($dbname);
         $read = function () use ($dbname, $limit) {
-            // What readers of this process found and no write session logged yet: "persisted" => false
+
             $pending = [];
             foreach ($this->pendingRecoveryEvents[$this->locks->getLockPath($dbname)] ?? [] as $event) {
                 $pending[] = $event + ['persisted' => false];
@@ -17691,16 +18009,16 @@ final class RecoveryLog
 }
 namespace noneDB\Internal\Recovery {
 
-use function basename, clearstatcache, dirname, fclose, file_exists, fopen, fread, fseek, fstat, ftruncate, strlen, strncmp, strpos, substr;
+use function array_keys, basename, clearstatcache, dirname, fclose, file_exists, fopen, fread, fseek, fstat, ftruncate, strlen, strncmp, strpos, substr;
 
-/**
- * @internal
- */
+
+
+
 final class RollbackScope
 {
-    /** @var \noneDB\Internal\Core\Kernel */
+
     private $k;
-    /** @var \noneDB\Internal\Cache\Runtime */
+
     private $rt;
 
     private $durable;
@@ -17725,10 +18043,10 @@ final class RollbackScope
         unset($this->cache, $this->io, $this->locks, $this->recovery, $this->recoveryLog, $this->segments, $this->shardMeta, $this->sync, $this->txnJournal);
     }
 
-    /**
-     * Bind what this service uses: the instance's values and the process-wide ones by reference, the
-     * other services by handle (Kernel calls it once every service exists)
-     */
+
+
+
+
     public function bind(): void
     {
         $this->durable = &$this->k->durable;
@@ -17738,17 +18056,17 @@ final class RollbackScope
         $this->pendingRecoveryEvents = &$this->rt->pendingRecoveryEvents;
     }
 
-    /**
-     * A handle to another service, bound on first use
-     */
+
+
+
     public function __get(string $name)
     {
         return $this->$name = $this->k->$name;
     }
 
-    /**
-     * Drop the handles to the kernel and the other services (the instance is gone)
-     */
+
+
+
     public function unbind(): void
     {
         $this->cache = null;
@@ -17765,18 +18083,18 @@ final class RollbackScope
     }
 
 
-    /**
-     * Run the outermost exclusive call of a database inside a rollback scope (see above), then the jobs
-     * deferred until its commit, each in a scope of its own. The call is one write operation: how it ended
-     * goes to the durability report (docs/DURABILITY.md §2): committed when $fn returned (every required
-     * sync succeeded, or it would have thrown), unknown for OUTCOME_UNKNOWN, rolled back otherwise.
-     * @param string $op Name of the operation; null for a deferred job (not an operation of its own)
-     */
+
+
+
+
+
+
+
     public function runWriteScope($dbname, $path, callable $fn, $op = 'write')
     {
         if ($op !== null) {
             if (!empty($this->pendingRecoveryEvents[$path]) && $this->noWrites === 0) {
-                // What readers of this process found (they don't write): logged once, deduplicated by id
+
                 $events = $this->pendingRecoveryEvents[$path];
                 unset($this->pendingRecoveryEvents[$path]);
                 foreach ($events as $id => $event) {
@@ -17785,30 +18103,30 @@ final class RollbackScope
             }
             $this->lockRegistry[$path]['wrote'] = false;
             if ($this->durable) {
-                $this->lockRegistry[$path]['syncs'] = []; // the syncs durable mode requires (Sync::noteRequired)
+                $this->lockRegistry[$path]['syncs'] = [];
             }
         }
         $this->lockRegistry[$path]['scope'] = ['marks' => [], 'deferred' => [], 'after' => [], 'independent' => false, 'derived' => [], 'counters' => null];
         if ($op === 'bulkWrite' || $op === 'transaction') {
-            // Journaled (TxnJournal): its appends are committed by one write of the state record, and a process
-            // that dies before that write leaves a database its next session puts back. A database of a
-            // transaction journals under the transaction's id, which names the marker that commits several.
+
+
+
             $this->lockRegistry[$path]['scope']['journal'] = $op === 'bulkWrite' ? true : $this->txn['id'];
         }
         try {
             $result = $fn();
             if (isset($this->lockRegistry[$path]['scope']['journal']['id'])) {
                 if ($this->txn === null || $this->txn['state'] === 'open') {
-                    $this->txnJournal->commit($dbname, $path); // the commit point (a failure before it is undone below)
+                    $this->txnJournal->commit($dbname, $path);
                     if ($this->txn !== null) {
-                        $this->txn['state'] = 'committed'; // the one database the transaction wrote to
+                        $this->txn['state'] = 'committed';
                     }
                 } elseif ($this->txnJournal->finish($dbname, $path)) {
-                    $this->txn['ended'][$path] = true; // committed by the marker before: this was cleanup
+                    $this->txn['ended'][$path] = true;
                 } else {
-                    // ... which failed: the database is pending until its next session completes it by the marker.
-                    // Nothing more is written to it here: its state record must stay what that session can read
-                    // (no job that follows the write, no checkpoint, no flag taken away at the end of the session)
+
+
+
                     $this->lockRegistry[$path]['scope']['deferred'] = [];
                     $this->lockRegistry[$path]['scope']['after'] = [];
                     $this->lockRegistry[$path]['rolledBack'] = true;
@@ -17816,7 +18134,7 @@ final class RollbackScope
             }
         } catch (\Throwable $e) {
             try {
-                $this->rollbackScope($dbname, $path, $e); // rethrows
+                $this->rollbackScope($dbname, $path, $e);
             } catch (\Throwable $thrown) {
                 if ($op !== null) {
                     $this->finishOperation($dbname, $path, $op, $thrown);
@@ -17824,7 +18142,7 @@ final class RollbackScope
                 throw $thrown;
             }
         }
-        // The jobs deferred until the commit, then those that run after them (deferAfterCommit())
+
         $deferred = $this->lockRegistry[$path]['scope']['deferred'] + $this->lockRegistry[$path]['scope']['after'];
         $this->lockRegistry[$path]['scope'] = null;
         if ($op !== null) {
@@ -17836,22 +18154,22 @@ final class RollbackScope
                     return $this->runIndependent($dbname, $job, $work);
                 }, null);
             } catch (\Throwable $e) {
-                // The operation itself is committed; the job runs again on a later operation
+
                 $this->recoveryLog->logRecoveryEvent($dbname, ['action' => 'deferred-failed', 'job' => $job, 'error' => $e->getMessage()]);
                 break;
             }
-            $this->cache->evictBetweenSegments(); // a job works on one segment (compaction of a large write's segments)
+            $this->cache->evictBetweenSegments();
         }
         return $result;
     }
 
-    /**
-     * The outcome of a write operation for getDurability(); an operation that wrote nothing has none
-     */
+
+
+
     private function finishOperation($dbname, $path, $op, ?\Throwable $e)
     {
         if ($op === 'transaction') {
-            // One operation of all its databases: the coordinator reports it (Core\Transaction::report())
+
             foreach ($this->lockRegistry[$path]['syncs'] ?? [] as $kind => $ok) {
                 $this->txn['syncs'][$kind] = ($this->txn['syncs'][$kind] ?? true) && $ok;
             }
@@ -17869,36 +18187,37 @@ final class RollbackScope
         if ($e === null) {
             $this->sync->finishOperation($op, $dbname, $syncs, 'committed');
         } else {
-            // A journaled write whose undo could not finish is rolled back all the same: its journal is still open,
-            // and the next session finishes the undo (DURABILITY.md §2)
+
+
             $more = empty($this->lockRegistry[$path]['pendingRecovery']) ? [] : ['pendingRecovery' => true];
             $this->sync->finishOperation($op, $dbname, $syncs, $e->getCode() === \noneDB::OUTCOME_UNKNOWN ? 'unknown' : 'rolled_back', $e->getMessage(), $more);
         }
     }
 
-    /**
-     * Undo the appends of a failed scope and rethrow; OUTCOME_UNKNOWN when a file can't be cut back
-     * (in durable mode: or its cut can't be synced), with the journal "J" so the next session recovers
-     */
+
+
+
+
     private function rollbackScope($dbname, $path, \Throwable $e)
     {
         if (isset($this->lockRegistry[$path]['scope']['journal']['id'])) {
-            $this->rollbackJournaled($dbname, $path, $e); // rethrows
+            $this->rollbackJournaled($dbname, $path, $e);
         }
         $marks = $this->lockRegistry[$path]['scope']['marks'];
         $derived = $this->lockRegistry[$path]['scope']['derived'];
         $deletedBefore = $this->lockRegistry[$path]['scope']['counters'];
+        $ran = isset($this->lockRegistry[$path]['scope']['ran']);
         $this->lockRegistry[$path]['scope'] = null;
-        // A write that ends before it wrote anything (an append notes its write first): nothing to undo, and the caches
-        // are as the files are, whatever ended it (the data or the rules refused it, the rules can't be read, a
-        // transaction named the database and did not write it): the session ends as a refusal does, caches kept.
+
+
+
         $refused = !$this->lockRegistry[$path]['wrote'];
         $this->lockRegistry[$path][$refused ? 'refused' : 'rolledBack'] = true;
         $failed = [];
-        // What was derived from the appends while they were there (noteDerivedFile()) describes lines that are about
-        // to go: removed, and made again from the data at its next use. Before the first cut: a process that dies in
-        // between must not leave a file that describes lines which are gone (bytes written there later could make
-        // it fit again); what it leaves in the data is what a process killed inside the write leaves.
+
+
+
+
         foreach ($derived as $file => $unused) {
             try {
                 clearstatcache(true, $file);
@@ -17918,12 +18237,20 @@ final class RollbackScope
                 $failed[] = $file;
             }
         }
+
+
+
+
+        $written = !$ran && empty($failed) && $e->getCode() !== \noneDB::OUTCOME_UNKNOWN ? $this->cache->segmentsOf($dbname, array_keys($marks)) : null;
         if (!$refused) {
-            $this->cache->invalidateDbCaches($dbname); // they may hold what was cut back
+            $this->cache->invalidateWrittenSegments($dbname, $written);
+            if ($written !== null) {
+                $this->lockRegistry[$path]['undone'] = true;
+            }
         }
         if (!empty($failed) || ($e->getCode() === \noneDB::OUTCOME_UNKNOWN && $this->lockRegistry[$path]['wrote'])) {
-            // What is on disk is uncertain: the next session recovers the whole database ("J"). (Not a database
-            // that wrote nothing: the unknown outcome of a transaction is that of the databases it wrote to.)
+
+
             $this->lockRegistry[$path]['flags']['j']['*'] = true;
             try {
                 $this->locks->saveLockState($path);
@@ -17935,40 +18262,40 @@ final class RollbackScope
         }
         if (!empty($marks) && $this->segments->isSharded($dbname)) {
             try {
-                $this->shardMeta->recountMeta($dbname, $deletedBefore); // keys reserved by the failed write stay unused
+                $this->shardMeta->recountMeta($dbname, $deletedBefore, $written);
                 if ($e instanceof \noneDB\Internal\Core\WriteRejected) {
-                    // A refusal is an answer, not a failure: all it wrote is cut and counted again, so the shards
-                    // it had noted are left to no recovery (a write that failed leaves them: the next session looks)
+
+
                     $this->locks->closePendingIndexes($path);
                 }
             } catch (\Throwable $ignored) {
-                // the journal entry stays, recovery recounts
+
             }
         }
         throw $e;
     }
 
-    /**
-     * Undo a journaled write whose journal is open (STORAGE_FORMAT.md §7.4 "Undo in the process") and rethrow:
-     * the derived files removed, every file cut back, the counters put back, then the state record without "m" and
-     * a header of spaces. A step that fails leaves the journal open: the database is pending, the next session of
-     * any process finishes the undo, and nothing of the write is ever seen (reported with `pendingRecovery`).
-     */
+
+
+
+
+
+
     private function rollbackJournaled($dbname, $path, \Throwable $e)
     {
         $scope = $this->lockRegistry[$path]['scope'];
         if ($this->txn !== null && $this->txn['state'] !== 'open') {
-            // The marker of the transaction exists, and what came after it failed: the mark and the header stay, and
-            // the next session of this database completes it by the marker (or, had a power loss taken the marker,
-            // undoes it with the others)
+
+
+
             $this->lockRegistry[$path]['scope'] = null;
             throw $e;
         }
         $this->lockRegistry[$path]['rolledBack'] = true;
         if (!empty($scope['journal']['committing'])) {
-            // The commit write failed and nothing says what it left in the file: the mark and the header go in again
-            // before anything is cut. When that fails too, the file may say committed: nothing is cut, and the
-            // outcome is unknown (the next session undoes the write, or finds it committed: never a part of it).
+
+
+
             try {
                 $this->txnJournal->rearm($dbname, $path);
             } catch (\Throwable $t) {
@@ -17990,11 +18317,15 @@ final class RollbackScope
             $done = false;
         }
         $this->lockRegistry[$path]['scope'] = null;
-        $this->cache->invalidateDbCaches($dbname); // they may hold what was cut back
+
+
+        $written = $done && !isset($scope['ran']) ? $this->cache->segmentsOf($dbname, array_keys($scope['marks'])) : null;
+        $this->cache->invalidateWrittenSegments($dbname, $written);
+        $this->locks->dropElsewhere($dbname, $path);
         if ($done) {
             try {
                 if (!empty($scope['marks']) && $this->segments->isSharded($dbname)) {
-                    $this->shardMeta->recountMeta($dbname, $scope['counters']); // keys the write reserved stay unused
+                    $this->shardMeta->recountMeta($dbname, $scope['counters'], $written);
                 }
                 $this->txnJournal->close($dbname, $path);
             } catch (\Throwable $t) {
@@ -18003,13 +18334,15 @@ final class RollbackScope
         }
         if (!$done) {
             $this->lockRegistry[$path]['pendingRecovery'] = true;
+        } elseif ($written !== null) {
+            $this->lockRegistry[$path]['undone'] = true;
         }
         throw $e;
     }
 
-    /**
-     * Cut a file back to the size recorded in a mark, if it is still the same file
-     */
+
+
+
     private function truncateBack($file, array $mark)
     {
         list($size, $dev, $ino) = $mark;
@@ -18017,7 +18350,7 @@ final class RollbackScope
         $fp = @fopen($file, 'r+b');
         if ($fp === false) {
             clearstatcache(true, $file);
-            return $size === 0 && !file_exists($file); // marked before the write created it (noteSegment()), and never created
+            return $size === 0 && !file_exists($file);
         }
         try {
             $stat = fstat($fp);
@@ -18031,11 +18364,11 @@ final class RollbackScope
         }
     }
 
-    /**
-     * Record the size a file had before the scope's first append to it. In a journaled write the file's line is in
-     * the journal before the append begins (TxnJournal::noteFile(): the first line opens the journal); work that
-     * commits on its own (runIndependent()) is never journaled.
-     */
+
+
+
+
+
     public function markScopeFile($dbname, $file, $size, $fp)
     {
         $lock = $this->locks->getLockPath($dbname);
@@ -18048,11 +18381,11 @@ final class RollbackScope
         }
     }
 
-    /**
-     * A journaled write is about to write counters of a shard before its first append to the shard's file: the
-     * file's line goes into the journal now, and the file is marked, as before an append (markScopeFile()).
-     * False for a file that ends in an unterminated line: the append cuts that first, and marks the file then.
-     */
+
+
+
+
+
     public function noteSegment($dbname, $shardId): bool
     {
         $lock = $this->locks->getLockPath($dbname);
@@ -18066,7 +18399,7 @@ final class RollbackScope
             if (file_exists($file)) {
                 return false;
             }
-            // The write creates the file
+
             $this->txnJournal->noteFile($dbname, $lock, $file, 0, null);
             $this->lockRegistry[$lock]['scope']['marks'][$file] = [0, 0, 0];
             return true;
@@ -18085,42 +18418,42 @@ final class RollbackScope
         }
     }
 
-    /**
-     * True while a write of the database has a journal open: its commit syncs its data files (not each append), and
-     * its journal undoes what an append could not cut back itself
-     */
+
+
+
+
     public function journalOpen($dbname)
     {
         $scope = $this->lockRegistry[$this->locks->getLockPath($dbname)]['scope'] ?? null;
         return isset($scope['journal']['id']) && !$scope['independent'];
     }
 
-    /**
-     * A derived file (a checkpoint, an index) was written. Inside a write that has appended to the segment the file
-     * describes (to any segment, for a global index) it may describe lines a rollback cuts away again: the rollback
-     * removes it. One written before the write's first append to its segment describes committed lines only.
-     */
+
+
+
+
+
     public function noteDerivedFile($path)
     {
         foreach ($this->lockRegistry as $lock => $entry) {
             if (empty($entry['scope']['marks']) || strncmp($path, $lock, strlen($lock) - 4) !== 0) {
-                continue; // no write of this file's database has appended anything
+                continue;
             }
             $in = basename(dirname($path));
             $name = basename($path);
             $dot = strpos($name, '.');
             if ($in === 'segments') {
-                $data = substr($path, 0, -4) . '.jsonl'; // {seg}.kix
+                $data = substr($path, 0, -4) . '.jsonl';
             } elseif (($in === 'indexes' || $in === 'spatial') && strpos($name, '.', $dot + 1) !== false) {
-                $data = dirname($path, 2) . '/segments/' . substr($name, 0, $dot) . '.jsonl'; // {seg}.{token}.fx, .rx
+                $data = dirname($path, 2) . '/segments/' . substr($name, 0, $dot) . '.jsonl';
             } elseif ($in === 'indexes' || $in === 'spatial') {
-                $data = null; // {token}.gfx, .grx: of every segment
+                $data = null;
             } else {
-                return; // no index of data lines (ttl.next: a time, right or early)
+                return;
             }
             if (($data === null || isset($entry['scope']['marks'][$data])) && !isset($entry['scope']['derived'][$path])) {
                 if (isset($entry['scope']['journal']['id'])) {
-                    $this->txnJournal->noteDerived($entry['dbname'], $lock, $path); // its line first (§4.2.1), once
+                    $this->txnJournal->noteDerived($entry['dbname'], $lock, $path);
                 }
                 $this->lockRegistry[$lock]['scope']['derived'][$path] = true;
             }
@@ -18128,10 +18461,10 @@ final class RollbackScope
         }
     }
 
-    /**
-     * A sharded delete is about to count its records in shards.json: what the counters of deleted records were
-     * before the write's first delete, so that a rollback puts them back (they can't be counted from the data)
-     */
+
+
+
+
     public function noteDeletedCounters($dbname, $shardId, $deleted, $deletedCount)
     {
         $path = $this->locks->getLockPath($dbname);
@@ -18146,10 +18479,10 @@ final class RollbackScope
         }
     }
 
-    /**
-     * Run work that must not be undone by its caller's failure (buffer flush, the switch to shards): in place while the
-     * scope has no appends, else deferred until the scope committed (once per $job). Returns null if deferred.
-     */
+
+
+
+
     public function runIndependent($dbname, $job, callable $work)
     {
         $path = $this->locks->getLockPath($dbname);
@@ -18164,6 +18497,7 @@ final class RollbackScope
         }
         $was = $this->lockRegistry[$path]['scope']['independent'];
         $this->lockRegistry[$path]['scope']['independent'] = true;
+        $this->lockRegistry[$path]['scope']['ran'] = true;
         try {
             $result = $work();
             $this->commitIndependentStep($dbname);
@@ -18175,11 +18509,11 @@ final class RollbackScope
         }
     }
 
-    /**
-     * Work after the write's commit, always (unlike runIndependent(), which runs it in place while the scope has
-     * no appends), once per $job, after the jobs runIndependent() deferred: the purge of expired records. Its
-     * failure is logged and fails nothing the write did. Caller holds the exclusive lock, inside a write.
-     */
+
+
+
+
+
     public function deferAfterCommit($dbname, $job, callable $work)
     {
         $path = $this->locks->getLockPath($dbname);
@@ -18188,20 +18522,20 @@ final class RollbackScope
         }
     }
 
-    /**
-     * True while a write of the database is open in this process (its outermost exclusive call hasn't returned)
-     */
+
+
+
     public function inWriteScope($dbname)
     {
         return isset($this->lockRegistry[$this->locks->getLockPath($dbname)]['scope']);
     }
 
-    /**
-     * Work that replaces or removes data files (dropDB, compact, convertToSharded) can't be undone by a rollback:
-     * inside a write of the same database that hasn't committed (a nested call from the caller's own code, which
-     * a value's jsonSerialize() can make before the first append) it is refused before it touches any file
-     * @throws \LogicException
-     */
+
+
+
+
+
+
     public function refuseInUncommittedWrite($dbname, $operation)
     {
         $entry = $this->lockRegistry[$this->locks->getLockPath($dbname)] ?? null;
@@ -18211,11 +18545,11 @@ final class RollbackScope
         }
     }
 
-    /**
-     * Before a file is replaced, renamed or removed: never one that holds appends a rollback may have to cut
-     * back (whatever path asks for it)
-     * @throws \LogicException
-     */
+
+
+
+
+
     public function refuseUncommittedFile($file, $operation)
     {
         foreach ($this->lockRegistry as $entry) {
@@ -18225,9 +18559,9 @@ final class RollbackScope
         }
     }
 
-    /**
-     * Inside independent work: its appends so far are final (the scope had none before it started)
-     */
+
+
+
     public function commitIndependentStep($dbname)
     {
         $path = $this->locks->getLockPath($dbname);
@@ -18243,25 +18577,25 @@ use function basename, bin2hex, clearstatcache, crc32, dirname, fclose, file_exi
 fflush, fread, fseek, fstat, fwrite, is_array, is_file, is_string, max, min, preg_match, random_bytes, scandir, sprintf,
 str_pad, str_repeat, strlen, strpos, strrpos, substr;
 
-/**
- * A journaled write (bulkWrite(), every database of a transaction()) writes, before its first append, the state
- * record with "m", a header and a line for the file into LOCK in one write; a line for every further file and for
- * every derived file it writes after that; and ends with one write of the record without "m" and a header of
- * spaces: the commit. A process that dies in between leaves the database pending: its next session, of any
- * process, cuts every file back to the size its line says and removes the derived files (or completes the
- * transaction, when the marker of a transaction over several databases says it committed).
- * @internal
- */
+
+
+
+
+
+
+
+
+
 final class TxnJournal
 {
-    /** The header of the transaction area starts at this byte of LOCK (after the state record) */
+
     public const HEADER = 128;
-    /** The journal lines start here */
+
     public const LINES = 256;
 
-    /** @var \noneDB\Internal\Core\Kernel */
+
     private $k;
-    /** @var \noneDB\Internal\Cache\Runtime */
+
     private $rt;
 
     private $dbDir;
@@ -18285,10 +18619,10 @@ final class TxnJournal
         unset($this->cache, $this->io, $this->layout, $this->locks, $this->recovery, $this->recoveryLog, $this->segments, $this->shardMeta, $this->sync);
     }
 
-    /**
-     * Bind what this service uses: the instance's values and the process-wide ones by reference, the
-     * other services by handle (Kernel calls it once every service exists)
-     */
+
+
+
+
     public function bind(): void
     {
         $this->dbDir = &$this->k->dbDir;
@@ -18297,17 +18631,17 @@ final class TxnJournal
         $this->txn = &$this->rt->txn;
     }
 
-    /**
-     * A handle to another service, bound on first use
-     */
+
+
+
     public function __get(string $name)
     {
         return $this->$name = $this->k->$name;
     }
 
-    /**
-     * Drop the handles to the kernel and the other services (the instance is gone)
-     */
+
+
+
     public function unbind(): void
     {
         $this->cache = null;
@@ -18323,19 +18657,19 @@ final class TxnJournal
         $this->rt = null;
     }
 
-    // ------------------------------------------------------------------ the format (§4.2.1)
 
-    /** The open header of a transaction: 128 bytes, space padded */
+
+
     public static function headerBytes(string $id, string $epoch, int $generation): string
     {
         $text = "T1 {$id} {$epoch} {$generation}";
         return str_pad($text . ' ' . sprintf('%08x', crc32($text)), self::LINES - self::HEADER);
     }
 
-    /**
-     * What an open header says: ['id', 'epoch', 'generation']; null for anything else (spaces, NUL bytes, a header
-     * whose crc doesn't fit): no open transaction
-     */
+
+
+
+
     public static function parseHeader(string $raw): ?array
     {
         if (preg_match('/^T1 ([0-9a-f]{32}) ([0-9a-f]{8}) ([0-9]{1,9}) ([0-9a-f]{8}) *$/D', $raw, $m) !== 1
@@ -18350,23 +18684,23 @@ final class TxnJournal
         return $text . ' ' . sprintf('%08x', crc32($text)) . "\n";
     }
 
-    /** The line of a data file: its size before the transaction's first append, the checksum before it, the counter */
+
     public static function fileLine(string $id, string $segment, int $size, string $h, int $deleted): string
     {
         return self::line(substr($id, 0, 8) . " f {$segment} {$size} {$h} {$deleted}");
     }
 
-    /** The line of a derived file written while the transaction had appended to its segment */
+
     public static function derivedLine(string $id, string $path): string
     {
         return self::line(substr($id, 0, 8) . " d {$path}");
     }
 
-    /**
-     * The lines of transaction $id in the bytes after the header: ['f', segment, size, h, deleted] and ['d', path],
-     * up to the first that is no line of it (an unfinished one, the empty line that ends them, a line of an
-     * earlier transaction)
-     */
+
+
+
+
+
     public static function lines(string $id, string $bytes): array
     {
         $id8 = substr($id, 0, 8);
@@ -18392,25 +18726,25 @@ final class TxnJournal
         return $lines;
     }
 
-    // ------------------------------------------------------------------ the writer (RollbackScope)
 
-    /**
-     * A journaled write is about to append to a data file for the first time: its line is in LOCK before the
-     * append begins. The first file's line goes with the state record ("m") and the header in one write (Begin).
-     * @param resource|null $fp The data file, open (read to its end here, where an append handle then stands again);
-     *                          null for a file that is not there yet ($size 0)
-     */
+
+
+
+
+
+
+
     public function noteFile($dbname, $lock, $file, $size, $fp): void
     {
         $name = basename($file);
         if (dirname($file) . '/' !== $this->layout->genDir($dbname) . 'segments/' || substr($name, -6) !== '.jsonl') {
-            // A buffer file, a file of another generation: its line would end the journal for every reader
+
             throw new \LogicException("noneDB: {$name} of database '{$dbname}' is no segment and can't be written in a transaction");
         }
         $segment = substr($name, 0, -6);
-        $h = '00000000'; // of no bytes: a file the write creates
+        $h = '00000000';
         if ($size > 0) {
-            // The file's last bytes: read to its end, where the handle then stands again for the append
+
             $last = min(256, $size);
             if (fseek($fp, $size - $last) !== 0 || strlen($bytes = (string)fread($fp, $last)) !== $last) {
                 throw new \RuntimeException("noneDB: cannot read {$name} of database '{$dbname}'");
@@ -18421,8 +18755,8 @@ final class TxnJournal
         if ($segment !== 'main') {
             $shardId = (int)substr($segment, 1);
             $shards = $this->shardMeta->getCachedMeta($dbname)['shards'] ?? [];
-            // Shard N stands at position N of a list the engine wrote: looked at there first, the list searched only
-            // when it is not (a write to every shard would otherwise search the list once per shard)
+
+
             if (isset($shards[$shardId]) && (int)$shards[$shardId]['id'] === $shardId) {
                 $deleted = (int)$shards[$shardId]['deleted'];
             } else {
@@ -18440,16 +18774,16 @@ final class TxnJournal
             return;
         }
         if (is_string($journal)) {
-            $id = $journal; // a database of transaction(): the transaction's id, and one more database it writes to
+            $id = $journal;
             $this->txn['writers'][$lock] = $dbname;
         } else {
             $id = bin2hex(random_bytes(16));
         }
         $line = self::fileLine($id, $segment, $size, $h, $deleted);
-        // An open header here was left by an engine that took "m" away without undoing anything (the key maintenance
-        // of 4.0.0, §4.2.1): its lines are data by now. It is logged, and this header takes its place.
+
+
         $left = $this->headerOf($lock);
-        // Open from here on: a Begin that fails half-way is ended by the rollback like one that worked
+
         $this->lockRegistry[$lock]['scope']['journal'] = ['id' => $id, 'end' => self::LINES + strlen($line)];
         $this->lockRegistry[$lock]['flags']['m'] = true;
         $this->locks->saveLockState($lock, true, false, $this->ownHeader($dbname, $lock) . $line . "\n");
@@ -18458,16 +18792,16 @@ final class TxnJournal
         }
     }
 
-    /**
-     * A journaled write that has appended to a derived file's segment is about to write the file for the first
-     * time: its line first
-     */
+
+
+
+
     public function noteDerived($dbname, $lock, $path): void
     {
         $this->extend($dbname, $lock, self::derivedLine($this->lockRegistry[$lock]['scope']['journal']['id'], substr($path, strlen($this->layout->genDir($dbname)))));
     }
 
-    /** One more line, over the empty line that ended them, with a new empty line after it (durable mode: synced) */
+
     private function extend($dbname, $lock, string $line): void
     {
         $at = $this->lockRegistry[$lock]['scope']['journal']['end'];
@@ -18475,10 +18809,10 @@ final class TxnJournal
         $this->lockRegistry[$lock]['scope']['journal']['end'] = $at + strlen($line);
     }
 
-    /**
-     * The header of the journal a write of this process has open in a database, with the lock epoch the state record
-     * has now ('' when none is open): what goes out with the state record that begins it, or marks it again (§4.2.1)
-     */
+
+
+
+
     public function ownHeader($dbname, $lock): string
     {
         $journal = $this->lockRegistry[$lock]['scope']['journal'] ?? null;
@@ -18486,13 +18820,13 @@ final class TxnJournal
             ? self::headerBytes($journal['id'], (string)$this->locks->registryEpoch($lock), $this->layout->generationNumber($dbname)) : '';
     }
 
-    /**
-     * Commit a journaled write of one database (DURABILITY.md §3.1): durable mode syncs every data file it appended
-     * to and the directory of every file it created; then the record without "m" and a header of spaces go out in
-     * one write, the commit point. A failure before that write throws and the caller undoes (DURABILITY_FAILED for
-     * a sync); the write itself failing throws too, and the caller's undo writes "m" and the header again first;
-     * after it only OUTCOME_UNKNOWN can come (the record's own sync), and nothing is cut any more.
-     */
+
+
+
+
+
+
+
     public function commit($dbname, $lock): void
     {
         if ($this->durable) {
@@ -18506,12 +18840,12 @@ final class TxnJournal
         }
     }
 
-    /** Durable mode: every data file of the write once, and the directory of every file it created */
+
     public function syncData($lock): void
     {
         $created = [];
         foreach ($this->lockRegistry[$lock]['scope']['marks'] as $file => $mark) {
-            $fp = @fopen($file, 'rb'); // a handle to sync through: nothing is written
+            $fp = @fopen($file, 'rb');
             if ($fp === false) {
                 $this->sync->noteRequired('file', false);
                 throw $this->sync->failure('file', $file, false);
@@ -18530,7 +18864,7 @@ final class TxnJournal
         }
     }
 
-    /** The commit point is passed: what the write appended is data, nothing of it is cut from here on */
+
     public function committed($lock): void
     {
         $this->lockRegistry[$lock]['scope']['marks'] = [];
@@ -18539,14 +18873,14 @@ final class TxnJournal
         $this->lockRegistry[$lock]['scope']['journal'] = null;
     }
 
-    /**
-     * Commit a transaction that wrote to several databases (§7.4; DURABILITY.md §3.1): durable mode syncs every data
-     * file of every database, then the marker is created, which commits them all at once, then the marker and its
-     * directory are synced. A failure before the marker throws and the caller undoes every database
-     * (DURABILITY_FAILED for a sync); after it only OUTCOME_UNKNOWN can come (the marker's own syncs), and nothing
-     * is cut any more: each database then gets its End write (finish()), or is completed by its next session.
-     * @param string[] $writers lock path => name of every database the transaction has a journal open in
-     */
+
+
+
+
+
+
+
+
     public function commitTogether(string $id, array $writers): void
     {
         if ($this->durable) {
@@ -18568,12 +18902,12 @@ final class TxnJournal
         }
     }
 
-    /**
-     * Create the marker of a transaction, exclusively: the commit point of every database it wrote to. A store-level
-     * file (STORE.LOCK is held shared by the transaction, and every database of it is locked). What is written into
-     * it serves the cleanup only (which databases may still name it): an empty marker is a marker.
-     * @return array [the marker, open; whether its record was written]
-     */
+
+
+
+
+
+
     private function createMarker(string $id, array $writers): array
     {
         $databases = [];
@@ -18589,18 +18923,18 @@ final class TxnJournal
         if ($fp === false) {
             throw new \RuntimeException('noneDB: cannot create the marker of a transaction in ' . dirname($path));
         }
-        // The marker exists: every database of the transaction is committed, whatever happens from here on (an
-        // undo of a transaction in this state cuts nothing: RollbackScope::rollbackJournaled())
+
+
         $this->txn['state'] = 'committed';
         $this->io->setPermissions($path);
         return [$fp, fwrite($fp, $record) === strlen($record) && fflush($fp)];
     }
 
-    /**
-     * A database of a transaction its marker has committed: the End write (durable mode: synced). This is cleanup:
-     * when it fails the database stays pending, and its next session completes it by the marker.
-     * @return bool whether the database has its End write (durably, where that is asked for)
-     */
+
+
+
+
+
     public function finish($dbname, $lock): bool
     {
         try {
@@ -18611,28 +18945,28 @@ final class TxnJournal
         return true;
     }
 
-    /**
-     * Before an undo in the process, when the commit write was tried and failed: nothing says what it left in the
-     * file, so "m" and the header are written again (the lines after them are as they were). A process that dies
-     * during the undo then leaves a database its next session undoes.
-     */
+
+
+
+
+
     public function rearm($dbname, $lock): void
     {
         $this->lockRegistry[$lock]['flags']['m'] = true;
         $this->locks->saveLockState($lock, false, true, $this->ownHeader($dbname, $lock));
     }
 
-    /** After an undo in the process: the record without "m", a header of spaces (durable mode: synced) */
+
     public function close($dbname, $lock): void
     {
         $this->writeEnd($lock, true);
     }
 
-    /**
-     * End (§4.2.1): the state record without "m" and a header of spaces, one write. When it fails, the record this
-     * process keeps says "m" again: nothing it writes later in the session may take the mark away from a journal
-     * that may still be open in the file.
-     */
+
+
+
+
+
     private function writeEnd($lock, $sync): void
     {
         unset($this->lockRegistry[$lock]['flags']['m']);
@@ -18644,12 +18978,12 @@ final class TxnJournal
         }
     }
 
-    /**
-     * Close the header of a transaction that went with the generation it wrote to (a restore() published another
-     * one, §10.3): the state record without "m" under a new lock epoch and a header of spaces, one write, logged
-     * `transaction-discarded` (not for an absent database, whose transaction went with its files: $logged false).
-     * Caller holds the lock exclusively; nothing when no header is open.
-     */
+
+
+
+
+
+
     public function discard($dbname, $lock, bool $logged = true): void
     {
         $header = $this->headerOf($lock);
@@ -18669,11 +19003,11 @@ final class TxnJournal
         }
     }
 
-    /**
-     * Close an abandoned transaction as it is (§4.2.1: an open header that is not pending; its lines are data): the
-     * state record with a header of spaces, logged `transaction-abandoned`. Caller holds the lock exclusively,
-     * inside a write of the database: a pending transaction was undone or completed when the lock was taken.
-     */
+
+
+
+
+
     public function closeAbandoned($dbname, $lock): void
     {
         $header = $this->headerOf($lock);
@@ -18684,22 +19018,22 @@ final class TxnJournal
         $this->recoveryLog->logRecoveryEvent($dbname, ['action' => 'transaction-abandoned', 'id' => 'txn.' . $header['id']], 'txn.' . $header['id']);
     }
 
-    /** True when the lock file of a locked database has an open header its session could not settle: a pending
-     *  transaction that can't be undone, or one beside a state record that is lost (restore() goes on with these) */
+
+
     public function unsettled($lock): bool
     {
         return $this->headerOf($lock) !== null && (!empty($this->lockRegistry[$lock]['flags']['m']) || $this->locks->registryEpoch($lock) === null);
     }
 
-    /** A header of spaces: no open transaction (§4.2.1) */
+
     public static function closedHeader(): string
     {
         return str_repeat(' ', self::LINES - self::HEADER);
     }
 
-    // ------------------------------------------------------------------ what LOCK says, and the recovery (§7.4)
 
-    /** The open transaction header of a locked database: ['id', 'epoch', 'generation'], or null */
+
+
     public function headerOf($lock): ?array
     {
         $fp = $this->lockRegistry[$lock]['fp'];
@@ -18707,10 +19041,10 @@ final class TxnJournal
         return self::parseHeader((string)fread($fp, self::LINES - self::HEADER));
     }
 
-    /**
-     * The transaction the lock file of a locked database names: null (none), or ['id', 'state' => 'pending' (the
-     * record has "m" and the header its epoch: a process was killed inside it) | 'abandoned' (never undone)]
-     */
+
+
+
+
     public function state($lock): ?array
     {
         $header = $this->headerOf($lock);
@@ -18721,30 +19055,30 @@ final class TxnJournal
         return ['id' => $header['id'], 'state' => $pending ? 'pending' : 'abandoned'];
     }
 
-    /**
-     * Recover a pending database (caller holds its lock exclusively, inside a write of its own): the transaction
-     * is undone, or completed when the marker of its id exists. Every step can be repeated.
-     * @throws \RuntimeException FORMAT_DAMAGED when a file is not what its line says (nothing was changed)
-     */
+
+
+
+
+
     public function recover($dbname, $lock): void
     {
         $state = $this->state($lock);
         if ($state === null || $state['state'] !== 'pending') {
-            return; // recovered meanwhile (a reader that had to wait for the exclusive lock)
+            return;
         }
         $header = $this->headerOf($lock);
         $id = $header['id'];
-        // CURRENT is read again: a restore() of another process may have replaced the generation under this epoch
+
         $this->layout->forgetDatabaseLayout($dbname);
         if ($this->layout->restoreTargetState($dbname) === 'absent') {
-            // Nothing but the lock file is there (§7.4 step 0): the files the transaction wrote to are gone, and it
-            // went with them. Not logged: a recovery log would make a damaged database of an absent one
+
+
             $this->discard($dbname, $lock, false);
             return;
         }
         $generation = $this->layout->generationNumber($dbname);
         if ($header['generation'] < $generation) {
-            // A restore() has replaced the generation the transaction wrote to (§10.3): it went with it
+
             $this->discard($dbname, $lock);
             return;
         }
@@ -18753,8 +19087,8 @@ final class TxnJournal
         }
         $committed = $this->markerExists($id);
         if ($committed && $this->durable) {
-            // The process that made the marker may have died before it synced it (or its syncs failed): no record
-            // says "completed" on the disk before the marker that says so is there (§7.4 step 2)
+
+
             $this->syncMarker($id);
         }
         $epoch = $this->lockRegistry[$lock]['epoch'];
@@ -18766,16 +19100,16 @@ final class TxnJournal
                 $bytes .= $chunk;
             }
             $this->undo($dbname, self::lines($id, $bytes));
-            $this->recovery->removeStaleTemps($dbname); // of a replacement the write was killed in (§2): no "j" has a recovery look
-            $epoch = $this->lockRegistry[$lock]['epoch']; // (the undo may have needed a new one itself: the header went with it)
-            // No process may keep a cache of the lines that were cut: a new lock epoch, in the same write that takes
-            // "m" away (an epoch written before it would leave "m" with a header of another epoch: maintenance)
+            $this->recovery->removeStaleTemps($dbname);
+            $epoch = $this->lockRegistry[$lock]['epoch'];
+
+
             $this->lockRegistry[$lock]['epoch'] = bin2hex(random_bytes(4));
         }
         try {
             $this->writeEnd($lock, true);
         } catch (\Throwable $e) {
-            $this->lockRegistry[$lock]['epoch'] = $epoch; // the header in the file has this one
+            $this->lockRegistry[$lock]['epoch'] = $epoch;
             throw $e;
         }
         $this->recoveryLog->logRecoveryEvent($dbname, ['action' => $committed ? 'transaction-completed' : 'transaction-rolled-back', 'id' => 'txn.' . $id], 'txn.' . $id);
@@ -18784,17 +19118,17 @@ final class TxnJournal
         }
     }
 
-    /**
-     * Undo the appends of a transaction by its lines: checked first (a file that is larger than its line says must
-     * hold, before that size, the bytes the line's checksum was taken of; one that is smaller is not the file the
-     * transaction wrote), then cut (the bytes go to quarantine first), then the derived files removed and the
-     * counters of the shard list put back
-     */
+
+
+
+
+
+
     private function undo($dbname, array $lines): void
     {
         $gen = $this->layout->genDir($dbname);
         $cuts = [];
-        $files = []; // every data file of the journal that is there
+        $files = [];
         $deleted = [];
         foreach ($lines as $line) {
             if ($line[0] !== 'f') {
@@ -18807,7 +19141,7 @@ final class TxnJournal
             }
             clearstatcache(true, $file);
             if (!is_file($file)) {
-                continue; // never created: nothing was appended
+                continue;
             }
             $now = (int)filesize($file);
             if ($now < $size || ($now > $size && $this->checksumBefore($file, $size) !== $h)) {
@@ -18822,12 +19156,12 @@ final class TxnJournal
             $this->recovery->quarantineAndCut($dbname, $shardId, $file, $size, $now, 'txn-undo');
         }
         if ($this->durable) {
-            // Every file of the journal is synced before the record that closes it, also one found at its size:
-            // whoever cut it (this process when its undo failed, a process that was killed, an earlier recovery
-            // that was) may not have synced the cut, and the record must not say "no transaction" on the disk
-            // while a file may still come back longer
+
+
+
+
             foreach ($files as $file) {
-                $fp = @fopen($file, 'rb'); // a handle to sync through
+                $fp = @fopen($file, 'rb');
                 if ($fp === false) {
                     throw $this->sync->failure('file', $file, false);
                 }
@@ -18848,13 +19182,13 @@ final class TxnJournal
                 throw new \RuntimeException("noneDB: database '{$dbname}' has a transaction to undo, and its file " . basename($file) . " can't be removed");
             }
         }
-        // What this process holds of the database may describe the lines that are gone: a report on the pending
-        // database read them (checkIntegrity(), getMetrics() and explain() recover nothing), and this session saw the
-        // state record those reports saw
+
+
+
         $this->cache->invalidateDbCaches($dbname);
         if ($this->segments->isSharded($dbname)) {
-            // The counters of deleted records can't be counted from the data: each shard's as its line says, the
-            // total less what the transaction's deletes had added to those shards
+
+
             $meta = $this->shardMeta->getCachedMeta($dbname, true);
             if ($meta !== null) {
                 $total = (int)($meta['deletedCount'] ?? 0);
@@ -18868,7 +19202,7 @@ final class TxnJournal
         }
     }
 
-    /** crc32 (8 hex digits) of the up to 256 bytes before $size of a file; null when they can't be read */
+
     private function checksumBefore($file, $size): ?string
     {
         if ($size === 0) {
@@ -18885,9 +19219,9 @@ final class TxnJournal
         return strlen($bytes) === $size - $start ? sprintf('%08x', crc32($bytes)) : null;
     }
 
-    // ------------------------------------------------------------------ the marker of a transaction over several databases
 
-    /** .nonedb-maintenance/txn/{id}: its existence is the commit of every database of the transaction */
+
+
     public function markerPath(string $id): string
     {
         return $this->dbDir . '.nonedb-maintenance/txn/' . $id;
@@ -18900,11 +19234,11 @@ final class TxnJournal
         return file_exists($path);
     }
 
-    /** Durable mode: the marker a recovery found, then its directory (§7.4 step 2) */
+
     private function syncMarker(string $id): void
     {
         $path = $this->markerPath($id);
-        $fp = @fopen($path, 'rb'); // a handle to sync through: nothing is written
+        $fp = @fopen($path, 'rb');
         if ($fp === false) {
             $this->sync->noteRequired('file', false);
             throw $this->sync->failure('file', $path, false);
@@ -18917,15 +19251,15 @@ final class TxnJournal
         $this->sync->requireSync(null, dirname($path), 'dir');
     }
 
-    /**
-     * Remove the marker of a committed transaction once no database needs it any more (§7.4 step 6): none has an open
-     * header of its id, and in durable mode the lock file that says so is synced. The marker's record says which
-     * databases to look at; one that says nothing (a process killed between its creation and its content) has every
-     * database of the store looked at. The lock files are read without their locks: a database that is being
-     * completed right now keeps the marker, and removes it itself. Whatever can't be read keeps it too.
-     * @param string|null $done The lock file of the database this session has just completed (its End write is
-     *                          synced, where that is asked for)
-     */
+
+
+
+
+
+
+
+
+
     public function removeMarkerIfUnused(string $id, ?string $done = null): void
     {
         $record = \noneDB\Internal\Storage\StoreRecord::openRecord((string)@file_get_contents($this->markerPath($id)), 'txn');
@@ -18934,7 +19268,7 @@ final class TxnJournal
             $directories[] = ($database['locator'] ?? '') . '.ndb4';
         }
         if ($directories === [] && ($directories = @scandir($this->dbDir)) === false) {
-            return; // the store can't be listed: any database of it may name the marker
+            return;
         }
         foreach ($directories as $directory) {
             $path = $this->dbDir . $directory . '/LOCK';
@@ -18945,20 +19279,20 @@ final class TxnJournal
         $this->removeMarker($id);
     }
 
-    /**
-     * True when the lock file $path names no transaction $id in an open header and, in durable mode, is synced as it
-     * says so (the End write of its database may be written and not yet synced by the session that wrote it). False
-     * when it names the transaction, when it can't be opened or read, and when it can't be synced.
-     */
+
+
+
+
+
     private function needsNoMarker(string $id, string $path): bool
     {
-        // A lock this process holds is read through the handle that holds it (no other handle reads it on Windows)
+
         $fp = $this->lockRegistry[$path]['fp'] ?? null;
         $held = $fp !== null;
         if (!$held) {
             clearstatcache(true, $path);
             if (!is_file($path)) {
-                return true; // no lock file there (or what is no file: a directory opens too): no transaction
+                return true;
             }
             $fp = @fopen($path, 'rb');
             if ($fp === false) {
@@ -18975,10 +19309,10 @@ final class TxnJournal
         }
     }
 
-    /**
-     * Remove every marker no database needs any more (key maintenance, while it holds STORE.LOCK exclusively: no
-     * transaction runs, and none can begin; a database that is being completed by another process keeps its marker)
-     */
+
+
+
+
     public function removeUnnamedMarkers(): void
     {
         foreach (@scandir($this->dbDir . '.nonedb-maintenance/txn') ?: [] as $id) {
@@ -18988,28 +19322,28 @@ final class TxnJournal
         }
     }
 
-    /**
-     * A lock file opened by its path to read what it says, without its lock (key maintenance); false when the path
-     * is no file: a directory opens too, and reading it is a PHP notice
-     * @return resource|false
-     */
+
+
+
+
+
     public static function openLockFile(string $path)
     {
         return is_file($path) ? @fopen($path, 'rb') : false;
     }
 
-    /**
-     * What the transaction header of a lock file says, read through a handle that need not hold the file's lock: the
-     * open header, null when the file names no transaction, false when that can't be said: fewer bytes come than the
-     * file has. (On Windows no other handle reads a file while one holds it locked exclusively: a read that fails
-     * there must never read as "no transaction".)
-     * @return array|null|false
-     */
+
+
+
+
+
+
+
     public function headerThrough($fp)
     {
         $length = min((int)fstat($fp)['size'], self::LINES) - self::HEADER;
         if ($length <= 0) {
-            return null; // a state record alone (all an engine without transactions writes), or a new file
+            return null;
         }
         $raw = fseek($fp, self::HEADER) === 0 ? (string)@fread($fp, $length) : '';
         return strlen($raw) < $length ? false : self::parseHeader($raw);
@@ -19030,21 +19364,21 @@ use noneDB\Internal\Storage\StoreRecord;
 use function array_is_list, array_key_exists, array_keys, array_unique, array_values, count, file_exists,
 file_get_contents, in_array, is_array, is_file, is_int, is_string, var_export;
 
-/**
- * The file `rules` of the active generation (STORAGE_FORMAT.md §5.1): a sealed record, replaced atomically and
- * synced in both modes. Cached by path in metaCache, which a write of another process clears (refreshDbCaches()),
- * so every process applies the rules as they are; whether the file is there at all the writers ask first
- * (Segments::has(), cleared the same way): a database without rules needs no rules service. An invalid file stops every write (fail closed), never a read.
- * @internal
- */
+
+
+
+
+
+
+
 final class Rules
 {
-    /** No rules */
+
     public const NONE = ['unique' => [], 'ttl' => null, 'schema' => null];
 
-    /** @var \noneDB\Internal\Core\Kernel */
+
     private $k;
-    /** @var \noneDB\Internal\Cache\Runtime */
+
     private $rt;
 
     private $autoCreateDB;
@@ -19068,27 +19402,27 @@ final class Rules
         unset($this->buffer, $this->db, $this->fieldIndex, $this->fieldIndexApi, $this->io, $this->layout, $this->locks, $this->records, $this->segments, $this->ttl, $this->unique);
     }
 
-    /**
-     * Bind what this service uses: the instance's values and the process-wide ones by reference, the
-     * other services by handle (Kernel calls it once every service exists)
-     */
+
+
+
+
     public function bind(): void
     {
         $this->autoCreateDB = &$this->k->autoCreateDB;
         $this->metaCache = &$this->k->metaCache;
     }
 
-    /**
-     * A handle to another service, bound on first use
-     */
+
+
+
     public function __get(string $name)
     {
         return $this->$name = $this->k->$name;
     }
 
-    /**
-     * Drop the handles to the kernel and the other services (the instance is gone)
-     */
+
+
+
     public function unbind(): void
     {
         $this->buffer = null;
@@ -19106,10 +19440,10 @@ final class Rules
         $this->rt = null;
     }
 
-    /**
-     * The rules of a database (NONE when it has none, or doesn't exist). Caller holds the lock.
-     * @throws \RuntimeException FORMAT_DAMAGED for an invalid rules file, UNSUPPORTED_FORMAT for an unknown version
-     */
+
+
+
+
     public function rulesOf($dbname): array
     {
         $rules = $this->load($dbname);
@@ -19123,23 +19457,23 @@ final class Rules
         return $rules;
     }
 
-    /**
-     * The state of the rules file for reports (never throws): 'none', 'valid', 'invalid' or 'unsupported'
-     */
+
+
+
     public function fileState($dbname): string
     {
         $rules = $this->segments->dbExists($dbname) ? $this->load($dbname) : self::NONE;
         return is_string($rules) ? $rules : ($rules === self::NONE ? 'none' : 'valid');
     }
 
-    /**
-     * The rules as the file holds them, cached: the rules, or 'invalid' / 'unsupported'
-     * @return array|string
-     */
+
+
+
+
     private function load($dbname)
     {
-        // Cached by the file's path (in its generation): the entry goes with the database's caches when the database
-        // changes generation or epoch, or is dropped; only an uncached database is looked for
+
+
         $path = $this->layout->genPath($dbname, 'rules');
         if (array_key_exists($path, $this->metaCache)) {
             return $this->metaCache[$path];
@@ -19150,9 +19484,9 @@ final class Rules
         return $this->metaCache[$path] = $this->read($path);
     }
 
-    /**
-     * @return array|string
-     */
+
+
+
     private function read($path)
     {
         if (!is_file($path)) {
@@ -19168,14 +19502,14 @@ final class Rules
         try {
             return self::normalize(['unique' => $record['unique'] ?? null, 'ttl' => $record['ttl'] ?? null, 'schema' => $record['schema'] ?? null]);
         } catch (\InvalidArgumentException $e) {
-            return 'invalid'; // sealed, but not rules this library could have written
+            return 'invalid';
         }
     }
 
-    /**
-     * Rules as setRules() takes them, checked and completed (every member, in order)
-     * @throws \InvalidArgumentException
-     */
+
+
+
+
     private static function normalize($rules): array
     {
         if (!is_array($rules)) {
@@ -19217,12 +19551,12 @@ final class Rules
         }
     }
 
-    /**
-     * Replace the rules of a database: checked against its records first (nothing changes when they break one),
-     * then the field indexes unique and TTL rules need, then the file
-     * @return array ['ok' => true] or ['ok' => false, 'error' => message, 'violations' => count, 'keys' => [...]]
-     * @throws \InvalidArgumentException for invalid rules
-     */
+
+
+
+
+
+
     public function setRules($dbname, $rules)
     {
         $dbname = $this->layout->normalizeDbName($dbname);
@@ -19231,7 +19565,7 @@ final class Rules
             $this->buffer->flushPendingBuffers($dbname);
             if (!$this->segments->dbExists($dbname)) {
                 if ($rules === self::NONE) {
-                    return ['ok' => true]; // a database that doesn't exist has none
+                    return ['ok' => true];
                 }
                 if (!$this->autoCreateDB) {
                     return ['ok' => false, 'error' => 'Database does not exist'];
@@ -19254,7 +19588,7 @@ final class Rules
             $path = $this->layout->genPath($dbname, 'rules');
             if ($rules === self::NONE) {
                 if (!$this->io->fsUnlink($path) && file_exists($path)) {
-                    // still there: every other process would go on applying the rules this one had forgotten
+
                     throw new \RuntimeException("noneDB: cannot remove the rules of database '{$dbname}'");
                 }
             } elseif (!$this->io->writeFileAtomic($path, StoreRecord::sealRecord(['magic' => 'NONEDB4', 'kind' => 'rules', 'v' => 1] + $rules), 'replace')) {
@@ -19262,14 +19596,14 @@ final class Rules
             }
             $this->metaCache[$path] = $rules;
             $this->segments->noteFile($dbname, Segments::RULES, $rules !== self::NONE);
-            $this->io->fsUnlink($this->layout->genPath($dbname, 'ttl.next')); // due now: the next write looks
+            $this->io->fsUnlink($this->layout->genPath($dbname, 'ttl.next'));
             return ['ok' => true];
         }, 'setRules');
     }
 
-    /**
-     * The rules of a database, as setRules() was given them (every member)
-     */
+
+
+
     public function getRules($dbname)
     {
         $dbname = $this->layout->normalizeDbName($dbname);
@@ -19278,12 +19612,12 @@ final class Rules
         });
     }
 
-    /**
-     * checkIntegrity()'s part (read-only, never throws): the state of the rules file and the records that break
-     * the rules it holds
-     * @return array ['ok' => bool, 'file' => 'none'|'valid'|'invalid'|'unsupported', 'violations' => [['rule' =>
-     *               'unique'|'schema', 'error' => message, 'violations' => count, 'keys' => up to 10], ...]]
-     */
+
+
+
+
+
+
     public function integrityReport($dbname): array
     {
         $file = $this->fileState($dbname);
@@ -19299,10 +19633,10 @@ final class Rules
         return ['ok' => ($file === 'none' || $file === 'valid') && $violations === [], 'file' => $file, 'violations' => $violations];
     }
 
-    /**
-     * The records that break a schema, in key order
-     * @return array|null ['error' => the first one's message, 'violations' => count, 'keys' => up to 10]; null: none
-     */
+
+
+
+
     private function schemaViolations($dbname, $schema)
     {
         if ($schema === null) {
@@ -19328,9 +19662,9 @@ final class Rules
         return $first === null ? null : ['error' => $first, 'violations' => $count, 'keys' => $keys];
     }
 
-    /**
-     * True when a rule uses the field (its field index can't be dropped)
-     */
+
+
+
     public function usesField($dbname, $field): bool
     {
         $rules = $this->rulesOf($dbname);
@@ -19338,22 +19672,22 @@ final class Rules
     }
 
 
-    /**
-     * Check records about to be written against the rules, before anything is appended: the schema, unique values,
-     * and (TTL) the due time of the next purge. Caller holds the exclusive lock.
-     * @param array $old [key => record as read] (an update) or [] (an insert)
-     * @param array $new [key => record] (an update) or [position => record] (an insert: messages say "#position")
-     * @throws WriteRejected
-     */
+
+
+
+
+
+
+
     public function checkWrite($dbname, array $old, array $new, bool $insert): void
     {
-        // Every write passes here: the cached rules first (load() without its calls), rulesOf() for the rest
+
         $rules = $this->metaCache[$this->layout->genPath($dbname, 'rules')] ?? null;
         if ($rules === self::NONE) {
             return;
         }
         if (!is_array($rules)) {
-            $rules = $this->rulesOf($dbname); // not cached yet, or damaged (it throws)
+            $rules = $this->rulesOf($dbname);
             if ($rules === self::NONE) {
                 return;
             }
@@ -19382,21 +19716,21 @@ use noneDB\Internal\Query\Values;
 use function array_is_list, array_key_exists, array_keys, array_merge, count, implode, in_array, is_array, is_bool,
 is_finite, is_float, is_int, is_string, preg_match, preg_match_all, preg_replace, var_export;
 
-/**
- * A schema (docs/API.md "setRules()"): ['required' => [paths], 'fields' => [path => constraints], 'additional' =>
- * bool]. Constraints: type (a name or a list of them), enum, min, max, minLength, maxLength, minItems, maxItems,
- * pattern. Paths as Values::fieldValue() reads them.
- * @internal
- */
+
+
+
+
+
+
 final class Schema
 {
     private const MEMBERS = ['required', 'fields', 'additional'];
     private const CONSTRAINTS = ['type', 'enum', 'min', 'max', 'minLength', 'maxLength', 'minItems', 'maxItems', 'pattern'];
 
-    /**
-     * Check a schema setRules() was given
-     * @throws \InvalidArgumentException naming what is wrong
-     */
+
+
+
+
     public static function check($schema): void
     {
         if (!is_array($schema)) {
@@ -19464,7 +19798,7 @@ final class Schema
                 case 'pattern':
                     $valid = is_string($value) && $value !== '' && @preg_match(self::regex($value), '') !== false;
                     break;
-                default: // lengths and counts
+                default:
                     $valid = is_int($value) && $value >= 0;
             }
             if (!$valid) {
@@ -19478,18 +19812,18 @@ final class Schema
         }
     }
 
-    /**
-     * A pattern's regex: the body, case-sensitive, UTF-8 (the delimiter escaped where the body has it unescaped)
-     */
+
+
+
     private static function regex(string $pattern): string
     {
         return '~' . preg_replace('/\\\\.(*SKIP)(*FAIL)|~/s', '\\~', $pattern) . '~u';
     }
 
-    /**
-     * Why a record breaks the schema (the first rule it breaks: required fields in order, then the fields in schema
-     * order, constraint by constraint, then fields not allowed), or null
-     */
+
+
+
+
     public static function violation(array $schema, array $record): ?string
     {
         foreach ($schema['required'] ?? [] as $path) {
@@ -19563,20 +19897,20 @@ use function array_slice, count, file_get_contents, is_file, is_finite, is_float
 
 use const JSON_PRESERVE_ZERO_FRACTION, PHP_INT_MAX;
 
-/**
- * A record expires when its TTL field holds an int or a finite float t with t + seconds <= now. ttl.next
- * (STORAGE_FORMAT.md §5.1) says when the next purge is due, for every process: lowered before data that expires
- * earlier is appended, set after a purge to the earliest expiry left.
- * @internal
- */
+
+
+
+
+
+
 final class Ttl
 {
-    /** Records a purge after a write deletes at most (the rest: the next write's purge) */
+
     public const PER_RUN = 10000;
 
-    /** @var \noneDB\Internal\Core\Kernel */
+
     private $k;
-    /** @var \noneDB\Internal\Cache\Runtime */
+
     private $rt;
 
     private $buffer;
@@ -19599,25 +19933,25 @@ final class Ttl
         unset($this->buffer, $this->cache, $this->fieldIndex, $this->io, $this->layout, $this->locks, $this->records, $this->rules, $this->scope, $this->segments, $this->transaction, $this->writer);
     }
 
-    /**
-     * Bind what this service uses: the instance's values and the process-wide ones by reference, the
-     * other services by handle (Kernel calls it once every service exists)
-     */
+
+
+
+
     public function bind(): void
     {
     }
 
-    /**
-     * A handle to another service, bound on first use
-     */
+
+
+
     public function __get(string $name)
     {
         return $this->$name = $this->k->$name;
     }
 
-    /**
-     * Drop the handles to the kernel and the other services (the instance is gone)
-     */
+
+
+
     public function unbind(): void
     {
         $this->buffer = null;
@@ -19636,14 +19970,14 @@ final class Ttl
         $this->rt = null;
     }
 
-    /**
-     * Delete every expired record of a database (no TTL rule: none)
-     * @return array ['n' => deleted]
-     */
+
+
+
+
     public function purgeExpired($dbname)
     {
         if ($this->rt->txn !== null && !$this->rt->txn['in']) {
-            // Inside a transaction: one of its writes
+
             return $this->transaction->write($dbname, function () use ($dbname) {
                 return $this->purgeExpired($dbname);
             });
@@ -19662,10 +19996,10 @@ final class Ttl
         }, 'purgeExpired');
     }
 
-    /**
-     * Before records are appended (Rules::checkWrite()): when one expires before ttl.next says, ttl.next is lowered
-     * first; the purge after the write's commit is registered (it looks at ttl.next then)
-     */
+
+
+
+
     public function noteWrites($dbname, array $ttl, array $records): void
     {
         $earliest = null;
@@ -19684,7 +20018,7 @@ final class Ttl
         $this->purgeAfterCommit($dbname);
     }
 
-    /** After the commit of the write that is running: a purge, when ttl.next says one is due by then */
+
     private function purgeAfterCommit($dbname): void
     {
         $this->scope->deferAfterCommit($dbname, 'ttl', function () use ($dbname) {
@@ -19696,29 +20030,29 @@ final class Ttl
         });
     }
 
-    /**
-     * When a record expires: its TTL field + seconds; null when the field isn't an int or a finite float
-     * @return int|float|null
-     */
+
+
+
+
     private static function expiry(array $record, array $ttl)
     {
         $at = Values::fieldValue($record, $ttl['field'], $found);
         return $found && (is_int($at) || (is_float($at) && is_finite($at))) ? $at + $ttl['seconds'] : null;
     }
 
-    /**
-     * Delete up to $limit expired records, segment by segment through the TTL field's index, then set ttl.next: the
-     * earliest expiry left, or now when the limit stopped it (not inside a transaction that has written: the purge
-     * after its commit does). Caller holds the exclusive lock.
-     * @return int Records deleted
-     */
+
+
+
+
+
+
     private function purge($dbname, array $ttl, $limit)
     {
-        $this->buffer->flushPendingBuffers($dbname); // buffered records expire too
+        $this->buffer->flushPendingBuffers($dbname);
         $now = time();
-        $bound = $now - $ttl['seconds']; // a value at most this has expired
+        $bound = $now - $ttl['seconds'];
         $deleted = 0;
-        $next = null; // the smallest TTL value left above the bound
+        $next = null;
         $stopped = false;
         $done = false;
         foreach ($this->segments->listSegments($dbname) as $segment) {
@@ -19728,19 +20062,19 @@ final class Ttl
             $done = true;
             $view = $this->fieldIndex->numbersAtMost($dbname, $segment, $ttl['field'], $bound);
             if ($view === null) {
-                // Only a read-only operation can't build an index; a purge holds the exclusive lock
+
                 throw new \LogicException("noneDB: the index of the TTL field of database '{$dbname}' can't be used");
             }
             [$keys, $segmentNext] = $view;
             if ($segmentNext !== null && ($next === null || $segmentNext < $next)) {
                 $next = $segmentNext;
             }
-            // A batch of the segment's records at a time (RecordIO::BATCH), each deleted before the next is read:
-            // what is held never grows with the segment
+
+
             foreach ($keys === [] ? [] : $this->records->eachSegmentBatch($dbname, $segment, $keys) as $batch) {
                 $expired = [];
                 foreach ($batch as $key => $record) {
-                    // Read again before it is deleted: a delete trusts no derived file alone
+
                     $at = self::expiry($record, $ttl);
                     if ($at !== null && $at <= $now) {
                         $expired[$key] = $record;
@@ -19759,8 +20093,8 @@ final class Ttl
             }
         }
         if ($this->scope->journalOpen($dbname)) {
-            // Inside a transaction that has written: it may be taken back, and what it deleted or changed expires as
-            // it did before. ttl.next keeps its time (right or early), and the purge after the commit sets it.
+
+
             $this->purgeAfterCommit($dbname);
         } else {
             $this->writeDue($dbname, $stopped ? $now : ($next === null ? null : $next + $ttl['seconds']));
@@ -19768,11 +20102,11 @@ final class Ttl
         return $deleted;
     }
 
-    /**
-     * What ttl.next says: the time a purge is due (int or float), null when nothing can expire, false when the file
-     * is missing or invalid (due now)
-     * @return int|float|null|false
-     */
+
+
+
+
+
     private function due($dbname)
     {
         $path = $this->layout->genPath($dbname, 'ttl.next');
@@ -19785,9 +20119,9 @@ final class Ttl
         return $header['due'];
     }
 
-    /**
-     * Write ttl.next (a derived file: never synced, a lost one means "due now")
-     */
+
+
+
     private function writeDue($dbname, $due): void
     {
         $json = (string)json_encode(['kind' => 'ttlnext', 'v' => 1, 'due' => $due], JSON_PRESERVE_ZERO_FRACTION);
@@ -19806,14 +20140,14 @@ strlen, substr;
 
 use const JSON_PRESERVE_ZERO_FRACTION, JSON_UNESCAPED_SLASHES, JSON_UNESCAPED_UNICODE, SORT_NUMERIC;
 
-/**
- * @internal
- */
+
+
+
 final class Unique
 {
-    /** @var \noneDB\Internal\Core\Kernel */
+
     private $k;
-    /** @var \noneDB\Internal\Cache\Runtime */
+
     private $rt;
 
     private $cache;
@@ -19830,25 +20164,25 @@ final class Unique
         unset($this->cache, $this->checkpoints, $this->fieldIndex, $this->globalFieldIndex, $this->records, $this->segments);
     }
 
-    /**
-     * Bind what this service uses: the instance's values and the process-wide ones by reference, the
-     * other services by handle (Kernel calls it once every service exists)
-     */
+
+
+
+
     public function bind(): void
     {
     }
 
-    /**
-     * A handle to another service, bound on first use
-     */
+
+
+
     public function __get(string $name)
     {
         return $this->$name = $this->k->$name;
     }
 
-    /**
-     * Drop the handles to the kernel and the other services (the instance is gone)
-     */
+
+
+
     public function unbind(): void
     {
         $this->cache = null;
@@ -19861,18 +20195,18 @@ final class Unique
         $this->rt = null;
     }
 
-    /**
-     * Refuse records about to be written when they bring a unique field a value another live record holds, or one
-     * of them holds too. Values a record keeps are not looked up. Null and missing are not constrained. Caller
-     * holds the exclusive lock (what the operation wrote so far is seen).
-     * @param array $old [key => the record as read] (updates)
-     * @param array $new [key => record] (updates) or [position => record] (an insert)
-     * @throws WriteRejected
-     */
+
+
+
+
+
+
+
+
     public function check($dbname, array $fields, array $old, array $new, bool $insert): void
     {
         foreach ($fields as $field) {
-            $values = []; // valueKey => [value, changed]
+            $values = [];
             foreach ($new as $k => $record) {
                 $value = Values::fieldValue($record, $field, $found);
                 if (!$found || $value === null) {
@@ -19893,7 +20227,7 @@ final class Unique
                     continue;
                 }
                 foreach ($this->holders($dbname, $field, $value, $id) as $key) {
-                    if ($insert || !isset($new[$key])) { // a record written now holds its new value (in $values)
+                    if ($insert || !isset($new[$key])) {
                         throw new WriteRejected("unique: '{$field}' already holds " . self::shown($value));
                     }
                 }
@@ -19901,9 +20235,9 @@ final class Unique
         }
     }
 
-    /**
-     * A value as messages show it: its JSON, cut to 100 bytes (never inside a character)
-     */
+
+
+
     private static function shown($value): string
     {
         $json = (string)json_encode($value, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRESERVE_ZERO_FRACTION);
@@ -19916,22 +20250,22 @@ final class Unique
         return $json;
     }
 
-    /**
-     * Keys of the live records whose field holds exactly this value: the shards the global field index allows,
-     * each through its field index (built if missing), every candidate read and compared
-     * @return int[]
-     */
+
+
+
+
+
     private function holders($dbname, $field, $value, string $id): array
     {
         $shards = $this->segments->isSharded($dbname) ? $this->globalFieldIndex->targetShardsFromGlobalIndex($dbname, [$field => $value], true) : null;
         if ($shards === []) {
-            return []; // no shard may hold it: the usual answer for a value that comes in
+            return [];
         }
         $present = $this->segments->listSegments($dbname);
         $keys = [];
         foreach ($shards ?? $present as $segment) {
             if ($shards !== null && !in_array($segment, $present, true)) {
-                continue; // a global index may still name a removed shard
+                continue;
             }
             $candidates = $this->fieldIndex->segmentCandidates($dbname, $segment, [$field => $value]);
             if ($candidates === []) {
@@ -19949,15 +20283,15 @@ final class Unique
         return $keys;
     }
 
-    /**
-     * The records that break unique rules (setRules()): those after the first holder of each value, and those
-     * holding an array. Values are compared a share at a time (by a hash of their identity) so that the values held
-     * at once stay within the cache limit (or are those of one batch of records). Caller holds the exclusive lock.
-     * @return array|null ['error' => message, 'violations' => count, 'keys' => up to 10 keys, ascending]; null: none
-     */
+
+
+
+
+
+
     public function violations($dbname, array $fields): ?array
     {
-        $broken = []; // key => true
+        $broken = [];
         $first = null;
         $budget = \noneDB\Internal\Cache\CacheManager::cacheLimitBytes();
         foreach ($fields as $field) {
@@ -19966,9 +20300,9 @@ final class Unique
                 $index = $this->checkpoints->readJsonlIndex($dbname, $segment);
                 $live += $index === null ? 0 : \noneDB\Internal\Storage\KeyIndex::count($index);
             }
-            // About 160 bytes a value held (its identity, the hash entry): as many passes as the limit needs. A
-            // share is never less than the values of one batch of records: that many records are decoded at once
-            // whatever the limit is, and a smaller share would only read the database more often
+
+
+
             $parts = $budget > 0 ? (int)ceil($live / max(RecordIO::BATCH, $budget / 320)) : 1;
             $count = count($broken);
             for ($part = 0; $part < $parts; $part++) {
@@ -20024,14 +20358,14 @@ namespace noneDB\Internal\Sharding {
 use function array_flip, array_intersect_key, array_keys, bin2hex, fclose, fgets, file_get_contents, fopen, intdiv,
 is_file, max, min, random_bytes, range, strlen, substr;
 
-/**
- * @internal
- */
+
+
+
 final class LayoutSwitch
 {
-    /** @var \noneDB\Internal\Core\Kernel */
+
     private $k;
-    /** @var \noneDB\Internal\Cache\Runtime */
+
     private $rt;
 
     private $buffer;
@@ -20053,25 +20387,25 @@ final class LayoutSwitch
         unset($this->buffer, $this->cache, $this->checkpoints, $this->fieldIndex, $this->io, $this->layout, $this->locks, $this->records, $this->recovery, $this->scope, $this->segments);
     }
 
-    /**
-     * Bind what this service uses: the instance's values and the process-wide ones by reference, the
-     * other services by handle (Kernel calls it once every service exists)
-     */
+
+
+
+
     public function bind(): void
     {
     }
 
-    /**
-     * A handle to another service, bound on first use
-     */
+
+
+
     public function __get(string $name)
     {
         return $this->$name = $this->k->$name;
     }
 
-    /**
-     * Drop the handles to the kernel and the other services (the instance is gone)
-     */
+
+
+
     public function unbind(): void
     {
         $this->buffer = null;
@@ -20090,13 +20424,13 @@ final class LayoutSwitch
     }
 
 
-    /**
-     * Convert a single-layout database to the sharded layout (keys preserved, indexes rebuilt per shard):
-     * a generation switch (STORAGE_FORMAT.md §5.2). The new generation is built and verified completely
-     * before CURRENT names it; an interruption leaves the old generation or the new one, never a mix.
-     * @param string $dbname
-     * @return bool
-     */
+
+
+
+
+
+
+
     public function convertToSharded($dbname)
     {
         return $this->locks->withLock($dbname, true, function () use ($dbname) {
@@ -20121,7 +20455,7 @@ final class LayoutSwitch
             $numShards = max(1, intdiv(max($nextKey, 1) - 1, $size) + 1);
             $manifest = $this->fieldIndex->getIndexManifest($dbname);
             $format = $this->layout->readFormatRecord($dbname);
-            // The rules go with the data, byte for byte (a damaged file stays damaged: writes stay refused)
+
             $rulesPath = $this->layout->genPath($dbname, 'rules');
             $rules = is_file($rulesPath) ? file_get_contents($rulesPath) : null;
             unset($index);
@@ -20131,7 +20465,7 @@ final class LayoutSwitch
                 $meta = \noneDB\Internal\Sharding\ShardMeta::newShardMeta($size, $nextKey);
                 $meta['totalRecords'] = $live;
                 $written = 0;
-                // One shard at a time: its records read from the single segment, written with its checkpoint
+
                 for ($shardId = 0; $shardId < $numShards; $shardId++) {
                     $base = $shardId * $size;
                     $limit = min($nextKey, $base + $size);
@@ -20140,7 +20474,7 @@ final class LayoutSwitch
                     $buffer = $this->io->withExactFloats(function () use ($dbname, $base, $limit, &$shardIndex, &$count) {
                         $buffer = '';
                         $offset = 0;
-                        // The shard's records a batch at a time (a large shard size holds one batch, not the shard)
+
                         foreach ($base < $limit ? $this->records->eachSegmentBatch($dbname, null, range($base, $limit - 1)) : [] as $batch) {
                             foreach ($batch as $key => $record) {
                                 $json = $this->io->encodeRecord($record);
@@ -20150,15 +20484,15 @@ final class LayoutSwitch
                                 $count++;
                             }
                             if ($batch !== []) {
-                                // the checkpoint counts what the lines say (once a batch, not once a record)
+
                                 $shardIndex['n'] = max($shardIndex['n'], max(array_keys($batch)) - $base + 1);
                             }
                         }
                         return $buffer;
                     });
                     if ($shardId === $numShards - 1 && $nextKey - 1 > $maxKey) {
-                        // Keep the highest key ever used, as compaction does: a key index rebuilt from these
-                        // files must never hand it out again
+
+
                         $buffer .= '{"__nonedb_deleted":' . ($nextKey - 1) . "}\n";
                         $shardIndex['t'] = 1;
                         $shardIndex['n'] = $nextKey - $base;
@@ -20170,9 +20504,9 @@ final class LayoutSwitch
                     $shardIndex['s'] = strlen($buffer);
                     $shardIndex['e'] = bin2hex(random_bytes(4));
                     $buffer = null;
-                    // Verified from the file: every record of the shard is a line of it
+
                     $written += $this->countRecordLines($shardPath, $base, $base + $size);
-                    $this->checkpoints->writeCheckpointFile($shardPath, $shardId, $size, $shardIndex); // derived: best effort
+                    $this->checkpoints->writeCheckpointFile($shardPath, $shardId, $size, $shardIndex);
                     $shardIndex = null;
                     $entry = \noneDB\Internal\Sharding\ShardMeta::newShardEntry($shardId);
                     $entry['count'] = $count;
@@ -20196,15 +20530,15 @@ final class LayoutSwitch
                     }
                 }
             });
-            // The new generation is CURRENT: its shards' field and spatial indexes
+
             $this->fieldIndex->rebuildIndexesAfterSwitch($dbname);
             return true;
         }, 'convertToSharded');
     }
 
-    /**
-     * Complete lines of a data file that are records with keys in [$base, $limit)
-     */
+
+
+
     private function countRecordLines($path, $base, $limit)
     {
         $count = 0;
@@ -20225,14 +20559,14 @@ namespace noneDB\Internal\Sharding {
 
 use function count;
 
-/**
- * @internal
- */
+
+
+
 final class ShardInfo
 {
-    /** @var \noneDB\Internal\Core\Kernel */
+
     private $k;
-    /** @var \noneDB\Internal\Cache\Runtime */
+
     private $rt;
 
     private $checkpoints;
@@ -20248,25 +20582,25 @@ final class ShardInfo
         unset($this->checkpoints, $this->layout, $this->locks, $this->segments, $this->shardMeta);
     }
 
-    /**
-     * Bind what this service uses: the instance's values and the process-wide ones by reference, the
-     * other services by handle (Kernel calls it once every service exists)
-     */
+
+
+
+
     public function bind(): void
     {
     }
 
-    /**
-     * A handle to another service, bound on first use
-     */
+
+
+
     public function __get(string $name)
     {
         return $this->$name = $this->k->$name;
     }
 
-    /**
-     * Drop the handles to the kernel and the other services (the instance is gone)
-     */
+
+
+
     public function unbind(): void
     {
         $this->checkpoints = null;
@@ -20278,15 +20612,15 @@ final class ShardInfo
         $this->rt = null;
     }
 
-    // ==========================================
-    // SHARDING PUBLIC METHODS
-    // ==========================================
 
-    /**
-     * Get sharding information for a database
-     * @param string $dbname
-     * @return array|false
-     */
+
+
+
+
+
+
+
+
     public function getShardInfo($dbname)
     {
         $dbname = $this->layout->normalizeDbName($dbname);
@@ -20295,9 +20629,9 @@ final class ShardInfo
         });
     }
 
-    /**
-     * getShardInfo() of a database whose lock the caller holds (backup() and restore() read the counters)
-     */
+
+
+
     public function getShardInfoUnlocked($dbname)
     {
         if (!$this->segments->dbExists($dbname)) {
@@ -20312,7 +20646,7 @@ final class ShardInfo
                 "sharded" => false,
                 "shards" => 0,
                 "totalRecords" => \noneDB\Internal\Storage\KeyIndex::count($index),
-                "shardSize" => $this->segments->shardSizeOf($dbname), // fixed in FORMAT at creation (§4.1)
+                "shardSize" => $this->segments->shardSizeOf($dbname),
                 "nextKey" => (int)$index['n']
             );
         }
@@ -20336,14 +20670,14 @@ namespace noneDB\Internal\Sharding {
 
 use function clearstatcache, count, fclose, fgets, fopen, is_array, is_file, is_int, max, sort, strlen, substr;
 
-/**
- * @internal
- */
+
+
+
 final class ShardMeta
 {
-    /** @var \noneDB\Internal\Core\Kernel */
+
     private $k;
-    /** @var \noneDB\Internal\Cache\Runtime */
+
     private $rt;
 
     private $metaCache;
@@ -20366,10 +20700,10 @@ final class ShardMeta
         unset($this->cache, $this->checkpoints, $this->io, $this->layout, $this->locks, $this->recoveryLog, $this->segments);
     }
 
-    /**
-     * Bind what this service uses: the instance's values and the process-wide ones by reference, the
-     * other services by handle (Kernel calls it once every service exists)
-     */
+
+
+
+
     public function bind(): void
     {
         $this->metaCache = &$this->k->metaCache;
@@ -20379,17 +20713,17 @@ final class ShardMeta
         $this->noWrites = &$this->rt->noWrites;
     }
 
-    /**
-     * A handle to another service, bound on first use
-     */
+
+
+
     public function __get(string $name)
     {
         return $this->$name = $this->k->$name;
     }
 
-    /**
-     * Drop the handles to the kernel and the other services (the instance is gone)
-     */
+
+
+
     public function unbind(): void
     {
         $this->cache = null;
@@ -20404,19 +20738,19 @@ final class ShardMeta
     }
 
 
-    /**
-     * Shard list and counters of a sharded database
-     */
+
+
+
     public function getMetaPath($dbname)
     {
         return $this->layout->genPath($dbname, 'shards.json');
     }
 
-    /**
-     * Read shard metadata
-     * @param string $dbname
-     * @return array|null
-     */
+
+
+
+
+
     public function readMeta($dbname)
     {
         $meta = $this->io->atomicRead($this->getMetaPath($dbname), null);
@@ -20425,13 +20759,13 @@ final class ShardMeta
             && isset($meta['shards']) && is_array($meta['shards']) ? $meta : null;
     }
 
-    /**
-     * Get cached meta data. The cache is dropped whenever another process writes the
-     * database (generation check in withLock), so no TTL is needed.
-     * @param string $dbname
-     * @param bool $forceRefresh Force refresh from disk
-     * @return array|null
-     */
+
+
+
+
+
+
+
     public function getCachedMeta($dbname, $forceRefresh = false)
     {
         $metaPath = $this->getMetaPath($dbname);
@@ -20445,9 +20779,9 @@ final class ShardMeta
         if ($meta === null) {
             clearstatcache(true, $metaPath);
             if (is_file($metaPath)) {
-                // There but unreadable (e.g. zero-length after a power loss): rebuilt from the shards.
-                // checkIntegrity() and getMetrics() write nothing: they work with a meta derived in memory, not
-                // kept, its records counted as the rebuild would count them
+
+
+
                 if ($this->noWrites > 0) {
                     try {
                         $meta = $this->deriveShardMeta($dbname);
@@ -20475,12 +20809,12 @@ final class ShardMeta
         return null;
     }
 
-    /**
-     * Rebuild an unreadable shards.json from the shard files (exclusive lock): the shard size is FORMAT's,
-     * nextKey follows the highest key ever used. A missing shards.json is never "recovered": shard files
-     * without one are leftovers (see setOrphanShardsAside).
-     * @return array|null
-     */
+
+
+
+
+
+
     private function recoverMeta($dbname)
     {
         return $this->locks->withLock($dbname, true, function () use ($dbname) {
@@ -20499,11 +20833,11 @@ final class ShardMeta
         }, 'recovery');
     }
 
-    /**
-     * A shard list derived from the shard files alone (reads only; counters 0, recountMeta() fills them).
-     * The shard size is FORMAT's; the next key is above every key a shard file holds (tombstones included).
-     * @return array
-     */
+
+
+
+
+
     public function deriveShardMeta($dbname)
     {
         $size = $this->segments->shardSizeOf($dbname);
@@ -20531,9 +20865,9 @@ final class ShardMeta
         return $meta;
     }
 
-    /**
-     * An empty shards.json record (docs/STORAGE_FORMAT.md §5.1)
-     */
+
+
+
     public static function newShardMeta($size, $nextKey)
     {
         return ['kind' => 'shards', 'v' => 1, 'shardSize' => (int)$size, 'nextKey' => (int)$nextKey,
@@ -20545,13 +20879,13 @@ final class ShardMeta
         return ['id' => (int)$shardId, 'count' => 0, 'deleted' => 0];
     }
 
-    /**
-     * Write shard metadata (caller holds the exclusive lock)
-     * @param string $dbname
-     * @param array $meta
-     * @return bool
-     * @throws \RuntimeException when shards.json can't be written
-     */
+
+
+
+
+
+
+
     public function writeMeta($dbname, $meta, $sync = false)
     {
         $path = $this->getMetaPath($dbname);
@@ -20563,12 +20897,14 @@ final class ShardMeta
         return true;
     }
 
-    /**
-     * Recompute the per-shard and total counters of shards.json from the shard indexes
-     * @param array|null $deleted After a rollback: the counters of deleted records as they were before the write,
-     *                            ['deletedCount' => int, 'deleted' => [shard id => int]] (the data can't tell them)
-     */
-    public function recountMeta($dbname, ?array $deleted = null)
+
+
+
+
+
+
+
+    public function recountMeta($dbname, ?array $deleted = null, ?array $segments = null)
     {
         $meta = $this->getCachedMeta($dbname, true);
         if ($meta === null) {
@@ -20578,15 +20914,19 @@ final class ShardMeta
         $total = 0;
         $nextKey = 0;
         foreach ($meta['shards'] as $i => $shard) {
-            $index = $this->checkpoints->readJsonlIndex($dbname, (int)$shard['id']);
-            $count = $index === null ? 0 : \noneDB\Internal\Storage\KeyIndex::count($index);
-            $meta['shards'][$i]['count'] = $count;
             if (isset($deleted['deleted'][(int)$shard['id']])) {
                 $meta['shards'][$i]['deleted'] = $deleted['deleted'][(int)$shard['id']];
             }
+            if ($segments !== null && !isset($segments['s' . $shard['id']])) {
+                $total += (int)$shard['count'];
+                continue;
+            }
+            $index = $this->checkpoints->readJsonlIndex($dbname, (int)$shard['id']);
+            $count = $index === null ? 0 : \noneDB\Internal\Storage\KeyIndex::count($index);
+            $meta['shards'][$i]['count'] = $count;
             $total += $count;
             if ($index !== null) {
-                // n of a shard counts every key it ever had (deleted ones and the kept top tombstone too)
+
                 $nextKey = max($nextKey, \noneDB\Internal\Storage\KeyIndex::maxKey($index) + 1);
                 if ((int)$index['n'] > 0) {
                     $nextKey = max($nextKey, (int)$shard['id'] * $size + (int)$index['n']);
@@ -20609,14 +20949,14 @@ namespace noneDB\Internal\Sharding {
 use function array_column, array_diff_key, array_flip, array_keys, array_map, basename, count, date, intdiv,
 max, min, preg_match, strlen, substr;
 
-/**
- * @internal
- */
+
+
+
 final class ShardRouter
 {
-    /** @var \noneDB\Internal\Core\Kernel */
+
     private $k;
-    /** @var \noneDB\Internal\Cache\Runtime */
+
     private $rt;
 
     private $fieldIndexCache;
@@ -20639,10 +20979,10 @@ final class ShardRouter
         unset($this->checkpoints, $this->io, $this->layout, $this->locks, $this->records, $this->recovery, $this->segments, $this->shardMeta);
     }
 
-    /**
-     * Bind what this service uses: the instance's values and the process-wide ones by reference, the
-     * other services by handle (Kernel calls it once every service exists)
-     */
+
+
+
+
     public function bind(): void
     {
         $this->fieldIndexCache = &$this->k->fieldIndexCache;
@@ -20651,17 +20991,17 @@ final class ShardRouter
         $this->spatialIndexCache = &$this->k->spatialIndexCache;
     }
 
-    /**
-     * A handle to another service, bound on first use
-     */
+
+
+
     public function __get(string $name)
     {
         return $this->$name = $this->k->$name;
     }
 
-    /**
-     * Drop the handles to the kernel and the other services (the instance is gone)
-     */
+
+
+
     public function unbind(): void
     {
         $this->checkpoints = null;
@@ -20677,10 +21017,10 @@ final class ShardRouter
     }
 
 
-    /**
-     * Insert into a sharded database. Keys come from meta.nextKey; key K lives in shard intdiv(K, shardSize).
-     * @return int[] The keys of the records written (without $keyed: the new keys, ascending)
-     */
+
+
+
+
     public function insertShardedRecords($dbname, array $items, $keyed = null, $endKey = null)
     {
         $meta = $this->shardMeta->getCachedMeta($dbname, true);
@@ -20689,8 +21029,8 @@ final class ShardRouter
         }
         $size = (int)$meta['shardSize'];
         $nextKey = (int)$meta['nextKey'];
-        // The meta may lag behind the data (a meta update lost in a power loss): never hand out a key the
-        // last shard has already used
+
+
         if (!empty($meta['shards'])) {
             $last = max(array_map('intval', array_column($meta['shards'], 'id')));
             $lastIndex = $this->checkpoints->readJsonlIndex($dbname, $last);
@@ -20716,7 +21056,7 @@ final class ShardRouter
             }
         }
 
-        // Reserve the keys first: a crash later leaves a gap, never a reused key
+
         $shardPos = [];
         foreach ($meta['shards'] as $i => $shard) {
             $shardPos[(int)$shard['id']] = $i;
@@ -20729,7 +21069,7 @@ final class ShardRouter
             }
             $meta['shards'][$shardPos[$shardId]]['count'] += count($records);
         }
-        // Journal first: if we die after reserving, recovery recounts the meta from the shards
+
         foreach (array_keys($byShard) as $shardId) {
             $this->locks->markIndexesPending($dbname, $shardId, false, true);
         }
@@ -20737,8 +21077,8 @@ final class ShardRouter
         $meta['totalRecords'] = (int)$meta['totalRecords'] + count($items);
         $this->shardMeta->writeMeta($dbname, $meta);
 
-        // A failure below is undone by the rollback scope (appends of every shard cut back, counters
-        // recounted); the reserved keys stay unused and the new shards stay listed (empty)
+
+
         foreach ($byShard as $shardId => $records) {
             $index = $this->checkpoints->writableSegmentIndex($dbname, $shardId);
             if ($index === null) {
@@ -20752,22 +21092,22 @@ final class ShardRouter
         return $keys;
     }
 
-    /**
-     * Files of a shard that shards.json doesn't list (left by a shards.json update lost in a power loss, or
-     * put there by hand) must not be taken over by a new shard with the same number: their records were
-     * deleted, or belong to keys the meta doesn't know any more. They are renamed to *.orphan.{time}
-     * (reported by getDB()), never deleted.
-     */
+
+
+
+
+
+
     private function setOrphanShardsAside($dbname, array $shardIds)
     {
         if (empty($shardIds)) {
             return;
         }
-        // The directory is listed only for shards up to the highest one that had files at the last listing:
-        // above it only this process created shard files since (another process's write drops the number,
-        // invalidateDbCaches). A listing per new shard made inserts into many shards O(shards²)
-        // Only data and checkpoint files: field and spatial indexes check themselves against the data
-        // (segment epoch, covered bytes), so one left by an earlier shard of that number is never used
+
+
+
+
+
         $base = $this->layout->genDir($dbname) . 'segments/s';
         $upTo = max(array_map('intval', $shardIds));
         if (isset($this->shardFilesUpTo[$base]) && min(array_map('intval', $shardIds)) > $this->shardFilesUpTo[$base]) {
@@ -20790,7 +21130,7 @@ final class ShardRouter
                 continue;
             }
             if (!$moved) {
-                $this->locks->bumpEpoch($dbname); // a shard file of this name goes away: no cache of it is kept
+                $this->locks->bumpEpoch($dbname);
                 $moved = true;
             }
             if (!$this->io->fsRename($file, $file . $stamp)) {
@@ -20798,7 +21138,7 @@ final class ShardRouter
             }
             unset($this->indexCache[$file], $this->fieldIndexCache[$file], $this->spatialIndexCache[$file]);
         }
-        $this->shardFilesUpTo[$base] = $upTo; // after bumpEpoch(), which drops it
+        $this->shardFilesUpTo[$base] = $upTo;
     }
 }
 }
@@ -20807,14 +21147,14 @@ namespace noneDB\Internal\Storage {
 use function basename, clearstatcache, count, dirname, fclose, fgets, file_exists, filesize, fopen, implode, is_array,
 json_decode, max, preg_match, register_shutdown_function, strlen, substr, time, trim;
 
-/**
- * @internal
- */
+
+
+
 final class Buffer
 {
-    /** @var \noneDB\Internal\Core\Kernel */
+
     private $k;
-    /** @var \noneDB\Internal\Cache\Runtime */
+
     private $rt;
 
     private $autoCreateDB;
@@ -20848,10 +21188,10 @@ final class Buffer
         unset($this->checkpoints, $this->db, $this->io, $this->layout, $this->locks, $this->recovery, $this->recoveryLog, $this->scope, $this->segments, $this->shardMeta, $this->sync, $this->writer);
     }
 
-    /**
-     * Bind what this service uses: the instance's values and the process-wide ones by reference, the
-     * other services by handle (Kernel calls it once every service exists)
-     */
+
+
+
+
     public function bind(): void
     {
         $this->autoCreateDB = &$this->k->autoCreateDB;
@@ -20867,17 +21207,17 @@ final class Buffer
         $this->lockRegistry = &$this->rt->lockRegistry;
     }
 
-    /**
-     * A handle to another service, bound on first use
-     */
+
+
+
     public function __get(string $name)
     {
         return $this->$name = $this->k->$name;
     }
 
-    /**
-     * Drop the handles to the kernel and the other services (the instance is gone)
-     */
+
+
+
     public function unbind(): void
     {
         $this->checkpoints = null;
@@ -20896,38 +21236,38 @@ final class Buffer
         $this->rt = null;
     }
 
-    // ==========================================
-    // WRITE BUFFER
-    // ==========================================
-    // Optional (off by default). Buffered records have no key yet; flushing renames the buffer
-    // (buffer/pending.jsonl of the active generation) to buffer/flushing.{firstKey}.jsonl first and then
-    // inserts its records through insertRecords(), so the normal indexes and sharding logic apply.
-    // Pending buffers are flushed before every read and write, whether or not buffering is enabled.
 
-    /**
-     * Get buffer file path of a database
-     * @param string $dbname
-     * @return string
-     */
+
+
+
+
+
+
+
+
+
+
+
+
     public function getBufferPath($dbname)
     {
         return $this->layout->genPath($dbname, 'buffer/pending.jsonl');
     }
 
-    /**
-     * Check if buffer exists and has content
-     * @param string $bufferPath
-     * @return bool
-     */
+
+
+
+
+
     public function hasBuffer($bufferPath)
     {
         clearstatcache(true, $bufferPath);
         return file_exists($bufferPath) && filesize($bufferPath) > 0;
     }
 
-    /**
-     * Number of records in a buffer file; counted once, then tracked by size
-     */
+
+
+
     public function getBufferRecordCount($bufferPath)
     {
         clearstatcache(true, $bufferPath);
@@ -20943,13 +21283,13 @@ final class Buffer
         return $count;
     }
 
-    /**
-     * Read all records from a buffer file (JSONL). An unterminated last line is not a record (its
-     * append never completed).
-     * @param string $bufferPath
-     * @param bool $clean Set to false when the file holds anything that isn't a complete record line
-     * @return array
-     */
+
+
+
+
+
+
+
     public function readBufferRecords($bufferPath, &$clean = true)
     {
         $clean = true;
@@ -20978,10 +21318,10 @@ final class Buffer
         return $records;
     }
 
-    /**
-     * Before appending to a buffer: a torn last line (crashed append) goes to quarantine and is cut off,
-     * so the next record isn't glued to it. Skipped when the file has the size this process wrote last.
-     */
+
+
+
+
     private function repairBufferTail($dbname, $bufferPath)
     {
         clearstatcache(true, $bufferPath);
@@ -20999,9 +21339,9 @@ final class Buffer
         }
     }
 
-    /**
-     * Before a flushed buffer file is deleted: anything in it that wasn't a record is kept in quarantine
-     */
+
+
+
     private function quarantineBufferRest($dbname, $file)
     {
         clearstatcache(true, $file);
@@ -21013,13 +21353,13 @@ final class Buffer
         }
     }
 
-    /**
-     * True if the database has buffered records waiting
-     */
+
+
+
     private function hasPendingBuffers($dbname)
     {
-        // Under the lock the state record says it (flag 'b', set before a buffer gets records and
-        // cleared after they are flushed), so normal operations don't touch the file system for this
+
+
         $path = $this->locks->getLockPath($dbname);
         if (isset($this->lockRegistry[$path]) && $this->lockRegistry[$path]['epoch'] !== null) {
             return !empty($this->lockRegistry[$path]['flags']['b']);
@@ -21027,27 +21367,27 @@ final class Buffer
         return $this->hasBuffer($this->getBufferPath($dbname)) || !empty($this->flushingFiles($dbname));
     }
 
-    /**
-     * Buffer files whose flush was interrupted: buffer/flushing.{firstKey}.jsonl
-     */
+
+
+
     public function flushingFiles($dbname)
     {
         return $this->segments->listFilesWithPrefix($this->layout->genDir($dbname) . 'buffer/flushing.', '/^\d+\.jsonl$/');
     }
 
-    /**
-     * Flush buffered records into the database (exclusive lock)
-     * @return int Number of records flushed
-     */
+
+
+
+
     public function flushPendingBuffers($dbname)
     {
         $base = $this->layout->dbHome($dbname);
-        // Flushing inserts records, which can switch the database to shards, which flushes again: don't re-enter
+
         if (isset($this->flushingNow[$base]) || !$this->hasPendingBuffers($dbname)) {
             return 0;
         }
         return (int)$this->locks->withLock($dbname, true, function () use ($dbname, $base) {
-            // In place before the caller appended anything, else after the caller's write committed
+
             return $this->scope->runIndependent($dbname, 'flush', function () use ($dbname, $base) {
                 if (isset($this->flushingNow[$base]) || !$this->hasPendingBuffers($dbname)) {
                     return 0;
@@ -21067,8 +21407,8 @@ final class Buffer
         {
             $flushed = 0;
             $bufferPath = $this->getBufferPath($dbname);
-            // Interrupted flushes first. A flush renames the buffer to flushing.{firstKey}.jsonl: the
-            // rename records atomically which keys its records get, so replaying it is idempotent.
+
+
             foreach ($this->flushingFiles($dbname) as $file) {
                 preg_match('/flushing\.(\d+)\.jsonl$/', $file, $m);
                 $flushed += $this->flushBufferFile($dbname, $file, (int)$m[1]);
@@ -21079,13 +21419,25 @@ final class Buffer
                 }
                 $startKey = $this->nextKeyOf($dbname);
                 $flushingPath = dirname($bufferPath) . '/flushing.' . $startKey . '.jsonl';
-                if (!$this->sync->renameWithRetry($bufferPath, $flushingPath)) {
-                    throw new \RuntimeException("noneDB: could not flush the write buffer of database '{$dbname}'");
+                $renamed = $this->sync->renameWithRetry($bufferPath, $flushingPath);
+                try {
+                    if (!$renamed) {
+                        throw new \RuntimeException("noneDB: could not flush the write buffer of database '{$dbname}'");
+                    }
+                    $this->bufferEnds[$bufferPath] = 0;
+
+                    $this->sync->requireSync(null, dirname($bufferPath), 'dir');
+                    $flushed += $this->flushBufferFile($dbname, $flushingPath, $startKey);
+                } catch (\Throwable $e) {
+                    if (file_exists($flushingPath)) {
+
+
+
+
+                        $this->locks->noteWrite($flushingPath);
+                    }
+                    throw $e;
                 }
-                $this->bufferEnds[$bufferPath] = 0; // the buffer is gone: the next append creates it
-                // The rename must survive a power loss before records get keys (else replayed twice)
-                $this->sync->requireSync(null, dirname($bufferPath), 'dir');
-                $flushed += $this->flushBufferFile($dbname, $flushingPath, $startKey);
             }
             unset($this->bufferCounts[$bufferPath]);
             $this->locks->setBufferFlag($dbname, false);
@@ -21094,10 +21446,10 @@ final class Buffer
         }
     }
 
-    /**
-     * Insert the records of one buffer file, starting at $startKey
-     * @return int
-     */
+
+
+
+
     private function flushBufferFile($dbname, $file, $startKey)
     {
         $records = $this->readBufferRecords($file, $clean);
@@ -21107,7 +21459,7 @@ final class Buffer
                 throw new \RuntimeException("noneDB: flushing the write buffer of '{$dbname}' failed: " . $result['error']);
             }
         }
-        $this->scope->commitIndependentStep($dbname); // the records are stored for good before their buffer goes
+        $this->scope->commitIndependentStep($dbname);
         if (!$clean) {
             $this->quarantineBufferRest($dbname, $file);
         }
@@ -21115,9 +21467,9 @@ final class Buffer
         return count($records);
     }
 
-    /**
-     * The key the next inserted record gets
-     */
+
+
+
     private function nextKeyOf($dbname)
     {
         if ($this->segments->isSharded($dbname)) {
@@ -21125,13 +21477,17 @@ final class Buffer
             return $meta === null ? 0 : (int)$meta['nextKey'];
         }
         $index = $this->checkpoints->writableSegmentIndex($dbname, null);
-        return $index === null ? 0 : (int)$index['n'];
+        if ($index === null) {
+            return 0;
+        }
+        $this->checkpoints->releaseSegmentIndex($dbname, null, $index);
+        return (int)$index['n'];
     }
-    /**
-     * Append validated records to the database's write buffer (exclusive lock)
-     * @param array $encodings The records as they are stored, one string each (Crud::validateInsertData())
-     * @return array
-     */
+
+
+
+
+
     public function insertBuffered($dbname, array $encodings)
     {
         if (!$this->segments->dbExists($dbname)) {
@@ -21144,9 +21500,9 @@ final class Buffer
         $lines = implode("\n", $encodings) . "\n";
 
         $bufferPath = $this->getBufferPath($dbname);
-        // One size for the flush limits, the torn tail and the count. The size this process's last append
-        // left holds while no other process wrote the database: a write of another process moves the lock
-        // generation, which drops this cache (CacheManager::invalidateDbCaches), so no stat per insert.
+
+
+
         $size = $this->bufferEnds[$bufferPath] ?? null;
         if ($size === null) {
             clearstatcache(true, $bufferPath);
@@ -21171,7 +21527,7 @@ final class Buffer
         if ($this->io->appendToFile($bufferPath, $lines, $dbname) === false) {
             throw new \RuntimeException("noneDB: failed to write the write buffer of database '{$dbname}'; nothing was written");
         }
-        $size += strlen($lines); // the append ended there (checked against the file next time)
+        $size += strlen($lines);
         $this->bufferCounts[$bufferPath] = [$size, $count + count($encodings)];
         $this->bufferEnds[$bufferPath] = $size;
         if (!isset($this->bufferLastFlush[$dbname])) {
@@ -21184,14 +21540,14 @@ final class Buffer
         return ["n" => count($encodings)];
     }
 
-    /**
-     * Check if a buffer that holds records needs flushing (size, count, or time based)
-     * @param string $bufferPath
-     * @param string $flushKey Key for tracking last flush time
-     * @param int $size Its size in bytes (more than 0)
-     * @param int|null $count Its number of records, when the caller knows it
-     * @return bool
-     */
+
+
+
+
+
+
+
+
     private function shouldFlushBuffer($bufferPath, $flushKey, $size, $count = null)
     {
         if ($size >= $this->bufferSizeLimit) {
@@ -21209,16 +21565,16 @@ final class Buffer
         return false;
     }
 
-    /**
-     * Register shutdown handler for flushing all buffers
-     */
+
+
+
     private function registerShutdownHandler()
     {
         if ($this->shutdownHandlerRegistered) {
             return;
         }
         if ($this->bufferAutoFlushOnShutdown) {
-            // Weak reference: the handler must not keep the instance alive until shutdown
+
             $ref = \WeakReference::create($this->k);
             register_shutdown_function(static function () use ($ref) {
                 $db = $ref->get();
@@ -21226,8 +21582,8 @@ final class Buffer
                     try {
                         $db->maintenance->flushAllBuffers();
                     } catch (\Throwable $e) {
-                        // The records stay in the buffer (committed): the next access flushes them. An
-                        // exception here would end the script with a fatal error after its work was done.
+
+
                     }
                 }
             });
@@ -21244,17 +21600,17 @@ range, sprintf, strlen, strpos, strrpos, substr, time;
 
 use const LOCK_EX, LOCK_SH;
 
-/**
- * @internal
- */
+
+
+
 final class Checkpoints
 {
-    /** @var \noneDB\Internal\Core\Kernel */
+
     private $k;
-    /** @var \noneDB\Internal\Cache\Runtime */
+
     private $rt;
 
-    /** @var array<string, string> data file => its checkpoint file (a pure memo of ckptPath()) */
+
     private static $ckptPaths = [];
 
     private $currentGenerations;
@@ -21294,10 +21650,10 @@ final class Checkpoints
         unset($this->cache, $this->fieldIndex, $this->globalFieldIndex, $this->io, $this->locks, $this->recovery, $this->recoveryLog, $this->rtree, $this->secondary, $this->segments, $this->shardMeta);
     }
 
-    /**
-     * Bind what this service uses: the instance's values and the process-wide ones by reference, the
-     * other services by handle (Kernel calls it once every service exists)
-     */
+
+
+
+
     public function bind(): void
     {
         $this->currentGenerations = &$this->k->currentGenerations;
@@ -21320,17 +21676,17 @@ final class Checkpoints
         $this->decodeDue = &$this->rt->decodeDue;
     }
 
-    /**
-     * A handle to another service, bound on first use
-     */
+
+
+
     public function __get(string $name)
     {
         return $this->$name = $this->k->$name;
     }
 
-    /**
-     * Drop the handles to the kernel and the other services (the instance is gone)
-     */
+
+
+
     public function unbind(): void
     {
         $this->cache = null;
@@ -21348,31 +21704,31 @@ final class Checkpoints
         $this->rt = null;
     }
 
-    // ==========================================
-    // JSONL SEGMENT INDEX
-    // ==========================================
 
-    /**
-     * Get JSONL index path
-     * @param string $dbname
-     * @param int|null $shardId Null for non-sharded
-     * @return string
-     */
+
+
+
+
+
+
+
+
+
     public function getJsonlIndexPath($dbname, $shardId = null)
     {
-        // Hot path: the cached path while its generation is still the active one (no call)
+
         $k = $shardId ?? -1;
         $paths = $this->genPaths[$dbname] ?? null;
         if (isset($paths['kix'][$k]) && $paths['gen'] === ($this->currentGenerations[$this->lockPaths[$dbname]] ?? null)) {
             return $paths['kix'][$k];
         }
-        $path = self::ckptPath($this->segments->segDataPath($dbname, $shardId)); // (it leaves the paths of the active generation)
+        $path = self::ckptPath($this->segments->segDataPath($dbname, $shardId));
         return $this->genPaths[$dbname]['kix'][$k] = $path;
     }
 
-    /**
-     * Checkpoint of a data file: segments/{seg}.jsonl -> segments/{seg}.kix
-     */
+
+
+
     public static function ckptPath($dataPath)
     {
         if (isset(self::$ckptPaths[$dataPath])) {
@@ -21389,25 +21745,25 @@ final class Checkpoints
         return KeyIndex::emptyIndex();
     }
 
-    /**
-     * A segment's key index (offset and length of every live record), from the cache, or loaded from its
-     * checkpoint and the data after it
-     * @param string $dbname
-     * @param int|null $shardId
-     * @return array|null Null when the segment doesn't exist
-     */
+
+
+
+
+
+
+
     public function readJsonlIndex($dbname, $shardId = null, $path = null)
     {
         $path = $path ?? $this->getJsonlIndexPath($dbname, $shardId);
-        // A cached index was checked against its data file (no file check on this hot path, and no path of the data
-        // file)
+
+
         if (isset($this->indexCache[$path])) {
             $this->cacheTouch[$path] = ++$this->cacheTick;
             if (isset($this->verifiedIndexes[$path])) {
                 if (($this->indexCache[$path]['kb'] !== '' || empty($this->indexCache[$path]['few'])) && $this->indexCache[$path]['ses'] !== $this->sessionCounter) {
-                    // One more operation: a body is decoded once they have paid for it (a database of few segments
-                    // decodes earlier: loadSegmentIndex(), decodeDueIndexes()); they count on after that for the
-                    // data bytes of a segment (RecordIO::heldData()), which a database of few segments doesn't hold
+
+
+
                     $this->indexCache[$path]['ses'] = $this->sessionCounter;
                     if ((++$this->indexCache[$path]['uses'] + $this->indexCache[$path]['looked']) * self::KEYS_PER_LOOKUP >= $this->indexCache[$path]['live']
                         && $this->indexCache[$path]['kb'] !== '') {
@@ -21417,8 +21773,8 @@ final class Checkpoints
                 $this->metrics['hits']++;
                 return $this->indexCache[$path];
             }
-            // Another process wrote the database since this one cached the index, without replacing a data
-            // file (same epoch): the data only grew, the new lines are replayed
+
+
             $dataPath = $this->segments->segDataPath($dbname, $shardId);
             $index = $this->indexCache[$path];
             unset($this->indexCache[$path]);
@@ -21435,16 +21791,16 @@ final class Checkpoints
                 return $this->indexCache[$path];
             }
         }
-        return $this->loadSegmentIndex($dbname, $shardId); // (null for a segment without a data file)
+        return $this->loadSegmentIndex($dbname, $shardId);
     }
 
-    /**
-     * Load a segment index: its checkpoint when it fits the data file, then the lines after it. A
-     * checkpoint that doesn't fit (the data changed behind it) rebuilds the index and the segment's
-     * secondary indexes under the exclusive lock; a missing one (or one of an unknown version) only
-     * replays the whole file.
-     * @return array|null
-     */
+
+
+
+
+
+
+
     private function loadSegmentIndex($dbname, $shardId)
     {
         $dataPath = $this->segments->segDataPath($dbname, $shardId);
@@ -21459,7 +21815,7 @@ final class Checkpoints
         }
         $size = (int)filesize($dataPath);
         $this->metrics['misses']++;
-        // A checkpoint whose header, body length or a block crc is not valid is no checkpoint (full replay)
+
         $checkpoint = KeyIndex::readFile($path);
         if ($checkpoint !== null) {
             $this->cache->noteIndexRead(KeyIndex::HEADER + strlen($checkpoint[1]));
@@ -21467,17 +21823,17 @@ final class Checkpoints
                 if ($this->noWrites === 0) {
                     return $this->repairSegmentIndex($dbname, $shardId);
                 }
-                $checkpoint = null; // a call that writes nothing replays the lines in memory and leaves the files
+                $checkpoint = null;
             }
         }
         if ($checkpoint !== null) {
             $index = KeyIndex::fromFile($checkpoint[0], $checkpoint[1]);
-            $index['ckh'] = $checkpoint[0]['h']; // checked: the crc of the bytes before ck
+            $index['ckh'] = $checkpoint[0]['h'];
         } else {
             $index = $this->newJsonlIndex();
         }
         $this->replaySegment($dbname, $shardId, $index, $size);
-        $index['ses'] = $this->sessionCounter; // the operation that loads it is its first
+        $index['ses'] = $this->sessionCounter;
         $index['uses'] = 1;
         $this->indexCache[$path] = $index;
         $this->verifiedIndexes[$path] = true;
@@ -21486,13 +21842,13 @@ final class Checkpoints
         $this->cacheTouch[$path] = ++$this->cacheTick;
         $this->cacheGrew = true;
         if ($index['ck'] < 0) {
-            // No checkpoint to continue (missing, empty): the next write session of this process writes one
+
             $this->uncheckpointed[$this->locks->getLockPath($dbname)][$shardId === null ? 'main' : $shardId] = $shardId;
         }
         $this->maybeReaderCheckpoint($dbname, $shardId);
-        // A database of few segments (§6.4): a small body decoded at its first use, except in the process's
-        // first operation (a single cold operation keeps the body); any other at the start of the database's
-        // next operation (LockManager::lockSession() calls decodeDueIndexes())
+
+
+
         if (!empty($this->indexCache[$path]['few']) && $this->indexCache[$path]['kb'] !== '') {
             if (strlen($this->indexCache[$path]['kb']) <= self::DECODE_AT_FIRST_USE && $this->sessionCounter >= 2) {
                 $this->decodeKeyIndex($path);
@@ -21504,10 +21860,10 @@ final class Checkpoints
         return $this->indexCache[$path];
     }
 
-    /**
-     * True when a checkpoint covering $covered bytes belongs to this data file: within it, at a line end,
-     * and the bytes before $covered have the checksum it recorded
-     */
+
+
+
+
     public function checkpointFits($dataPath, $covered, $size, $crc)
     {
         if ($covered < 0 || $covered > $size || !is_string($crc)) {
@@ -21516,9 +21872,9 @@ final class Checkpoints
         return $this->segmentCrc($dataPath, $covered) === $crc;
     }
 
-    /**
-     * crc32b of the up to 256 bytes before $offset of a data file; null when $offset is not a line end
-     */
+
+
+
     public function segmentCrc($dataPath, $offset)
     {
         if ($offset === 0) {
@@ -21535,15 +21891,15 @@ final class Checkpoints
         return strlen($bytes) === $offset - $start && substr($bytes, -1) === "\n" ? sprintf('%08x', crc32($bytes)) : null;
     }
 
-    /**
-     * Apply the complete lines of bytes [s, $size) of a segment's data file to its index: the last line of
-     * a key wins, a tombstone deletes. An unterminated tail stays outside ("s" ends before it; the next
-     * writer quarantines and cuts it). A complete line that doesn't decode (a damaged region before it,
-     * STORAGE_FORMAT.md §6.1) is salvaged when a record or tombstone can be found at its end, and reported
-     * either way.
-     * @param array|null $hint an earlier index of the segment (p/l), used to find records in damaged lines
-     * @param bool $report Report salvaged and skipped lines (not for checkIntegrity())
-     */
+
+
+
+
+
+
+
+
+
     public function replaySegment($dbname, $shardId, array &$index, $size, $hint = null, $report = true)
     {
         $from = (int)$index['s'];
@@ -21563,7 +21919,7 @@ final class Checkpoints
         $p = $index['p'];
         $l = $index['l'];
         $x = $index['x'];
-        unset($index['p'], $index['l'], $index['x']); // sole owner: changed in place, not copied
+        unset($index['p'], $index['l'], $index['x']);
         $hasBody = $index['kb'] !== '';
         $live = $index['live'];
         $n = (int)$index['n'];
@@ -21574,7 +21930,7 @@ final class Checkpoints
         $events = [];
         fseek($fp, $from);
         $read = $from;
-        $offset = $from;  // file offset of $buffer[0]
+        $offset = $from;
         $buffer = '';
         while ($read < $size) {
             $chunk = fread($fp, min(1048576, $size - $read));
@@ -21587,7 +21943,7 @@ final class Checkpoints
             while (($newline = strpos($buffer, "\n", $pos)) !== false) {
                 $json = substr($buffer, $pos, $newline - $pos);
                 $lineOffset = $offset + $pos;
-                $entry = $this->classifyLine($json, $base, $limit); // a key of another shard is no line of this one
+                $entry = $this->classifyLine($json, $base, $limit);
                 if ($entry === null) {
                     if ($oldEnds === null) {
                         $oldEnds = [];
@@ -21609,7 +21965,7 @@ final class Checkpoints
                     $d++;
                 } else {
                     $key = $entry[1];
-                    // The key's record so far: written since the checkpoint (p), deleted since (x), or in the body
+
                     $inBody = $hasBody && !isset($x[$key]) && KeyIndex::baseGet($index, $key) !== null;
                     $existed = isset($p[$key]) || $inBody;
                     if ($entry[0] === 't') {
@@ -21659,9 +22015,9 @@ final class Checkpoints
         }
     }
 
-    /**
-     * A segment index changed by a write (exclusive lock): cached, and checkpointed when the session ends
-     */
+
+
+
     public function storeSegmentIndex($dbname, $shardId, array $index)
     {
         $path = $this->getJsonlIndexPath($dbname, $shardId);
@@ -21670,9 +22026,9 @@ final class Checkpoints
         $this->lockRegistry[$this->locks->getLockPath($dbname)]['touched'][$shardId === null ? 'main' : $shardId] = $shardId;
     }
 
-    /**
-     * True when the lines after a segment's checkpoint are many enough to write a new one
-     */
+
+
+
     private function needsCheckpoint(array $index)
     {
         return (int)$index['ck'] < 0
@@ -21680,12 +22036,12 @@ final class Checkpoints
             || (int)$index['s'] - (int)$index['ck'] >= self::CHECKPOINT_BYTES;
     }
 
-    /**
-     * Write the checkpoint file of a data file's key index (an index with its epoch; exclusive lock, or a reader:
-     * the content is the data's): [layout, slots, body, max, live, header, base], or null when its bytes don't end
-     * at a line or the file can't be written
-     * @return array|null
-     */
+
+
+
+
+
+
     public function writeCheckpointFile($dataPath, $shardId, $shardSize, array $index)
     {
         $crc = $this->segmentCrc($dataPath, (int)$index['s']);
@@ -21707,11 +22063,11 @@ final class Checkpoints
         return [$layout, $slots, $body, $max, $live, $header, $base];
     }
 
-    /**
-     * Write a segment's checkpoint (best effort: a failure only means a longer replay next time). An
-     * index without epoch gets one, which only the exclusive lock holder may assign.
-     * @return bool
-     */
+
+
+
+
+
     public function writeCheckpoint($dbname, $shardId, array &$index)
     {
         if ($this->noWrites > 0) {
@@ -21723,9 +22079,9 @@ final class Checkpoints
             if (!$exclusive) {
                 return false;
             }
-            // An index without epoch was replayed from a data file that had no checkpoint (a new segment has its
-            // epoch from the session that makes it). The checkpoint that is gone named one, which a process may
-            // still hold: the segment's new epoch comes under a new lock epoch (STORAGE_FORMAT.md §6.4)
+
+
+
             $this->locks->bumpEpoch($dbname);
             $index['e'] = bin2hex(random_bytes(4));
         }
@@ -21736,9 +22092,9 @@ final class Checkpoints
         }
         [$layout, $slots, $body, $max, $live, $header, $base] = $written;
         if ($index['kb'] !== '') {
-            $index = KeyIndex::rebased($index, $layout, $slots, $body, $max, $base); // compact again
+            $index = KeyIndex::rebased($index, $layout, $slots, $body, $max, $base);
         }
-        // (an index held as arrays stays so: it is in use, or was just replayed whole; eviction compacts it)
+
         $index['live'] = $live;
         $index['updated'] = $header['updated'];
         $index['ck'] = (int)$index['s'];
@@ -21749,9 +22105,9 @@ final class Checkpoints
         return true;
     }
 
-    /**
-     * End of a successful write session: checkpoint the segments it changed that need one
-     */
+
+
+
     public function checkpointTouchedSegments($dbname, $lock)
     {
         $touched = $this->lockRegistry[$lock]['touched'] ?? [];
@@ -21767,20 +22123,20 @@ final class Checkpoints
             try {
                 $this->writeCheckpoint($dbname, $shardId, $index);
             } catch (\Throwable $ignored) {
-                // a checkpoint is never needed for correctness
+
             }
         }
         $this->lockRegistry[$lock]['touched'] = [];
         if ($touched === [] || ($this->fieldIndexCache === [] && $this->spatialIndexCache === []) || !$this->segments->has($dbname, Segments::INDEXES)) {
-            // nothing written to a segment (a session that dropped the database is one: nothing is asked about a
-            // database that is gone), or the process holds nothing of any index, not even a list of indexes (a
-            // process that only writes: the reader that uses an index checkpoints it), or no index: the usual
-            // write never makes the index services
+
+
+
+
             return;
         }
         foreach ($touched as $name => $shardId) {
             if (!isset($this->indexCache[$paths[$name]])) {
-                continue; // dropped by the cache limit during the session: the next reader that loads it checkpoints it
+                continue;
             }
             try {
                 $this->secondary->checkpointSegmentSecondaries($dbname, $shardId);
@@ -21792,11 +22148,11 @@ final class Checkpoints
         }
     }
 
-    /**
-     * A reader that replayed a long tail writes the checkpoint itself (shared lock: the data can't change,
-     * the content is the same as a writer's; no generation bump). Only on top of an existing checkpoint with
-     * an epoch, and not inside a write session of this process (that one checkpoints at its end).
-     */
+
+
+
+
+
     private function maybeReaderCheckpoint($dbname, $shardId)
     {
         $lock = $this->locks->getLockPath($dbname);
@@ -21814,9 +22170,9 @@ final class Checkpoints
         }
     }
 
-    /**
-     * Position of the last "\n" in bytes [$from, $to) of a file, -1 if there is none
-     */
+
+
+
     public function lastNewlineIn($path, $from, $to)
     {
         $fp = @fopen($path, 'rb');
@@ -21841,13 +22197,13 @@ final class Checkpoints
         }
     }
 
-    /**
-     * Rebuild a segment index from its data file (exclusive lock, upgrading a shared one): a checkpoint
-     * that doesn't fit the data, a key the index points at that isn't there. The rebuilt index has a new
-     * epoch, so the segment's field and spatial indexes are rebuilt as well (STORAGE_FORMAT.md §6.5).
-     * @param bool $secondaries Also rebuild field/spatial indexes when needed (recovery does it itself)
-     * @return array|null
-     */
+
+
+
+
+
+
+
     public function repairSegmentIndex($dbname, $shardId, $secondaries = true)
     {
         return $this->locks->withLock($dbname, true, function () use ($dbname, $shardId, $secondaries) {
@@ -21866,9 +22222,9 @@ final class Checkpoints
             if ($shardId !== null) {
                 $this->shardMeta->recountMeta($dbname);
             }
-            // The rebuilt index has a new epoch: every field and spatial index of the segment is invalid now (§6.5),
-            // also when the entries are the old ones (the data changed in place). Built again while this exclusive
-            // lock is held, not by the next reader
+
+
+
             if ($secondaries) {
                 $this->rebuildSecondaryIndexes($dbname, [$shardId]);
             }
@@ -21877,9 +22233,9 @@ final class Checkpoints
     }
 
 
-    /**
-     * The key index a checkpoint file on disk holds (valid by the format, not checked against the data), or null
-     */
+
+
+
     private function checkpointOnDisk($path)
     {
         $checkpoint = KeyIndex::readFile($path);
@@ -21890,10 +22246,10 @@ final class Checkpoints
         return KeyIndex::fromFile($checkpoint[0], $checkpoint[1]);
     }
 
-    /**
-     * Rebuild field and spatial indexes of some segments (and the global ones of a sharded database)
-     * from the data. Caller holds the exclusive lock.
-     */
+
+
+
+
     public function rebuildSecondaryIndexes($dbname, array $segments)
     {
         $manifest = $this->fieldIndex->getIndexManifest($dbname);
@@ -21901,8 +22257,8 @@ final class Checkpoints
             return;
         }
         $known = $this->segments->listSegments($dbname);
-        // One index that can't be built must never lock the whole database: it is dropped (queries scan,
-        // the next write or query builds it again) and logged
+
+
         $guard = function (callable $build, $what, array $files) use ($dbname) {
             try {
                 $build();
@@ -21952,15 +22308,15 @@ final class Checkpoints
         }
     }
 
-    /**
-     * Index of a segment a writer is about to change (exclusive lock), taken out of the cache: the
-     * writer changes it in place and stores it back (storeSegmentIndex). Checked against the data file
-     * when it was not yet known to match it: an unterminated tail (crashed append) is quarantined and cut
-     * off, so the next line can't be glued to it. That look at the file is taken once per process and
-     * segment: appendToFile() compares the size it finds with the index at every append (no extra system
-     * call) and cuts a torn tail the same way, also one another process left since.
-     * @return array|null
-     */
+
+
+
+
+
+
+
+
+
     public function writableSegmentIndex($dbname, $shardId)
     {
         $path = $this->getJsonlIndexPath($dbname, $shardId);
@@ -21982,13 +22338,13 @@ final class Checkpoints
             }
             $this->writableIndexes[$path] = true;
         }
-        unset($this->indexCache[$path]); // the caller is its only holder until it stores it back
+        unset($this->indexCache[$path]);
         return $index;
     }
 
-    /**
-     * A writer's index goes back to the cache unchanged (nothing to write after all)
-     */
+
+
+
     public function releaseSegmentIndex($dbname, $shardId, array $index)
     {
         $path = $this->getJsonlIndexPath($dbname, $shardId);
@@ -21996,12 +22352,12 @@ final class Checkpoints
         $this->verifiedIndexes[$path] = true;
     }
 
-    /**
-     * Rebuild a segment index from the whole data file and write its checkpoint (exclusive lock): new
-     * segment epoch, as there is no checkpoint it continues
-     * @param array|null $old The checkpoint found (created time, key counter, records in damaged lines)
-     * @return array
-     */
+
+
+
+
+
+
     public function rebuildSegmentIndexFromData($dbname, $shardId, $old = null)
     {
         $dataPath = $this->segments->segDataPath($dbname, $shardId);
@@ -22016,8 +22372,8 @@ final class Checkpoints
             }
         }
         clearstatcache(true, $dataPath);
-        $this->replaySegment($dbname, $shardId, $index, (int)@filesize($dataPath), $old); // its entries only if a line is damaged
-        $this->locks->bumpEpoch($dbname); // no process goes on with the epoch the segment had (STORAGE_FORMAT.md §6.4)
+        $this->replaySegment($dbname, $shardId, $index, (int)@filesize($dataPath), $old);
+        $this->locks->bumpEpoch($dbname);
         $index['e'] = bin2hex(random_bytes(4));
         $path = self::ckptPath($dataPath);
         $this->indexCache[$path] = $index;
@@ -22026,10 +22382,10 @@ final class Checkpoints
         return $this->indexCache[$path];
     }
 
-    /**
-     * Classify one complete data line: ['r', key, 0, length] (record), ['t', key] (tombstone), or null
-     * when it isn't a valid line of this segment
-     */
+
+
+
+
     public function classifyLine($json, $base, $limit)
     {
         $record = json_decode($json, true);
@@ -22047,13 +22403,13 @@ final class Checkpoints
         return null;
     }
 
-    /**
-     * Find a record or tombstone at the end of a line that doesn't decode (a damaged region before it).
-     * First where the earlier index says a record ended; then candidates from the
-     * rightmost "{" leftwards: inside a record no "{" starts a JSON text that also ends the line, so the
-     * first one that decodes is where the record starts.
-     * @return array|null Like classifyLine(), with the record's offset inside the line
-     */
+
+
+
+
+
+
+
     public function salvageLine($json, $lineOffset, array $oldEnds, $base, $limit)
     {
         $end = $lineOffset + strlen($json);
@@ -22078,9 +22434,9 @@ final class Checkpoints
         return null;
     }
 
-    /**
-     * classifyLine() for a salvage candidate: also requires an object whose last member is "key"
-     */
+
+
+
     private function classifySalvaged($candidate, $base, $limit)
     {
         $entry = $this->classifyLine($candidate, $base, $limit);
@@ -22092,41 +22448,41 @@ final class Checkpoints
         return end($keys) === 'key' && $keys !== range(0, count($keys) - 1) ? $entry : null;
     }
 
-    // Segment index: checkpoint + replay (docs/STORAGE_FORMAT.md §6.4). The data file is a log; the .kix
-    // file is a checkpoint of the index at byte offset "s" of it: a 512-byte JSON header ("kind":"kix", "v":1,
-    // layout, base, slots, live, n next key, d garbage lines, t tombstone lines, s, h = crc32b of the up to 256
-    // bytes before s, e segment epoch, z shard size, sid shard id), then the slots in 4 KiB blocks with their crc
-    // (KeyIndex). Loading reads the checkpoint and replays the complete lines after S (an unterminated tail is never
-    // part of it, readers never cut it). Writes append to the data and update the cached index only; a
-    // write session writes a new checkpoint of a segment it changed once its tail reached 64 lines plus
-    // 1/16 of the live records, or 1 MiB (checkpointTouchedSegments). A checkpoint counts only for its data
-    // file: S within it, at a line end, h matching; a data file is replaced only after its checkpoint was
-    // deleted. "e" is the segment's data epoch for the secondary indexes: new when the data file is
-    // replaced or the index rebuilt without a checkpoint, assigned only under the exclusive lock.
-    // Runtime keys of a cached index (never written): "ck" = S of the checkpoint on disk (-1: none),
-    // "tl" = lines after it.
 
-    /** A key index body of at most DECODE_MAX_KEYS keys may be decoded into arrays */
+
+
+
+
+
+
+
+
+
+
+
+
+
+
     private const DECODE_MAX_KEYS = 250000;
-    /** A body of at most this many bytes, in a database of few segments, is decoded at its first use (§6.4) */
+
     private const DECODE_AT_FIRST_USE = 65536;
-    /** Estimated memory of a decoded key index per key */
+
     private const DECODED_KEY_BYTES = 80;
-    /**
-     * Keys whose decoding costs about what one key lookup costs more on a body than on arrays (measured:
-     * 0.17 µs per key to decode, 1.3 µs more per lookup on a body)
-     */
+
+
+
+
     private const KEYS_PER_LOOKUP = 8;
 
-    /**
-     * Decode a cached key index body into arrays (lookups at array speed) when it has at most
-     * DECODE_MAX_KEYS keys and memory allows (CacheManager::decodeFits()). In a database of few segments
-     * (Segments::FEW_SEGMENTS: each is in constant use): at its first use when the body is at most
-     * DECODE_AT_FIRST_USE bytes (loadSegmentIndex()), else at its second operation. Otherwise once the
-     * lookups through the body have paid for decoding: operations (one key each, counted in readJsonlIndex())
-     * and keys looked up in bulk (noteLookups()), KEYS_PER_LOOKUP live keys each. Light use keeps the body:
-     * a cold query over many segments, a few reads of each segment.
-     */
+
+
+
+
+
+
+
+
+
     private function decodeKeyIndex($path)
     {
         $live = $this->indexCache[$path]['live'];
@@ -22136,11 +22492,11 @@ final class Checkpoints
         }
     }
 
-    /**
-     * Start of an operation (lock session) on a database of few segments: the key index bodies an earlier
-     * operation loaded are decoded now (§6.4), whether this operation reads them or not. Called once the
-     * lock state was checked: an index another process made stale is gone from the cache by then.
-     */
+
+
+
+
+
     public function decodeDueIndexes($lockPath)
     {
         foreach ($this->decodeDue[$lockPath] as $path => $unused) {
@@ -22151,10 +22507,10 @@ final class Checkpoints
         unset($this->decodeDue[$lockPath]);
     }
 
-    /**
-     * A segment's key index for a read of every record: a whole read decodes the body anyway, so the decoded
-     * index is kept (when memory allows) and the writes that often follow such a read work on arrays
-     */
+
+
+
+
     public function decodedIndex($dbname, $shardId)
     {
         $index = $this->readJsonlIndex($dbname, $shardId);
@@ -22166,7 +22522,7 @@ final class Checkpoints
         return $this->indexCache[$path] ?? $index;
     }
 
-    /** Keys looked up in bulk through the key index body of a data file (see decodeKeyIndex()) */
+
     public function noteLookups($dataPath, $n)
     {
         $path = self::ckptPath($dataPath);
@@ -22190,26 +22546,26 @@ fclose, fopen, fread, fstat, json_decode, json_encode, ksort, max, min, pack, ra
 
 use const JSON_UNESCAPED_SLASHES, PHP_INT_MAX, PHP_INT_MIN;
 
-/**
- * A key index is an array: the checkpoint's members (n, d, t, s, e, created, updated, z, sid), the runtime
- * members ck (bytes the checkpoint on disk covers, -1 none) and tl (lines replayed after it), and the keys:
- * - kb: the verified body of the checkpoint (blocks of 4096 bytes with their crc), kl its layout ('dense' or
- *   'sparse'), kbase its first key, kslots its slots (dense) or entries (sparse), kmax its highest live key;
- * - p / l: offset and length of every key written since the checkpoint; x: keys of the body deleted since;
- * - live: the number of live keys.
- * No per-key array of the whole segment is built: a body costs 12 bytes per slot.
- * @internal
- */
+
+
+
+
+
+
+
+
+
+
 final class KeyIndex
 {
     public const HEADER = 512;
     public const BLOCK = 4096;
-    public const DENSE_SLOTS = 341;   // 341 offsets (8 bytes) then 341 lengths (4 bytes) = 4092 bytes + the crc
-    public const SPARSE_ENTRIES = 255; // 255 keys (4), offsets (8), lengths (4) = 4080 bytes, zero bytes up to 4092, the crc
-    /** crc32 of bytes followed by their own crc32 (u32 little-endian): a block checks with one call */
+    public const DENSE_SLOTS = 341;
+    public const SPARSE_ENTRIES = 255;
+
     public const CRC_RESIDUE = 0x2144DF1C;
 
-    /** An empty key index */
+
     public static function emptyIndex(): array
     {
         $now = time();
@@ -22218,9 +22574,9 @@ final class KeyIndex
             'p' => [], 'l' => [], 'x' => [], 'looked' => 0, 'uses' => 0, 'ses' => -1];
     }
 
-    // ------------------------------------------------------------------ lookups
 
-    /** [offset, length] of a key in the body, or null */
+
+
     public static function baseGet(array $index, int $key): ?array
     {
         $kb = $index['kb'];
@@ -22275,9 +22631,9 @@ final class KeyIndex
         return $index['live'];
     }
 
-    /**
-     * Point a key at a line; true when the key had a record before (its old line becomes garbage)
-     */
+
+
+
     public static function set(array &$index, int $key, int $offset, int $length): bool
     {
         $existed = isset($index['p'][$key]) || (!isset($index['x'][$key]) && self::baseGet($index, $key) !== null);
@@ -22290,10 +22646,10 @@ final class KeyIndex
         return $existed;
     }
 
-    /**
-     * Point the keys of appended lines at them: $lines [key => line without "\n"] written in this order from
-     * byte $offset. Returns how many keys had a record before (their old lines are garbage now).
-     */
+
+
+
+
     public static function setLines(array &$index, array $lines, int $offset): int
     {
         $replaced = 0;
@@ -22331,12 +22687,12 @@ final class KeyIndex
         return $replaced;
     }
 
-    /** Delete keys; returns how many had a record */
+
     public static function removeMany(array &$index, array $keys): int
     {
         $removed = 0;
         if ($index['kb'] === '') {
-            // A decoded index: its arrays only, no call per key
+
             $p = &$index['p'];
             $l = &$index['l'];
             foreach ($keys as $key) {
@@ -22357,7 +22713,7 @@ final class KeyIndex
         return $removed;
     }
 
-    /** Delete a key; true when it had a record */
+
     public static function remove(array &$index, int $key): bool
     {
         if (isset($index['p'][$key])) {
@@ -22376,7 +22732,7 @@ final class KeyIndex
         return true;
     }
 
-    /** The highest live key (-1: none) */
+
     public static function maxKey(array $index): int
     {
         $max = $index['kmax'] >= 0 && !isset($index['x'][$index['kmax']]) ? $index['kmax'] : self::bodyMax($index);
@@ -22389,7 +22745,7 @@ final class KeyIndex
     }
 
 
-    /** Every live key: ascending, but in the order of its arrays for a decoded index (the caller sorts) */
+
     public static function keys(array $index): array
     {
         if ($index['kb'] === '') {
@@ -22398,7 +22754,7 @@ final class KeyIndex
         if (empty($index['p']) && empty($index['x'])) {
             return self::baseKeys($index);
         }
-        // The body's keys, the removed ones out, the delta's in (no array per key)
+
         $live = self::bodyArrays($index)[1];
         foreach ($index['x'] as $key => $unused) {
             unset($live[$key]);
@@ -22412,16 +22768,16 @@ final class KeyIndex
         return array_keys($live);
     }
 
-    /**
-     * Offsets and lengths of $keys (all live keys when null) for a batch read: [key => offset], [key => length]
-     */
+
+
+
     public static function locate(array $index, ?array $keys): array
     {
         $positions = [];
         $lengths = [];
         if ($keys === null) {
-            // Every live key: the arrays of a decoded index (the body unpacked in a few C-level calls, the
-            // delta applied); in no particular order, the batch read orders by position
+
+
             $all = self::materialize($index);
             return [$all['p'], $all['l']];
         }
@@ -22440,10 +22796,10 @@ final class KeyIndex
         return [$positions, $lengths];
     }
 
-    /**
-     * The same index with every key in p/l (no body): lookups at array speed, about 5× the memory of a body.
-     * For a segment in repeated use (plan D6: hot segments are kept decoded within the cache budget).
-     */
+
+
+
+
     public static function materialize(array $index): array
     {
         if ($index['kb'] === '') {
@@ -22466,7 +22822,7 @@ final class KeyIndex
         return $index;
     }
 
-    /** The body's live keys as [key => offset], [key => length], ascending (a few C-level calls per block) */
+
     private static function bodyArrays(array $index): array
     {
         $kb = $index['kb'];
@@ -22478,7 +22834,7 @@ final class KeyIndex
             if ($slots === 0) {
                 return [[], []];
             }
-            // The offset and length runs of every block joined, then decoded at once
+
             $offsets = '';
             $lengths = '';
             for ($block = 0, $first = 0; $first < $slots; $block++, $first += self::DENSE_SLOTS) {
@@ -22487,12 +22843,12 @@ final class KeyIndex
                 $offsets .= substr($kb, $at, 8 * $m);
                 $lengths .= substr($kb, $at + 8 * $m, 4 * $m);
             }
-            // One array at a time, the runs released once used (the peak of a decode stays near its result)
+
             $keys = range($base, $base + $slots - 1);
             $l = array_combine($keys, unpack('V*', $lengths));
             $lengths = null;
             if (in_array(0, $l, true)) {
-                $l = array_filter($l); // slots without a record (length 0)
+                $l = array_filter($l);
             }
             $p = array_combine($keys, unpack('P*', $offsets));
             $offsets = $keys = null;
@@ -22515,20 +22871,20 @@ final class KeyIndex
     }
 
 
-    // ------------------------------------------------------------------ the body
 
-    /** Live entries of the body: key => [offset, length], ascending */
 
-    /** Live keys of the body, ascending */
+
+
+
     private static function baseKeys(array $index): array
     {
         return array_keys(self::bodyArrays($index)[1]);
     }
 
-    /**
-     * Encode the live keys of an index as a checkpoint body for a segment whose first key is $base:
-     * [layout, slots, body, highest key, live keys]
-     */
+
+
+
+
     public static function encodeBody(array $index, int $base): array
     {
         [$p, $l] = self::allArrays($index);
@@ -22537,7 +22893,7 @@ final class KeyIndex
         $slots = $max < $base ? 0 : $max - $base + 1;
         $body = '';
         if ($slots <= max(1024, 4 * $live)) {
-            // Every slot in key order (0 where no record), built without a loop per key
+
             $zeros = $slots === 0 ? [] : array_fill($base, $slots, 0);
             $offsets = array_values($live === $slots ? $p : array_replace($zeros, $p));
             $lengths = array_values($live === $slots ? $l : array_replace($zeros, $l));
@@ -22571,7 +22927,7 @@ final class KeyIndex
         return ['sparse', $live, $body, $max, $live];
     }
 
-    /** Every live key as [key => offset], [key => length], ascending by key (no pair per key) */
+
     private static function allArrays(array $index): array
     {
         if ($index['kb'] === '') {
@@ -22587,7 +22943,7 @@ final class KeyIndex
                 $l[$key] = $index['l'][$key];
             }
         }
-        // Sorted only when not ascending already (sorting copies arrays the index shares), both by key
+
         $previous = PHP_INT_MIN;
         foreach ($p as $key => $unused) {
             if ($key < $previous) {
@@ -22600,13 +22956,13 @@ final class KeyIndex
         return [$p, $l];
     }
 
-    /** A derived file's header: its JSON with its own crc as the last member (§6.5) */
+
     public static function sealHeader(string $json): string
     {
         return substr($json, 0, -1) . ',"crc":' . crc32($json) . '}';
     }
 
-    /** The members of a derived file's header, or null when its crc doesn't fit */
+
     public static function openHeader(string $line): ?array
     {
         $line = rtrim($line, " \n");
@@ -22622,16 +22978,16 @@ final class KeyIndex
         return $header;
     }
 
-    /** The bytes of a checkpoint file: header line and body */
+
     public static function encodeFile(array $header, string $body): string
     {
         return str_pad(self::sealHeader((string)json_encode($header, JSON_UNESCAPED_SLASHES)), self::HEADER - 1, ' ') . "\n" . $body;
     }
 
-    /**
-     * Read a checkpoint file's bytes: [header, body] when its header, body length and every block crc are
-     * valid (§6.4), else null
-     */
+
+
+
+
     public static function decodeFile($raw): ?array
     {
         if (!is_string($raw) || strlen($raw) < self::HEADER) {
@@ -22645,10 +23001,10 @@ final class KeyIndex
         return self::bodyFits($body) ? [$header, $body] : null;
     }
 
-    /**
-     * The checkpoint at $path, as decodeFile() returns it, read through one handle: the header, then the
-     * body it announces (nothing may follow). Only the body is held, never the file and its body at once.
-     */
+
+
+
+
     public static function readFile(string $path): ?array
     {
         $fp = @fopen($path, 'rb');
@@ -22662,7 +23018,7 @@ final class KeyIndex
             }
             $length = self::bodyLength($header);
             if ((fstat($fp)['size'] ?? null) !== self::HEADER + $length) {
-                return null; // a body the file doesn't hold is never asked for
+                return null;
             }
             $body = $length === 0 ? '' : (string)fread($fp, $length);
             if (strlen($body) !== $length) {
@@ -22674,7 +23030,7 @@ final class KeyIndex
         }
     }
 
-    /** Only the header of a checkpoint file, or null when the file is missing or its header is not valid */
+
     public static function readHeader(string $path): ?array
     {
         $fp = @fopen($path, 'rb');
@@ -22686,7 +23042,7 @@ final class KeyIndex
         return self::headerOf($head);
     }
 
-    /** The header of a checkpoint (its first HEADER bytes, ending with a newline), or null when it is not valid */
+
     private static function headerOf(string $head): ?array
     {
         if (strlen($head) !== self::HEADER || $head[self::HEADER - 1] !== "\n") {
@@ -22702,11 +23058,11 @@ final class KeyIndex
                 return null;
             }
         }
-        // Its body's length is an integer, and so is every key: base + slot, or base + a local key of 32 bits
+
         return $header['slots'] > intdiv(PHP_INT_MAX, self::BLOCK) || $header['base'] > PHP_INT_MAX - $header['slots'] - 0xFFFFFFFF ? null : $header;
     }
 
-    /** The body length a valid header announces */
+
     private static function bodyLength(array $header): int
     {
         $dense = $header['layout'] === 'dense';
@@ -22716,7 +23072,7 @@ final class KeyIndex
         return $blocks === 0 ? 0 : ($blocks - 1) * self::BLOCK + ($dense ? ($slots - ($blocks - 1) * $per) * 12 + 4 : self::BLOCK);
     }
 
-    /** True when every block of a body is sealed by its crc (one block at a time, no copy of the body) */
+
     private static function bodyFits(string $body): bool
     {
         for ($at = 0, $length = strlen($body); $at < $length; $at += self::BLOCK) {
@@ -22727,9 +23083,9 @@ final class KeyIndex
         return true;
     }
 
-    /**
-     * A key index from a decoded checkpoint (fits checked by the caller)
-     */
+
+
+
     public static function fromFile(array $header, string $body): array
     {
         $index = self::emptyIndex();
@@ -22749,10 +23105,10 @@ final class KeyIndex
         return $index;
     }
 
-    /**
-     * The highest key of the body that the delta didn't remove (-1: none), from the top down: no array of the
-     * body is made (a deleted highest key of a large segment costs a few lookups, not a decode)
-     */
+
+
+
+
     private static function bodyMax(array $index): int
     {
         if ($index['kl'] === 'sparse') {
@@ -22774,9 +23130,9 @@ final class KeyIndex
         return -1;
     }
 
-    /**
-     * The index after a checkpoint of it was written: the new body, no delta
-     */
+
+
+
     public static function rebased(array $index, string $layout, int $slots, string $body, int $max, int $base): array
     {
         $index['kb'] = $body;
@@ -22798,14 +23154,14 @@ is_file, is_int, is_link, is_string, max, preg_match, random_bytes, rtrim, scand
 
 use const LOCK_EX;
 
-/**
- * @internal
- */
+
+
+
 final class Layout
 {
-    /** @var \noneDB\Internal\Core\Kernel */
+
     private $k;
-    /** @var \noneDB\Internal\Cache\Runtime */
+
     private $rt;
 
     private $currentGenerations;
@@ -22836,10 +23192,10 @@ final class Layout
         unset($this->cache, $this->io, $this->locks, $this->recovery, $this->recoveryLog, $this->store, $this->sync, $this->txnJournal);
     }
 
-    /**
-     * Bind what this service uses: the instance's values and the process-wide ones by reference, the
-     * other services by handle (Kernel calls it once every service exists)
-     */
+
+
+
+
     public function bind(): void
     {
         $this->currentGenerations = &$this->k->currentGenerations;
@@ -22856,17 +23212,17 @@ final class Layout
         $this->staticSanitizeCache = &$this->rt->staticSanitizeCache;
     }
 
-    /**
-     * A handle to another service, bound on first use
-     */
+
+
+
     public function __get(string $name)
     {
         return $this->$name = $this->k->$name;
     }
 
-    /**
-     * Drop the handles to the kernel and the other services (the instance is gone)
-     */
+
+
+
     public function unbind(): void
     {
         $this->cache = null;
@@ -22882,15 +23238,15 @@ final class Layout
     }
 
 
-    /**
-     * Validate a database name.
-     * Allowed characters: A-Z a-z 0-9, space, apostrophe and hyphen. Anything else is rejected, never
-     * stripped: stripping would let different names collide.
-     *
-     * @param mixed $dbname Database name
-     * @return string The (unchanged) database name
-     * @throws \InvalidArgumentException
-     */
+
+
+
+
+
+
+
+
+
     public function normalizeDbName($dbname)
     {
         if (is_int($dbname)) {
@@ -22929,10 +23285,10 @@ final class Layout
         return $home;
     }
 
-    /**
-     * Active generation of a database. A database without a valid CURRENT (absent, being created) uses
-     * generation 1: the state check in prepareDb() runs before any of its files is used.
-     */
+
+
+
+
     public function generationNumber($dbname)
     {
         $lock = $this->locks->getLockPath($dbname);
@@ -22953,8 +23309,8 @@ final class Layout
         $home = $this->dbHomes[$dbname] ?? $this->dbHome($dbname);
         $generation = $this->currentGenerations[$this->lockPaths[$dbname]] ?? $this->generationNumber($dbname);
         if (($this->genPaths[$dbname]['gen'] ?? null) !== $generation) {
-            // Paths of the active generation are built once: the same strings (their hashes computed once)
-            // serve every lookup of the caches keyed by them
+
+
             if (count($this->genPaths) >= StoreRecord::NAMES_KEPT) {
                 $this->genPaths = [];
             }
@@ -22963,12 +23319,12 @@ final class Layout
         return $this->genPaths[$dbname]['dir'];
     }
 
-    /**
-     * A file of the active generation by its path relative to the generation directory (cached)
-     */
+
+
+
     public function genPath($dbname, $relative)
     {
-        // Hot path: the cached path while its generation is still the active one (no call)
+
         $paths = $this->genPaths[$dbname] ?? null;
         if (isset($paths['f'][$relative]) && $paths['gen'] === ($this->currentGenerations[$this->lockPaths[$dbname]] ?? null)) {
             return $paths['f'][$relative];
@@ -22982,9 +23338,9 @@ final class Layout
         return $shardId === null ? 'main' : 's' . $shardId;
     }
 
-    /**
-     * FORMAT of a database, validated; null when missing or invalid
-     */
+
+
+
     public function readFormatRecord($dbname)
     {
         $lock = $this->lockPaths[$dbname] ?? $this->locks->getLockPath($dbname);
@@ -23001,9 +23357,9 @@ final class Layout
         return $record;
     }
 
-    /**
-     * The identity members of a FORMAT or metadata record are valid for a database named $dbname (§4.1)
-     */
+
+
+
     public function validIdentity(array $record, $dbname)
     {
         return ($record['storageFormat'] ?? null) === \noneDB::STORAGE_FORMAT && is_string($record['databaseId'] ?? null)
@@ -23011,9 +23367,9 @@ final class Layout
             && is_int($record['createdAt'] ?? null);
     }
 
-    /**
-     * CURRENT, valid by §4.3 (checksum, databaseId of FORMAT, valid metadata of its generation), or null
-     */
+
+
+
     private function readCurrentRecord($dbname, array $format)
     {
         $record = \noneDB\Internal\Storage\StoreRecord::openRecord(@file_get_contents($this->dbHome($dbname) . 'CURRENT'), 'current');
@@ -23038,7 +23394,7 @@ final class Layout
     {
         return ['storageFormat' => $record['storageFormat'], 'databaseId' => $record['databaseId'], 'name' => $record['name'],
             'shardSize' => $record['shardSize'], 'createdAt' => $record['createdAt'],
-            'formatOptions' => (object)(is_array($record['formatOptions'] ?? null) ? $record['formatOptions'] : [])]; // always a JSON object
+            'formatOptions' => (object)(is_array($record['formatOptions'] ?? null) ? $record['formatOptions'] : [])];
     }
 
     public function writeGenerationMetadata($dbname, $generation, array $identity, $layout)
@@ -23067,18 +23423,18 @@ final class Layout
         $this->formatRecords[$this->locks->getLockPath($dbname)] = \noneDB\Internal\Storage\StoreRecord::openRecord(\noneDB\Internal\Storage\StoreRecord::sealRecord($record), 'database');
     }
 
-    /**
-     * True when the database exists (FORMAT valid). Cached until the lock epoch changes.
-     */
+
+
+
     public function dbPresent($dbname)
     {
         return $this->readFormatRecord($dbname) !== null;
     }
 
-    /**
-     * Entries of the database directory other than LOCK (and temp files)
-     * @return string[] names
-     */
+
+
+
+
     private function dbHomeEntries($dbname)
     {
         $entries = [];
@@ -23090,11 +23446,11 @@ final class Layout
         return $entries;
     }
 
-    /**
-     * Resolve the state of a database directory (§8.3) under its lock; called by prepareDb().
-     * Interrupted creation and drop are completed (exclusive); a damaged directory is repaired only with
-     * proof, otherwise FORMAT_DAMAGED. Under $noWrites nothing is changed: the state is only reported.
-     */
+
+
+
+
+
     public function resolveDatabaseState($dbname, $path)
     {
         $flags = $this->lockRegistry[$path]['flags'];
@@ -23118,20 +23474,20 @@ final class Layout
         }
         if ($format !== null) {
             if (isset($this->currentGenerations[$path])) {
-                return; // CURRENT was validated under this epoch
+                return;
             }
             $current = $this->readCurrentRecord($dbname, $format);
             if ($current === null) {
-                $this->forgetDatabaseLayout($dbname); // the next operation checks again, never the hot path
+                $this->forgetDatabaseLayout($dbname);
                 throw new \RuntimeException("noneDB: database '{$dbname}' is damaged: CURRENT is missing or invalid", \noneDB::FORMAT_DAMAGED);
             }
             $this->currentGenerations[$path] = $current['generation'];
             return;
         }
         if (empty($this->dbHomeEntries($dbname))) {
-            return; // absent: only LOCK
+            return;
         }
-        // Damaged: FORMAT missing or invalid, other entries exist. Repair only with proof (§8.3).
+
         if ($this->noWrites > 0) {
             throw new \RuntimeException("noneDB: database '{$dbname}' is damaged: FORMAT is missing or invalid", \noneDB::FORMAT_DAMAGED);
         }
@@ -23151,9 +23507,9 @@ final class Layout
         });
     }
 
-    /**
-     * Run a recovery step that needs the exclusive lock; under $noWrites report instead of changing
-     */
+
+
+
     private function requireExclusiveRecovery($dbname, $path, callable $fn)
     {
         if ($this->noWrites > 0) {
@@ -23166,28 +23522,28 @@ final class Layout
         $this->locks->withLock($dbname, true, $fn, 'recovery');
     }
 
-    /**
-     * Drop every cached view of a database's layout (FORMAT, CURRENT)
-     */
+
+
+
     public function forgetDatabaseLayout($dbname)
     {
         $lock = $this->locks->getLockPath($dbname);
         unset($this->currentGenerations[$lock], $this->formatRecords[$lock], $this->genPaths[$dbname]);
     }
 
-    /**
-     * Create a database (§8.1); caller holds its lock exclusively and STORE.LOCK shared. Durable mode
-     * (DURABILITY.md §3): "c" is synced before anything is created, every new entry with its directory,
-     * and the creation commits when FORMAT is durable.
-     * restore() (§10.3) passes the identity and $prepare($dir, 1), which builds and verifies generation 1 from
-     * a backup; when it fails the creation is undone at once (nothing of the database was committed).
-     */
+
+
+
+
+
+
+
     public function createDatabaseFiles($dbname, ?array $identity = null, ?callable $prepare = null)
     {
         $path = $this->locks->getLockPath($dbname);
         $this->lockRegistry[$path]['flags']['c'] = true;
         $this->locks->saveLockState($path, true);
-        // The database directory's entry in dbDir (LOCK's entry in it goes with the next sync of the directory)
+
         $this->sync->requireSync(null, rtrim($this->dbDir, '/'), 'dir');
         $identity = $identity ?? ['storageFormat' => \noneDB::STORAGE_FORMAT, 'databaseId' => \noneDB\Internal\Storage\StoreRecord::uuid4(), 'name' => (string)$dbname,
             'shardSize' => (int)$this->shardSize, 'createdAt' => time(), 'formatOptions' => new \stdClass()];
@@ -23195,7 +23551,7 @@ final class Layout
         $this->removeTree($this->dbHome($dbname) . 'generations');
         if ($prepare === null) {
             $this->writeGenerationMetadata($dbname, 1, $identity, 'single');
-            // Generation 1 is complete with its empty main segment
+
             $dataPath = $this->dbHome($dbname) . 'generations/1/segments/main.jsonl';
             if (!$this->io->fsMkdir(dirname($dataPath)) || (!$this->io->fsTouch($dataPath) && !is_file($dataPath))) {
                 throw new \RuntimeException("noneDB: cannot create database file for '{$dbname}'");
@@ -23209,12 +23565,12 @@ final class Layout
                 try {
                     $this->undoCreation($dbname, $path);
                 } catch (\Throwable $ignored) {
-                    // "c" stays: the next exclusive session undoes the creation
+
                 }
                 throw $e;
             }
             if ($this->bufferHoldsFile($dir)) {
-                // The copied buffer's records are visible once FORMAT is: "b" is synced before CURRENT
+
                 $this->lockRegistry[$path]['flags']['b'] = true;
                 $this->locks->saveLockState($path);
             }
@@ -23225,10 +23581,10 @@ final class Layout
         $this->locks->saveLockState($path);
     }
 
-    /**
-     * Undo an interrupted creation (§8.3): nothing of it was committed (creation writes no data, a restore's
-     * copy is in its backup), so what it left goes; caller holds the lock exclusively
-     */
+
+
+
+
     private function undoCreation($dbname, $path)
     {
         foreach (['CURRENT', 'generations'] as $entry) {
@@ -23239,14 +23595,14 @@ final class Layout
         $this->locks->saveLockState($path);
     }
 
-    /**
-     * Drop a database (§8.2), or finish an interrupted drop; caller holds its lock exclusively. LOCK and
-     * the directory stay. $request: a dropDB() call, which reports a drop that can't remove FORMAT (its
-     * commit point) as not committed; finishing an interrupted one throws instead.
-     * Durable mode: "d" (with a new epoch) is synced before FORMAT goes, the drop commits when FORMAT's
-     * removal is durable, and "d" is cleared only once the other removals are durable too.
-     * @return array ['committed' => bool, 'removed' => int files, 'left' => string[] files not removed]
-     */
+
+
+
+
+
+
+
+
     public function dropDatabaseFiles($dbname, $path, $request = false)
     {
         if (empty($this->lockRegistry[$path]['flags']['d'])) {
@@ -23254,7 +23610,7 @@ final class Layout
             $this->lockRegistry[$path]['flags']['d'] = true;
             unset($this->lockRegistry[$path]['flags']['b'], $this->lockRegistry[$path]['flags']['j']);
             try {
-                $this->locks->bumpEpoch($dbname); // writes "d" with the new epoch
+                $this->locks->bumpEpoch($dbname);
             } catch (\RuntimeException $e) {
                 if ($e->getCode() === \noneDB::DURABILITY_FAILED) {
                     $this->withdrawDrop($dbname, $path, $before, $e);
@@ -23267,7 +23623,7 @@ final class Layout
         $removed = 0;
         if (is_file($home . 'FORMAT')) {
             if (!$this->io->fsUnlink($home . 'FORMAT')) {
-                // The commit point was not reached: the database stays as it was
+
                 if (!$request) {
                     throw new \RuntimeException("noneDB: cannot finish the interrupted drop of database '{$dbname}': its FORMAT can't be removed");
                 }
@@ -23276,31 +23632,31 @@ final class Layout
             }
             $removed++;
             $this->forgetDatabaseLayout($dbname);
-            // The commit point: FORMAT's removal is durable
+
             $this->sync->requireSync(null, rtrim($home, '/'), 'dir', true);
         }
         foreach (['CURRENT', 'generations', 'recovery'] as $entry) {
             $removed += $this->removeTree($home . $entry);
         }
-        // "d" goes only once these removals are durable: else a power loss could leave the files without it
+
         $durable = !$this->durable || $this->sync->syncDirectory(rtrim($home, '/')) === true;
         $this->forgetDatabaseLayout($dbname);
         $this->cache->invalidateDbCaches($dbname);
         $left = $this->dbHomeFiles($dbname);
         if (empty($left) && $durable) {
             unset($this->lockRegistry[$path]['flags']['d']);
-            // ... and a transaction header that is still open is closed (an abandoned one: its lines are gone)
+
             $this->locks->saveLockState($path, false, false, $this->txnJournal->headerOf($path) === null ? '' : \noneDB\Internal\Recovery\TxnJournal::closedHeader());
         }
-        // Otherwise "d" stays: the database is gone, the next exclusive session removes what is left (§8.2)
+
         return ['committed' => true, 'removed' => $removed, 'left' => $left];
     }
 
-    /**
-     * A drop that did not reach its commit point: "d" must go (with FORMAT present it would finish the drop),
-     * durably in durable mode. If that can't be done either, the outcome is unknown.
-     * @throws \RuntimeException OUTCOME_UNKNOWN
-     */
+
+
+
+
+
     private function withdrawDrop($dbname, $path, array $flags, ?\Throwable $cause)
     {
         $this->lockRegistry[$path]['flags'] = $flags;
@@ -23311,10 +23667,10 @@ final class Layout
         }
     }
 
-    /**
-     * Files of a database directory except LOCK, relative to it (a drop's leftovers)
-     * @return string[]
-     */
+
+
+
+
     private function dbHomeFiles($dbname)
     {
         $home = $this->dbHome($dbname);
@@ -23332,15 +23688,15 @@ final class Layout
             }
         };
         $walk($home);
-        $walk = null; // the closure refers to itself: freed now, not by the garbage collector
+        $walk = null;
         sort($files);
         return $files;
     }
 
-    /**
-     * Remove a file or a directory tree of a database (fsUnlink for files, rmdir for directories)
-     * @return int files removed
-     */
+
+
+
+
     private function removeTree($path)
     {
         $path = rtrim($path, '/');
@@ -23361,10 +23717,10 @@ final class Layout
         return $removed;
     }
 
-    /**
-     * Generation switch (§5.2). $prepare($dir, $generation) builds the complete new generation in $dir;
-     * caller holds the database lock exclusively. Returns the new generation number.
-     */
+
+
+
+
     public function switchGeneration($dbname, callable $prepare)
     {
         $path = $this->locks->getLockPath($dbname);
@@ -23375,9 +23731,9 @@ final class Layout
         $old = $this->generationNumber($dbname);
         $new = $old + 1;
         $newDir = $this->dbHome($dbname) . 'generations/' . $new . '/';
-        $this->removeTree($newDir); // an unreferenced leftover of an earlier, interrupted PREPARE
-        // PREPARE: the callback builds and verifies generation $new; CURRENT still names $old. A failed
-        // PREPARE leaves nothing behind (the next switch would remove it anyway).
+        $this->removeTree($newDir);
+
+
         try {
             $prepare($newDir, $new);
         } catch (\Throwable $e) {
@@ -23387,23 +23743,23 @@ final class Layout
             }
             throw $e;
         }
-        // INTENT: g=old>new and a new epoch, synced; from now on no process uses a cache of the old epoch.
-        // "b" when the new generation holds buffered records (a restore's), kept when the old one may
+
+
         $this->lockRegistry[$path]['flags']['g'] = [$old, $new];
         if ($this->bufferHoldsFile($newDir)) {
             $this->lockRegistry[$path]['flags']['b'] = true;
         }
         $this->lockRegistry[$path]['epoch'] = bin2hex(random_bytes(4));
         $this->locks->saveLockState($path, true);
-        // PUBLISH: the commit point (a failed directory sync after CURRENT's rename: unknown, "g" stays)
+
         $this->writeCurrentRecord($dbname, $format['databaseId'], $new);
-        // CLEANUP
+
         $oldDir = $this->dbHome($dbname) . 'generations/' . $old;
         $this->removeTree($oldDir);
         clearstatcache(true, $oldDir);
         $cleaned = !is_dir($oldDir) && (!$this->durable || $this->sync->syncDirectory($this->dbHome($dbname) . 'generations') === true);
-        // DONE ("g" stays while the old generation is there or its removal may not survive a power loss:
-        // the next session finishes the cleanup)
+
+
         if ($cleaned) {
             unset($this->lockRegistry[$path]['flags']['g']);
             if (!$this->bufferHoldsFile($newDir)) {
@@ -23416,18 +23772,18 @@ final class Layout
         return $new;
     }
 
-    /**
-     * restore() over a damaged database (§10.3): $prepare($dir, X) builds and verifies generation X, one above
-     * the highest number under generations/; then a new epoch without "g" (and "b" when X holds buffered
-     * records), CURRENT names X (the commit point), and an invalid FORMAT is rewritten with $identity. The
-     * earlier generations stay: nothing proves which of them was committed. Caller holds the lock exclusively.
-     * @param bool $late The lock file has an open transaction header the session could not settle (a pending
-     *                   transaction that can't be undone, or one beside a lost state record): no state record is
-     *                   written before CURRENT names X (LockManager::lockSession() sees to the writes of files), so
-     *                   the database stays stopped until the commit point; the caller's record then closes the header
-     *                   under a new epoch (TxnJournal::discard()).
-     * @return int X
-     */
+
+
+
+
+
+
+
+
+
+
+
+
     public function replaceDamagedGeneration($dbname, array $identity, callable $prepare, $late = false)
     {
         $path = $this->locks->getLockPath($dbname);
@@ -23464,10 +23820,10 @@ final class Layout
         return $new;
     }
 
-    /**
-     * State of a database for restore() (§10.3), once its lock resolved what it could: 'present' (FORMAT and
-     * CURRENT valid, no switch pending), 'absent' (no FORMAT, nothing but LOCK) or 'damaged'
-     */
+
+
+
+
     public function restoreTargetState($dbname)
     {
         $format = $this->readFormatRecord($dbname);
@@ -23478,11 +23834,11 @@ final class Layout
         return empty($flags['g']) && $this->readCurrentRecord($dbname, $format) !== null ? 'present' : 'damaged';
     }
 
-    /**
-     * Run $fn reading generation $generation of a database as if it were the active one, under $identity,
-     * writing nothing: restore() verifies a generation before it is published (§10.3). Caller holds the lock
-     * exclusively.
-     */
+
+
+
+
+
     public function withGenerationView($dbname, $generation, array $identity, callable $fn)
     {
         $lock = $this->locks->getLockPath($dbname);
@@ -23507,9 +23863,9 @@ final class Layout
         }
     }
 
-    /**
-     * True when a generation directory's buffer/ holds a pending or flushing file (§4.2, §5.2: "b")
-     */
+
+
+
     public function bufferHoldsFile($dir)
     {
         if (!is_dir($dir . 'buffer')) {
@@ -23523,9 +23879,9 @@ final class Layout
         return false;
     }
 
-    /**
-     * Recovery of an interrupted generation switch (§5.2): g=N>X found; caller holds the lock exclusively
-     */
+
+
+
     public function recoverGenerationSwitch($dbname, $path)
     {
         [$old, $new] = $this->lockRegistry[$path]['flags']['g'];
@@ -23541,8 +23897,8 @@ final class Layout
         $this->removeTree($obsoleteDir);
         clearstatcache(true, $obsoleteDir);
         if (is_dir($obsoleteDir)) {
-            // CURRENT decides, so the data is consistent; what is left is reported by checkIntegrity()
-            // instead of being retried by every later operation
+
+
             $this->recoveryLog->logRecoveryEvent($dbname, ['action' => 'generation-cleanup-failed', 'committed' => $current['generation'], 'left' => $obsolete]);
         } else {
             $this->recoveryLog->logRecoveryEvent($dbname, ['action' => 'generation-recovered', 'committed' => $current['generation'], 'removed' => $obsolete]);
@@ -23561,14 +23917,14 @@ fstat, is_array, is_int, is_string, json_decode, ksort, max, random_bytes, reset
 
 use const LOCK_SH, SEEK_SET, SORT_NUMERIC;
 
-/**
- * @internal
- */
+
+
+
 final class RecordIO
 {
-    /** @var \noneDB\Internal\Core\Kernel */
+
     private $k;
-    /** @var \noneDB\Internal\Cache\Runtime */
+
     private $rt;
 
     private $appendMismatch;
@@ -23594,10 +23950,10 @@ final class RecordIO
         unset($this->cache, $this->checkpoints, $this->io, $this->locks, $this->segments);
     }
 
-    /**
-     * Bind what this service uses: the instance's values and the process-wide ones by reference, the
-     * other services by handle (Kernel calls it once every service exists)
-     */
+
+
+
+
     public function bind(): void
     {
         $this->appendMismatch = &$this->k->appendMismatch;
@@ -23612,17 +23968,17 @@ final class RecordIO
         $this->lockRegistry = &$this->rt->lockRegistry;
     }
 
-    /**
-     * A handle to another service, bound on first use
-     */
+
+
+
     public function __get(string $name)
     {
         return $this->$name = $this->k->$name;
     }
 
-    /**
-     * Drop the handles to the kernel and the other services (the instance is gone)
-     */
+
+
+
     public function unbind(): void
     {
         $this->cache = null;
@@ -23634,21 +23990,21 @@ final class RecordIO
         $this->rt = null;
     }
 
-    // ==========================================
-    // RECORD I/O
-    // ==========================================
 
-    /** A batch whose records lie within this many bytes is read with one call */
+
+
+
+
     private const SPAN = 262144;
 
-    /**
-     * Batch read multiple JSONL records (one open, 64KB buffered sequential reads)
-     * @param string $path File path
-     * @param array $positions [key => offset, ...]
-     * @param array $lengths [key => length, ...]
-     * @param bool $mismatch Set to true when a line doesn't hold the expected record
-     * @return array [key => record, ...]
-     */
+
+
+
+
+
+
+
+
     public function readJsonlRecordsBatch($path, $positions, $lengths, &$mismatch = false, $held = null)
     {
         $mismatch = false;
@@ -23657,11 +24013,11 @@ final class RecordIO
         }
 
         if (count($positions) === 1) {
-            // One record (a key lookup): its bytes only, in one call
+
             $key = array_key_first($positions);
             $length = (int)($lengths[$key] ?? 0);
             if ($length > self::SPAN) {
-                clearstatcache(true, $path); // a length the file doesn't hold is never asked of it, as large as it says
+                clearstatcache(true, $path);
                 $length = $positions[$key] + $length > (int)@filesize($path) ? 0 : $length;
             }
             $json = $length <= 0 ? false : ($held !== null && $positions[$key] + $length <= strlen($held)
@@ -23680,7 +24036,7 @@ final class RecordIO
         $bufferStart = -1;
         $bufferEnd = -1;
 
-        // Read in file order. Appends keep the index in that order; updated records moved to the end.
+
         $inOrder = true;
         $previous = -1;
         foreach ($positions as $position) {
@@ -23694,9 +24050,9 @@ final class RecordIO
             asort($positions, SORT_NUMERIC);
         }
 
-        // Records within one span of at most SPAN bytes (the keys of a small segment, a region): the span in
-        // one call. Otherwise records close together on average (a scan): 64 KB at a time; sparse ones: 64 KB
-        // when the next record ends within them, else the record alone (look-ahead in read order)
+
+
+
         $first = (int)reset($positions);
         $lastKey = array_key_last($positions);
         $spanEnd = (int)$positions[$lastKey] + (int)($lengths[$lastKey] ?? 0);
@@ -23736,7 +24092,7 @@ final class RecordIO
             if ($offset >= $bufferStart && ($offset + $length) <= $bufferEnd) {
                 $json = substr($buffer, $offset - $bufferStart, $length);
             } elseif ($handle === null || $offset + $length > $fileEnd) {
-                $mismatch = true; // the record ends past what was read: the data is shorter than its index
+                $mismatch = true;
                 $i++;
                 continue;
             } else {
@@ -23770,18 +24126,18 @@ final class RecordIO
         return $records;
     }
 
-    /** Records per batch of a read over a whole segment: the default shard size (such a segment is read at once) */
+
     public const BATCH = 10000;
 
-    /**
-     * The records of a segment ($keys of it; every record when null) in batches of at most BATCH records, each
-     * [key => record] sorted by key, the batches in the order of $keys (every record: ascending). An operation over a
-     * segment of any size holds one batch (docs/CONFIGURATION.md "Memory of operations over many segments").
-     * A segment that fits one batch: an array of that batch (nothing held, a read as it always was); a larger one: a
-     * generator. Iterated by reference, a caller that writes between batches sets its variable to null first, so
-     * the records it doesn't keep are released, not held through the write.
-     * @return iterable<int, array>
-     */
+
+
+
+
+
+
+
+
+
     public function eachSegmentBatch($dbname, $shardId, $keys = null, $index = null)
     {
         $index = $index ?? ($keys === null ? $this->checkpoints->decodedIndex($dbname, $shardId) : $this->checkpoints->readJsonlIndex($dbname, $shardId));
@@ -23792,16 +24148,16 @@ final class RecordIO
             $records = $this->readSegmentRecords($dbname, $shardId, $keys, $index);
             return empty($records) ? [] : [$records];
         }
-        // Larger than a batch: the index's arrays once (a body unpacked in a few C-level calls, as a whole read
-        // does), then the keys a batch at a time
+
+
         return $this->segmentBatches($dbname, $shardId, $keys, KeyIndex::materialize($index));
     }
 
-    /**
-     * The batches of a segment larger than one (eachSegmentBatch()), yielded by reference. The writes of a caller
-     * between two batches touch only keys it was given: $index still holds the keys of the batches to come
-     * @return \Generator<int, array>
-     */
+
+
+
+
+
     private function &segmentBatches($dbname, $shardId, $keys, array $index)
     {
         if ($keys === null) {
@@ -23816,13 +24172,13 @@ final class RecordIO
         }
     }
 
-    /**
-     * Read records of one segment, verified against their keys. A stale or corrupt index is
-     * rebuilt from the data file once.
-     * @param array|null $keys Keys to read (null = all)
-     * @param array|null $index The segment's key index the caller just read (null: read here)
-     * @return array [key => record] sorted by key
-     */
+
+
+
+
+
+
+
     public function readSegmentRecords($dbname, $shardId, $keys = null, $index = null)
     {
         for ($attempt = 0; $attempt < 2; $attempt++) {
@@ -23832,7 +24188,7 @@ final class RecordIO
                 return [];
             }
             if ($keys !== null && $index['kb'] === '') {
-                // A decoded index (the hot path): its arrays, no call per key; the lengths as they are
+
                 $positions = [];
                 foreach ($keys as $key) {
                     if (isset($index['p'][$key])) {
@@ -23845,7 +24201,7 @@ final class RecordIO
             }
             $dataPath = $index['dp'] ?? $this->segments->segDataPath($dbname, $shardId);
             if ($keys !== null && $index['kb'] !== '' && count($keys) >= 16) {
-                $this->checkpoints->noteLookups($dataPath, count($keys)); // bulk lookups (operations count in readJsonlIndex())
+                $this->checkpoints->noteLookups($dataPath, count($keys));
             }
             if ($keys === null && (int)$index['d'] === 0 && (int)$index['t'] === 0 && ($records = $this->liveLines($dataPath, $positions, (int)$index['s'])) !== null) {
                 return $records;
@@ -23865,14 +24221,14 @@ final class RecordIO
         throw new \RuntimeException("noneDB: data file of database '{$dbname}' is corrupt and could not be repaired");
     }
 
-    /**
-     * Every record of a segment without garbage, sorted by key: its lines in file order are its records, so they are
-     * split at once and not cut out by position (about a tenth of such a read), 64 KB at a time. Each line is
-     * checked against the index as a read by position is. Null when one doesn't fit: the read by position decides.
-     * @param array $positions [key => offset] of every live key
-     * @param int $size The bytes the index covers
-     * @return array|null [key => record]
-     */
+
+
+
+
+
+
+
+
     private function liveLines($path, array $positions, $size)
     {
         $fp = @fopen($path, 'rb');
@@ -23914,17 +24270,17 @@ final class RecordIO
         return $records;
     }
 
-    /** A record read from a data file costs an open, a seek and a read: about what reading this many of its bytes at once does */
+
     private const HELD_BYTES_PER_USE = 131072;
 
-    /**
-     * The bytes of a data file in repeated use, held whole within the cache's budget: a record is then a substr(),
-     * not an open (§ "Memory" of docs/ARCHITECTURE.md). The caller asks for a database of many segments, in a process
-     * with a limit; the bytes are read once the operations have paid for it, under the shared lock: bytes no rollback
-     * takes back. They stay while the key index keeps its epoch (the bytes it covers can't change within one), newer
-     * lines come from the file, and they are dropped like any cached index.
-     * @return string|null
-     */
+
+
+
+
+
+
+
+
     private function heldData($dbname, $dataPath, array $index)
     {
         $entry = $this->fieldIndexCache[$dataPath] ?? null;
@@ -23933,7 +24289,7 @@ final class RecordIO
                 $this->cacheTouch[$dataPath] = ++$this->cacheTick;
                 return $entry['raw'];
             }
-            unset($this->fieldIndexCache[$dataPath]); // the file was replaced
+            unset($this->fieldIndexCache[$dataPath]);
         }
         $size = (int)$index['s'];
         if ($index['e'] === null || $index['uses'] < 2 || $index['uses'] * self::HELD_BYTES_PER_USE < $size
@@ -23951,11 +24307,11 @@ final class RecordIO
         return $raw;
     }
 
-    /**
-     * Append records ([key => record]) to a segment and point the index at them.
-     * Everything is encoded before anything is written, so an unencodable record writes nothing.
-     * @throws \InvalidArgumentException|\RuntimeException
-     */
+
+
+
+
+
     public function appendSegmentRecords($dbname, $shardId, array &$index, array $records)
     {
         if (empty($records)) {
@@ -23970,7 +24326,7 @@ final class RecordIO
             }
             return $lines;
         });
-        // After encoding: a record that can't be encoded leaves no journal entry behind
+
         $this->locks->markIndexesPending($dbname, $shardId);
         $buffer = implode("\n", $lines) . "\n";
         $dataPath = $this->segments->segDataPath($dbname, $shardId);
@@ -23980,13 +24336,13 @@ final class RecordIO
         }
         $index['s'] = $offset + strlen($buffer);
         $this->cache->markFileExists($dataPath);
-        $index['d'] += KeyIndex::setLines($index, $lines, $offset); // a replaced key's old line is garbage now
+        $index['d'] += KeyIndex::setLines($index, $lines, $offset);
         $index['tl'] = (int)$index['tl'] + count($lines);
     }
 
-    /**
-     * Append tombstones for deleted keys, so an index rebuilt from the data won't resurrect them
-     */
+
+
+
     public function appendTombstones($dbname, $shardId, array &$index, array $keys)
     {
         if (empty($keys)) {
@@ -24002,16 +24358,16 @@ final class RecordIO
             $this->failedAppend($dbname, $shardId);
         }
         $index['s'] = $offset + strlen($buffer);
-        $index['d'] += KeyIndex::removeMany($index, $keys); // the old record lines
-        $index['t'] = (int)$index['t'] + count($keys); // tombstone lines
+        $index['d'] += KeyIndex::removeMany($index, $keys);
+        $index['t'] = (int)$index['t'] + count($keys);
         $index['tl'] = (int)$index['tl'] + count($keys);
     }
 
-    /**
-     * An append to a segment wrote nothing: throw. When the data file didn't have the size the index
-     * covers (it changed behind this process's back), the cached index is dropped as well.
-     * @throws \RuntimeException
-     */
+
+
+
+
+
     private function failedAppend($dbname, $shardId)
     {
         if ($this->appendMismatch) {
@@ -24022,12 +24378,12 @@ final class RecordIO
         throw new \RuntimeException("noneDB: failed to write data of database '{$dbname}'");
     }
 
-    /**
-     * Create an empty segment (data file + index)
-     * @param string $dbname
-     * @param int|null $shardId
-     * @return bool
-     */
+
+
+
+
+
+
     public function createJsonlDatabase($dbname, $shardId = null)
     {
         $path = $this->segments->segDataPath($dbname, $shardId);
@@ -24040,8 +24396,8 @@ final class RecordIO
         $index['e'] = bin2hex(random_bytes(4));
         $this->indexCache[\noneDB\Internal\Storage\Checkpoints::ckptPath($path)] = $index;
         $this->verifiedIndexes[\noneDB\Internal\Storage\Checkpoints::ckptPath($path)] = true;
-        // No checkpoint yet (ck -1): the session writes one when it ends, with the first records (until then
-        // the new segment replays from 0, which is the same index)
+
+
         $this->lockRegistry[$this->locks->getLockPath($dbname)]['touched'][$shardId === null ? 'main' : $shardId] = $shardId;
         return true;
     }
@@ -24049,17 +24405,17 @@ final class RecordIO
 }
 namespace noneDB\Internal\Storage {
 
-use function array_column, array_map, clearstatcache, count, file_exists, in_array, intdiv, preg_match, scandir,
-strlen, strncmp, strrpos, substr;
+use function array_column, array_map, clearstatcache, count, file_exists, in_array, intdiv, is_file, preg_match,
+scandir, strlen, strncmp, strrpos, substr;
 
-/**
- * @internal
- */
+
+
+
 final class Segments
 {
-    /** @var \noneDB\Internal\Core\Kernel */
+
     private $k;
-    /** @var \noneDB\Internal\Cache\Runtime */
+
     private $rt;
 
     private $currentGenerations;
@@ -24078,10 +24434,10 @@ final class Segments
         unset($this->layout, $this->shardMeta);
     }
 
-    /**
-     * Bind what this service uses: the instance's values and the process-wide ones by reference, the
-     * other services by handle (Kernel calls it once every service exists)
-     */
+
+
+
+
     public function bind(): void
     {
         $this->currentGenerations = &$this->k->currentGenerations;
@@ -24092,17 +24448,17 @@ final class Segments
         $this->shardSize = &$this->k->shardSize;
     }
 
-    /**
-     * A handle to another service, bound on first use
-     */
+
+
+
     public function __get(string $name)
     {
         return $this->$name = $this->k->$name;
     }
 
-    /**
-     * Drop the handles to the kernel and the other services (the instance is gone)
-     */
+
+
+
     public function unbind(): void
     {
         $this->layout = null;
@@ -24112,33 +24468,33 @@ final class Segments
     }
 
 
-    /**
-     * Path of the main data file (single layout)
-     */
+
+
+
     public function getDataPath($dbname)
     {
         return $this->segDataPath($dbname, null);
     }
-    // ==========================================
-    // STORAGE CORE
-    // ==========================================
-    //
-    // A database is one "segment" in the single layout (segments/main.jsonl + main.kix) or one segment per
-    // shard (segments/s{N}.jsonl + s{N}.kix) listed in shards.json, inside its active generation
-    // ({locator}.ndb4/generations/{N}/, docs/STORAGE_FORMAT.md §5). Segment ids are null (single) or the
-    // shard id. Every write runs under the database's exclusive lock (withLock), reads under a shared
-    // lock, so index read-modify-write cycles are never interleaved.
-    //
-    // Data files are append-only JSONL. Every record line carries its "key"; deletions append a
-    // tombstone line {"__nonedb_deleted":key}. The .kix checkpoint maps key => offset/length and stores
-    // "s", the data size it covers; loading replays the complete lines after it (Checkpoints, KeyIndex).
 
-    /**
-     * Files of a directory whose path starts with $prefix (a full path: directory + start of the name) and
-     * whose remaining name matches $regex (if given), sorted. Not glob(): a path containing [ ] * ? is a
-     * pattern to glob() and matches nothing.
-     * @return string[]
-     */
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
     public function listFilesWithPrefix($prefix, $regex = null)
     {
         $slash = strrpos($prefix, '/');
@@ -24155,21 +24511,21 @@ final class Segments
         return $files;
     }
 
-    /**
-     * Data file of a shard
-     */
+
+
+
     public function getShardPath($dbname, $shardId)
     {
         return $this->segDataPath($dbname, (int)$shardId);
     }
 
-    /**
-     * Data file of a segment (null = single layout)
-     */
+
+
+
     public function segDataPath($dbname, $shardId)
     {
         $k = $shardId ?? -1;
-        // Hot path: the cached path while its generation is still the active one (no call)
+
         $paths = $this->genPaths[$dbname] ?? null;
         if (isset($paths['seg'][$k]) && $paths['gen'] === ($this->currentGenerations[$this->lockPaths[$dbname]] ?? null)) {
             return $paths['seg'][$k];
@@ -24178,26 +24534,26 @@ final class Segments
         return $this->genPaths[$dbname]['seg'][$k] ?? ($this->genPaths[$dbname]['seg'][$k] = $dir . 'segments/' . \noneDB\Internal\Storage\Layout::segmentName($shardId) . '.jsonl');
     }
 
-    // The optional files of a generation as bits of what a process knows of them (generationFiles: generation
-    // directory => bits): a file's bit says that it was looked for, the next bit that it is there. One integer per
-    // database, no path and no cache entry per file, and nothing to ask a service for: the usual write and read of a
-    // database without rules and indexes makes neither service. The entry goes with the database's caches when
-    // another process wrote it (CacheManager::invalidateDbCaches()); what this process writes or removes itself it
-    // notes (noteFile()). shards.json is never made inside a generation in use: a database switches to shards in a
-    // new generation.
-    public const SHARDS = 1;   // shards.json: the database is sharded
-    public const RULES = 4;    // rules: the database has rules (Rules\Rules)
-    public const INDEXES = 16; // indexes.json: the database has field or spatial indexes (Index\FieldIndex)
+
+
+
+
+
+
+
+    public const SHARDS = 1;
+    public const RULES = 4;
+    public const INDEXES = 16;
     private const FILES = [self::SHARDS => 'shards.json', self::RULES => 'rules', self::INDEXES => 'indexes.json'];
 
-    /**
-     * Check if a database is sharded
-     * @param string $dbname
-     * @return bool
-     */
+
+
+
+
+
     public function isSharded($dbname)
     {
-        // Hot path: what is known of the active generation (no call)
+
         $paths = $this->genPaths[$dbname] ?? null;
         if ($paths !== null && $paths['gen'] === ($this->currentGenerations[$this->lockPaths[$dbname]] ?? null)) {
             $files = $this->generationFiles[$paths['dir']] ?? 0;
@@ -24208,14 +24564,14 @@ final class Segments
         return ($this->lookFor($dbname, self::SHARDS) & (self::SHARDS << 1)) !== 0;
     }
 
-    /**
-     * True when the active generation has the optional file $file (RULES, INDEXES; shards.json: isSharded())
-     */
-    /**
-     * What is known of the optional files that $mask names (SHARDS | RULES | INDEXES), each looked for when it was
-     * not yet: for a file F of the mask, the bit F << 1 of the answer says that it is there. One call for a caller
-     * that needs two answers.
-     */
+
+
+
+
+
+
+
+
     public function files($dbname, int $mask): int
     {
         $paths = $this->genPaths[$dbname] ?? null;
@@ -24228,7 +24584,7 @@ final class Segments
         $files = 0;
         foreach (self::FILES as $file => $name) {
             if (($mask & $file) !== 0) {
-                $files |= $this->lookFor($dbname, $file); // (kept by lookFor() only under the lock: the answers are joined here)
+                $files |= $this->lookFor($dbname, $file);
             }
         }
         return $files;
@@ -24246,9 +24602,9 @@ final class Segments
         return ($this->lookFor($dbname, $file) & ($file << 1)) !== 0;
     }
 
-    /**
-     * What is known of the active generation's optional files once $file was looked for
-     */
+
+
+
     private function lookFor($dbname, int $file): int
     {
         $dir = $this->layout->genDir($dbname);
@@ -24256,47 +24612,48 @@ final class Segments
         if (($files & $file) === 0) {
             $path = $dir . self::FILES[$file];
             clearstatcache(true, $path);
-            $files |= file_exists($path) ? $file * 3 : $file;
+
+            $files |= ($file === self::INDEXES ? is_file($path) : file_exists($path)) ? $file * 3 : $file;
             if (isset($this->rt->lockRegistry[$this->lockPaths[$dbname] ?? ''])) {
-                // Remembered under the database's lock only: its state record tells this process when the files
-                // change. A database that is not there is read without one (LockManager::withLock())
+
+
                 $this->generationFiles[$dir] = $files;
             }
         }
         return $files;
     }
 
-    /**
-     * This process wrote ($there) or removed an optional file of the active generation
-     */
+
+
+
     public function noteFile($dbname, int $file, bool $there): void
     {
         $dir = $this->layout->genDir($dbname);
         $this->generationFiles[$dir] = (($this->generationFiles[$dir] ?? 0) & ~($file * 3)) | ($there ? $file * 3 : $file);
     }
 
-    /**
-     * True when the database exists (STORAGE_FORMAT.md §8.3: FORMAT valid)
-     */
+
+
+
     public function dbExists($dbname)
     {
-        // The usual case without a call: the FORMAT record this process holds of the database
+
         return isset($this->formatRecords[$this->lockPaths[$dbname] ?? '']) || $this->layout->dbPresent($dbname);
     }
 
 
-    /**
-     * Records per shard of a database: fixed in FORMAT when the database was created
-     */
+
+
+
     public function shardSizeOf($dbname)
     {
         $format = $this->layout->readFormatRecord($dbname);
         return $format !== null ? (int)$format['shardSize'] : (int)$this->shardSize;
     }
 
-    /**
-     * Segment ids of a database: [null] when not sharded, the shard ids otherwise, [] if it doesn't exist
-     */
+
+
+
     public function listSegments($dbname)
     {
         if ($this->isSharded($dbname)) {
@@ -24309,7 +24666,7 @@ final class Segments
         return $this->layout->dbPresent($dbname) ? [null] : [];
     }
 
-    /** Segments of a database without listing them (0: no database) */
+
     public function segmentCount($dbname)
     {
         if ($this->isSharded($dbname)) {
@@ -24319,13 +24676,13 @@ final class Segments
         return $this->layout->dbPresent($dbname) ? 1 : 0;
     }
 
-    /** A database of at most this many segments decodes the indexes it uses at once (every segment is hot) */
+
     public const FEW_SEGMENTS = 16;
 
-    /**
-     * Segment that holds a key, or false if that shard doesn't exist
-     * @return int|null|false
-     */
+
+
+
+
     public function segmentForKey($dbname, $key)
     {
         if (!$this->isSharded($dbname)) {
@@ -24346,14 +24703,14 @@ ord, preg_match, random_bytes, scandir, sort, strlen, substr, time, unlink;
 use const FILE_APPEND, JSON_PRESERVE_ZERO_FRACTION, JSON_UNESCAPED_SLASHES, JSON_UNESCAPED_UNICODE, LOCK_EX,
 LOCK_NB, LOCK_SH, LOCK_UN, PREG_OFFSET_CAPTURE, SORT_STRING;
 
-/**
- * @internal
- */
+
+
+
 final class StoreRecord
 {
-    /** @var \noneDB\Internal\Core\Kernel */
+
     private $k;
-    /** @var \noneDB\Internal\Cache\Runtime */
+
     private $rt;
 
     private $dbDir;
@@ -24377,10 +24734,10 @@ final class StoreRecord
         unset($this->cache, $this->config, $this->io, $this->locks, $this->recovery, $this->sync);
     }
 
-    /**
-     * Bind what this service uses: the instance's values and the process-wide ones by reference, the
-     * other services by handle (Kernel calls it once every service exists)
-     */
+
+
+
+
     public function bind(): void
     {
         $this->dbDir = &$this->k->dbDir;
@@ -24392,17 +24749,17 @@ final class StoreRecord
         $this->storeState = &$this->rt->storeState;
     }
 
-    /**
-     * A handle to another service, bound on first use
-     */
+
+
+
     public function __get(string $name)
     {
         return $this->$name = $this->k->$name;
     }
 
-    /**
-     * Drop the handles to the kernel and the other services (the instance is gone)
-     */
+
+
+
     public function unbind(): void
     {
         $this->cache = null;
@@ -24416,9 +24773,9 @@ final class StoreRecord
     }
 
 
-    /**
-     * keyCheck of the configured key: identifies it in STORE without revealing it
-     */
+
+
+
     public function keyCheck()
     {
         return substr(hash_hmac('sha256', 'nonedb4/key', (string)$this->config->getSecretKey()), 0, 32);
@@ -24429,12 +24786,12 @@ final class StoreRecord
         return substr(hash_hmac('sha256', 'nonedb4/key', (string)$key), 0, 32);
     }
 
-    /** How many names a memo by database name keeps before it starts again (the locators here, Layout's paths) */
+
     public const NAMES_KEPT = 4096;
 
-    /**
-     * Directory name of a database for the configured key (stable, unpredictable without the key)
-     */
+
+
+
     public function locator($dbname)
     {
         $cacheKey = $this->cache->getKeyFingerprint() . '|' . $dbname;
@@ -24442,7 +24799,7 @@ final class StoreRecord
             return $this->hashCache[$cacheKey];
         }
         if (count($this->hashCache) >= self::NAMES_KEPT) {
-            $this->hashCache = []; // a memo: a process that meets names without end does not grow with them
+            $this->hashCache = [];
         }
         return $this->hashCache[$cacheKey] = self::locatorOf($dbname, (string)$this->config->getSecretKey());
     }
@@ -24452,9 +24809,9 @@ final class StoreRecord
         return substr(hash_hmac('sha256', 'nonedb4/db/' . $dbname, (string)$key), 0, 32);
     }
 
-    /**
-     * Encode a metadata record with its checksum (§2)
-     */
+
+
+
     public static function sealRecord(array $record)
     {
         unset($record['checksum']);
@@ -24467,11 +24824,11 @@ final class StoreRecord
         return json_encode($record, $flags) . "\n";
     }
 
-    /**
-     * Decode and verify a metadata record: null when it is not a valid record of $kind. The checksum is
-     * checked on the bytes as written (the record without its last member "checksum"), not on a
-     * re-encoding, which could differ (an empty object decodes to an empty array).
-     */
+
+
+
+
+
     public static function openRecord($raw, $kind)
     {
         if (!is_string($raw) || $raw === '' || substr($raw, -1) !== "\n"
@@ -24490,9 +24847,9 @@ final class StoreRecord
         return $record;
     }
 
-    /**
-     * One STORE copy: [exists, record or null, raw bytes or null]
-     */
+
+
+
     public function readStoreCopy($name)
     {
         $path = $this->dbDir . $name;
@@ -24524,17 +24881,17 @@ final class StoreRecord
         return $valid ? $record : null;
     }
 
-    /**
-     * The store record by §3.1, null when there is no store. One valid copy repairs the other (under
-     * STORE.LOCK; not while this process holds it shared: the next open repairs it); two valid copies that
-     * differ, or none valid, are FORMAT_DAMAGED.
-     */
+
+
+
+
+
     public function loadStoreRecord()
     {
         [$exists1, $copy1, $raw1] = $this->readStoreCopy('STORE');
         $raw2 = $raw1 === null ? false : @file_get_contents($this->dbDir . 'STORE.2');
         if ($raw1 !== null && $raw2 === $raw1) {
-            $copy2 = $copy1; // the same bytes: one check
+            $copy2 = $copy1;
             $exists2 = true;
         } else {
             [$exists2, $copy2] = $raw2 === false ? $this->readStoreCopy('STORE.2') : [true, $this->validStoreRecord($raw2)];
@@ -24554,7 +24911,7 @@ final class StoreRecord
         }
         $held = $this->storeLocks[$this->dbDir]['mode'] ?? null;
         if ($this->noWrites === 0 && $held !== LOCK_SH) {
-            // The copies are identical outside maintenance (§3.1): the valid one restores the other
+
             $this->withStoreLock(LOCK_EX, function () use ($valid) {
                 [, $again1] = $this->readStoreCopy('STORE');
                 [, $again2] = $this->readStoreCopy('STORE.2');
@@ -24567,9 +24924,9 @@ final class StoreRecord
         return $valid;
     }
 
-    /**
-     * Write both STORE copies (STORE.2 first) by atomic replacement; caller holds STORE.LOCK exclusively
-     */
+
+
+
     public function writeStoreCopies(array $record)
     {
         $content = self::sealRecord($record);
@@ -24580,17 +24937,17 @@ final class StoreRecord
         }
     }
 
-    /**
-     * Atomic replacement of a store-level file (STORE copies, journal): temp + rename, synced in durable
-     * mode (temp file, then the directory after the rename: the commit point of the file).
-     * Store files belong to no database: STORE.LOCK, not a database lock, protects them.
-     * @return bool False when the file could not be written (nothing changed)
-     * @throws \RuntimeException DURABILITY_FAILED (temp file sync, nothing changed), OUTCOME_UNKNOWN
-     *                           (directory sync after the rename)
-     */
+
+
+
+
+
+
+
+
     public function writeStoreFile($path, $content)
     {
-        $this->recovery->removeStaleTemp($path); // a crashed replacement's temp (§2): STORE.LOCK is held exclusively
+        $this->recovery->removeStaleTemp($path);
         $tmp = $path . '.tmp' . bin2hex(random_bytes(4));
         $fp = @fopen($tmp, 'xb');
         if ($fp === false) {
@@ -24616,9 +24973,9 @@ final class StoreRecord
         return true;
     }
 
-    /**
-     * Store-level recovery events (STORE copy repairs, manual rebuilds): .nonedb-maintenance/log.jsonl
-     */
+
+
+
     public function logStoreEvent(array $event)
     {
         $dir = $this->dbDir . '.nonedb-maintenance';
@@ -24635,9 +24992,9 @@ final class StoreRecord
         }
     }
 
-    /**
-     * Run $fn holding STORE.LOCK (re-entrant within the process; a shared hold is never upgraded)
-     */
+
+
+
     public function withStoreLock($mode, callable $fn, $nonBlocking = false)
     {
         $dir = $this->dbDir;
@@ -24685,11 +25042,11 @@ final class StoreRecord
         }
     }
 
-    /**
-     * Entries of dbDir that are not noneDB 4 objects (§3.4). $withStore: the allow-list of a store that
-     * has a STORE record; without one only the files an empty location may hold are allowed (§3.2).
-     * @return string[]
-     */
+
+
+
+
+
     private function foreignEntries($withStore)
     {
         $foreign = [];
@@ -24703,16 +25060,16 @@ final class StoreRecord
             }
             if ($withStore && (in_array($entry, ['STORE', 'STORE.2', '.nonedb-maintenance', '.nonedb-retained'], true)
                 || (preg_match('/^[0-9a-f]{32}\.ndb4$/', $entry) === 1 && is_dir($this->dbDir . $entry) && !is_link($this->dbDir . $entry)))) {
-                continue; // a database directory; a link or a file of that name is foreign (§3.4)
+                continue;
             }
             $foreign[] = $entry;
         }
         return $foreign;
     }
 
-    /**
-     * MAINTENANCE_IN_PROGRESS while a maintenance journal is open (except in the process running it)
-     */
+
+
+
     public function checkMaintenanceJournal()
     {
         if ($this->maintenanceDepth > 0) {
@@ -24725,10 +25082,10 @@ final class StoreRecord
         }
     }
 
-    /**
-     * Open the store for this key (§3.2). $create: create the store when the location is empty.
-     * @return bool false when there is no store (and $create is false): nothing exists yet
-     */
+
+
+
+
     public function openStore($create)
     {
         $dir = $this->dbDir;
@@ -24739,8 +25096,8 @@ final class StoreRecord
         $this->checkMaintenanceJournal();
         $record = $this->loadStoreRecord();
         if ($record === null && !empty($this->foreignEntries(false))) {
-            // The entries may belong to a store another process created while this one looked: decided
-            // again under STORE.LOCK, which every store creation holds
+
+
             $record = $this->storeRecordUnderExistingLock();
             if ($record === null) {
                 throw $this->missingStoreError($this->foreignEntries(false));
@@ -24781,10 +25138,10 @@ final class StoreRecord
         return true;
     }
 
-    /**
-     * The store record read under STORE.LOCK held shared, when STORE.LOCK exists (it is never created
-     * here: a refused location stays unchanged); null without a store
-     */
+
+
+
+
     private function storeRecordUnderExistingLock()
     {
         $dir = $this->dbDir;
@@ -24809,17 +25166,17 @@ final class StoreRecord
         }
     }
 
-    /**
-     * The missing-database path (§3.3): run $fn holding STORE.LOCK shared after the store was re-read,
-     * the key re-checked and dbDir listed for foreign entries. $fn decides with that view.
-     */
+
+
+
+
     public function withStoreRevalidated($create, callable $fn)
     {
         if (!$this->storeExists() && !$this->openStore($create)) {
-            return $fn(); // no store and nothing in dbDir: nothing exists
+            return $fn();
         }
         return $this->withStoreLock(LOCK_SH, function () use ($fn) {
-            // Checked again under the lock: a maintenance may have changed the store since it was opened
+
             $this->checkMaintenanceJournal();
             $record = $this->loadStoreRecord();
             if ($record === null || !in_array($this->keyCheck(), $record['keys'], true)) {
@@ -24834,10 +25191,10 @@ final class StoreRecord
         });
     }
 
-    /**
-     * No STORE copy but entries: noneDB 4 objects without their store record are a damaged store,
-     * anything else is not a noneDB 4 store
-     */
+
+
+
+
     private function missingStoreError(array $foreign)
     {
         foreach ($foreign as $entry) {
@@ -24848,9 +25205,9 @@ final class StoreRecord
         return $this->unsupportedFormat($foreign);
     }
 
-    /**
-     * True when this process opened the store for its key (it exists and the key is registered)
-     */
+
+
+
     public function storeExists()
     {
         return isset($this->storeState[$this->dbDir][$this->keyCheck()]);
@@ -24880,14 +25237,14 @@ namespace noneDB\Internal\Storage {
 
 use function array_intersect_key, array_keys, array_values, count, max;
 
-/**
- * @internal
- */
+
+
+
 final class Writer
 {
-    /** @var \noneDB\Internal\Core\Kernel */
+
     private $k;
-    /** @var \noneDB\Internal\Cache\Runtime */
+
     private $rt;
 
     private $autoCreateDB;
@@ -24911,27 +25268,27 @@ final class Writer
         unset($this->checkpoints, $this->compaction, $this->db, $this->findFilter, $this->layoutSwitch, $this->records, $this->rules, $this->scope, $this->segments, $this->shardMeta, $this->shardRouter);
     }
 
-    /**
-     * Bind what this service uses: the instance's values and the process-wide ones by reference, the
-     * other services by handle (Kernel calls it once every service exists)
-     */
+
+
+
+
     public function bind(): void
     {
         $this->autoCreateDB = &$this->k->autoCreateDB;
         $this->shardingEnabled = &$this->k->shardingEnabled;
     }
 
-    /**
-     * A handle to another service, bound on first use
-     */
+
+
+
     public function __get(string $name)
     {
         return $this->$name = $this->k->$name;
     }
 
-    /**
-     * Drop the handles to the kernel and the other services (the instance is gone)
-     */
+
+
+
     public function unbind(): void
     {
         $this->checkpoints = null;
@@ -24949,21 +25306,21 @@ final class Writer
         $this->rt = null;
     }
 
-    // ==========================================
-    // WRITE PATHS (callers hold the exclusive lock)
-    // ==========================================
 
-    /**
-     * Insert validated records. Assigns keys, writes data + indexes, updates field/spatial indexes
-     * and switches the database to the sharded layout once it has assigned shardSize keys (shardingEnabled).
-     * @param array $items Records without "key", at least one
-     * @param int|null $startKey The first key of a write buffer's records being flushed (they keep their keys)
-     * @return array ['n' => int, 'keys' => the new keys, ascending] (a flush: ['n' => int]) or ['n' => 0, 'error' => string]
-     */
+
+
+
+
+
+
+
+
+
+
     public function insertRecords($dbname, array $items, $startKey = null)
     {
         if ($startKey === null && $this->segments->has($dbname, Segments::RULES)) {
-            // The rules of the database (a write buffer's records were checked when they were buffered)
+
             $this->rules->checkWrite($dbname, [], array_values($items), true);
         }
         if (!$this->segments->dbExists($dbname)) {
@@ -24973,8 +25330,8 @@ final class Writer
             $this->db->createDBUnlocked($dbname);
         }
 
-        // With a start key the records get keys startKey, startKey+1, ... and keys that are already
-        // stored are skipped, so replaying the same insert after a crash never duplicates anything.
+
+
         $keyed = null;
         $endKey = null;
         if ($startKey !== null) {
@@ -25013,7 +25370,7 @@ final class Writer
         $this->checkpoints->storeSegmentIndex($dbname, null, $index);
 
         if ($this->shardingEnabled && $index['n'] >= $this->segments->shardSizeOf($dbname)) {
-            // Replaces the data file: after this write committed
+
             $this->scope->runIndependent($dbname, 'convertToSharded', function () use ($dbname) {
                 return $this->layoutSwitch->convertToSharded($dbname);
             });
@@ -25021,11 +25378,11 @@ final class Writer
         return $keyed !== null ? ["n" => count($items)] : ["n" => count($items), "keys" => array_keys($records)];
     }
 
-    /**
-     * Replace records ([key => full new record]) in one segment, checked against the database's rules
-     * @param array $oldRecords [key => the record as read] of the keys replaced
-     * @return int Number of records written
-     */
+
+
+
+
+
     public function updateSegmentRecords($dbname, $shardId, array $newRecords, array $oldRecords)
     {
         if (empty($newRecords)) {
@@ -25042,34 +25399,34 @@ final class Writer
             return 0;
         }
         if ($this->segments->has($dbname, Segments::RULES)) {
-            // The rules may read records of this very segment (the holder of a unique value): while they do, the key
-            // index is the cache's again. Held here alone, every such read would load it from its checkpoint
+
+
             $this->checkpoints->releaseSegmentIndex($dbname, $shardId, $index);
             $index = null;
             $this->rules->checkWrite($dbname, $oldRecords, $newRecords, false);
             $index = $this->checkpoints->writableSegmentIndex($dbname, $shardId);
         }
-        $this->records->appendSegmentRecords($dbname, $shardId, $index, $newRecords); // counts the replaced lines
+        $this->records->appendSegmentRecords($dbname, $shardId, $index, $newRecords);
         $this->checkpoints->storeSegmentIndex($dbname, $shardId, $index);
         $this->compaction->deferCompaction($dbname, $shardId, $index);
         return count($newRecords);
     }
 
-    /**
-     * Delete records ([key => record]) from one segment
-     * @return int Number of records deleted
-     */
+
+
+
+
     public function deleteSegmentRecords($dbname, $shardId, array $oldRecords)
     {
         if (empty($oldRecords)) {
             return 0;
         }
         if ($this->segments->has($dbname, Segments::RULES)) {
-            $this->rules->rulesOf($dbname); // a database whose rules are damaged takes no write
+            $this->rules->rulesOf($dbname);
         }
         $index = $this->checkpoints->writableSegmentIndex($dbname, $shardId);
         if ($index['kb'] === '') {
-            $oldRecords = array_intersect_key($oldRecords, $index['p']); // a decoded index: one call
+            $oldRecords = array_intersect_key($oldRecords, $index['p']);
         } else {
             foreach (array_keys($oldRecords) as $key) {
                 if (!KeyIndex::has($index, $key)) {
@@ -25082,7 +25439,7 @@ final class Writer
             return 0;
         }
         $keys = array_keys($oldRecords);
-        $this->records->appendTombstones($dbname, $shardId, $index, $keys); // drops the keys, counts the lines
+        $this->records->appendTombstones($dbname, $shardId, $index, $keys);
         $this->checkpoints->storeSegmentIndex($dbname, $shardId, $index);
 
         if ($shardId !== null) {

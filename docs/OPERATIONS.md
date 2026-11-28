@@ -83,7 +83,8 @@ $hitRate = $process['indexCache']['hits'] / max(1, $process['indexCache']['hits'
 **What to watch:**
 - `indexCache.evictions` and `misses` growing with every operation of a long-running process: the cache limit
   is too small for the working set (CONFIGURATION.md "The cache").
-- `locks.waited` / `locks.timeouts`: writers waiting for each other, or for a backup.
+- `locks.waited` / `locks.timeouts`: writers waiting for each other, or for a backup (with `writerPriority`, a wait for a
+  database's turnstile counts too).
 - `recovery.events`: above 0 a crash was recovered, damage was found, or a restore or a shard list rebuild ran;
   `recovery.actions` says which, `getRecoveryLog()` the details.
 - `durability.lastSyncError` (durable mode): the disk reported an error.
@@ -180,7 +181,7 @@ kept in every case.
 | `KEY_NOT_REGISTERED` | The configured key is not registered for the store | Use the registered key, or `registerKey()` |
 | `MAINTENANCE_IN_PROGRESS` | A key operation or a migration is running or was interrupted (the journal `.nonedb-maintenance/journal.json` exists), or a database is marked by one | Wait, or run the interrupted operation again with the same arguments |
 | `MAINTENANCE_BUSY` | A key operation found a database in use or the store locked (a backup holds it shared). Nothing was written | Stop the processes, wait for the backup, run it again |
-| `LOCK_FAILED` | A lock wasn't taken within `lockTimeout`: a long holder, or readers that never stop in front of a writer (no queue) | A larger `lockTimeout`, find the long holder (`getMetrics()`: `locks`), retry the write |
+| `LOCK_FAILED` | A lock wasn't taken within `lockTimeout`: a long holder, or readers that never stop in front of a writer (no queue unless `writerPriority`) | A larger `lockTimeout`, find the long holder (`getMetrics()`: `locks`), retry the write; `writerPriority` (CONFIGURATION.md) when readers keep writers out |
 | `OUTCOME_UNKNOWN` | A failure after a commit point, or an undo that failed | Read the state again before retrying; the next access recovers |
 | `DURABILITY_FAILED` | A required sync failed (durable mode); rolled back | Check the disk (`getDurability()['lastSyncError']`) |
 | `FORMAT_DAMAGED` | See below | See below |
@@ -231,7 +232,8 @@ Remove leftovers only while no process uses the database.
 
 ## 7. Deployment checklist
 
-- PHP 8.1–8.5 with `json` (and `mbstring` for Unicode case folding in `like`).
+- PHP 8.1–8.5 with `json` (and `mbstring` for Unicode case folding in `like`), a `memory_limit` of at least `12M`
+  for the library itself (§10).
 - `dbDir` on a local file system, outside the web root; owned by the user PHP runs as. Files `0640`,
   directories `0750` by default (`filePermissions`, `directoryPermissions`); group access for a second user
   (CLI, cron) works through the group.
@@ -321,3 +323,27 @@ that means for the people who run the store:
   operations with 4.1 only, and move every process to 4.1 before the first transaction.
 - **Without shards** the keys of the inserts a transaction took back are given to the next inserts; a sharded
   database leaves them unused. Don't keep a key a callback saw before its transaction committed.
+
+## 10. Memory to load the library
+
+Without opcache (the command line, or a server that runs without it), every process compiles `noneDB.php`: PHP
+holds the file's text and its syntax tree while it compiles, then keeps the compiled code. Measured on PHP 8.1 to
+8.5 (macOS, Linux):
+
+- Loading takes **less than 11 MiB** over what the process held before (about 10.6 MiB; PHP itself starts with
+  about 0.4 MiB) and keeps about 4.5 MiB of compiled code.
+- PHP counts `memory_limit` in chunks of 2 MiB: the library needs a **`memory_limit` of at least `12M`**. A small
+  query runs in it too: 10 000 records in shards of 100, a `find()` by a field and a `sum()`
+  (`tests/Integration/LoadMemoryTest.php` runs both in processes of their own).
+- With opcache the compiled code stays in shared memory, and a process that finds it there keeps about 0.5 MiB.
+  The process that compiles the file peaks higher, at about 14 MiB, and needs a `memory_limit` of `20M` (PHP 8.4
+  and 8.5): the first request after a server starts or the file changes, and every command-line process when
+  `opcache.enable_cli` is on.
+
+What a query needs comes on top: the cache (`cacheMemoryLimit`, CONFIGURATION.md) and the records it holds. The
+sizes in these documents are measured at PHP's default `memory_limit` of `128M`.
+
+`noneDB.php` leaves out the comments of its internal classes (`tools/build.php`; about 0.5 MiB less at the peak
+of loading): each becomes the newlines it spanned, so the line an error names is the line of the build with
+comments. The file header and the public classes `noneDB` and `noneDBQuery` keep theirs, the help of editors.
+`noneDB-migrate.php` is built the same way.

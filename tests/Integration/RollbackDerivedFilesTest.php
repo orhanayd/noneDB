@@ -4,6 +4,7 @@ namespace noneDB\Tests\Integration;
 
 use noneDB\Tests\RegressionTestCase;
 use noneDB\Tests\Support\Formats;
+use noneDB\Tests\Support\Testing;
 
 /**
  * A write that is rolled back leaves nothing behind (docs/DURABILITY.md §4): not in the data, and not in what is
@@ -925,5 +926,82 @@ class RollbackDerivedFilesTest extends RegressionTestCase
         $this->assertTrue($db->checkIntegrity('t')['ok']);
         \noneDB::clearStaticCache();
         $this->assertSame($truth, $answers($this->db($config)), 'another process');
+    }
+
+    /**
+     * @test
+     * The boxes of the shards that a rolled-back write changed in memory go with the write at once, not at the end of
+     * its session: a spatial query that runs later in the same session (code that runs inside a session, as an error
+     * handler may: the session hook) answers from the data as it is after the rollback (docs/DURABILITY.md §4). The
+     * write brings the only far point near (the box of its shard shrinks), a spatial query inside it makes the lost
+     * tree of that shard again over that line, and it is refused; then the same session asks for the far point.
+     */
+    public function theBoxesOfARolledBackWriteDoNotAnswerLaterInItsSession(): void
+    {
+        $this->withoutCacheCheck('sets the session hook itself, to query inside a session');
+        $point = function (float $lon, float $lat): array {
+            return ['type' => 'Point', 'coordinates' => [$lon, $lat]];
+        };
+        $config = ['shardSize' => 2, 'autoCompactThreshold' => 1000];
+        $db = $this->db($config);
+        // keys 0 to 4 on a line near the origin, key 5 far away; keys 4 and 5 are the last shard
+        $this->assertSame(6, $db->insert('t', [
+            ['v' => 'a', 'n' => 'x', 'loc' => $point(0.5, 0.5)], ['v' => 'b', 'n' => 'x', 'loc' => $point(1.5, 0.5)],
+            ['v' => 'c', 'n' => 'x', 'loc' => $point(2.5, 0.5)], ['v' => 'd', 'n' => 'x', 'loc' => $point(3.5, 0.5)],
+            ['v' => 'e', 'n' => 'x', 'loc' => $point(4.5, 0.5)], ['v' => 'f', 'n' => 'x', 'loc' => $point(60.5, 60.5)],
+        ])['n']);
+        $this->assertTrue($db->createSpatialIndex('t', 'loc')['success']);
+        $far = function (\noneDB $db): array {
+            $keys = array_column($db->withinBBox('t', 'loc', 59.0, 59.0, 61.0, 61.0), 'key');
+            sort($keys);
+            return $keys;
+        };
+        $this->assertSame([5], $far($db), 'every index file exists');
+        // The tree of the last shard is lost, and no process holds it: the query inside the write makes it again, and
+        // puts its box in the global index, which the process believes (its file was written under the epoch in use)
+        unset($db);
+        $this->lose($this->dbPath('t', 'rx', 'loc', 2));
+        $db = $this->db($config);
+
+        $appends = 0;
+        $inside = null;
+        $this->written = [];
+        $this->setFaultHook(function (string $point, array $context) use ($db, &$appends, &$inside) {
+            if ($point === 'atomic:renaming' && $context['mode'] === 'derived') {
+                $this->written[] = basename($context['path']);
+            }
+            if ($point === 'append:after' && ++$appends === 2) {
+                $inside = array_column($db->withinBBox('t', 'loc', -1.0, -1.0, 10.0, 1.0), 'key');
+            }
+        });
+        $result = null;
+        $later = null;
+        $done = false;
+        Testing::set('sessionHook', function ($at, $dbname) use (&$done, &$result, &$later, $db, $far, $point) {
+            if ($at === 'begin' && $dbname === 't' && !$done) {
+                $done = true;
+                $result = $db->bulkWrite('t', [
+                    ['update', ['key' => 5], ['set' => ['loc' => $point(9.5, 0.5)]]],  // the far point comes near
+                    ['update', ['key' => 4], ['set' => ['p' => str_repeat('p', 300)]]],
+                    ['update', ['key' => 0], ['inc' => ['n' => 1]]],                   // refused: n is no number
+                ]);
+                $later = $far($db);
+            }
+        });
+        try {
+            $this->assertSame(6, $db->count('t'), 'the operation whose session the hook runs in');
+        } finally {
+            Testing::set('sessionHook', null);
+            $this->setFaultHook(null);
+        }
+        $this->assertTrue($done, 'the hook ran inside the session');
+        $this->assertSame(2, $result['op'] ?? null, json_encode($result));
+        sort($inside);
+        $this->assertSame([0, 1, 2, 3, 4, 5], $inside, 'the query inside the write saw the point where the write had put it');
+        $this->assertContains('s2.loc.rx', $this->written, 'the tree of the last shard was made inside the write');
+        $this->assertSame([5], $later, 'the same session, after the rollback');
+        $this->assertSame([5], $far($db), 'the next session');
+        \noneDB::clearStaticCache();
+        $this->assertSame([5], $far($this->db($config)), 'another process');
     }
 }

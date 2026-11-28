@@ -145,8 +145,46 @@ take turns on the same files in `tests/Differential/Release40CompatibilityTest.p
 - **`cursor()` / `chunk()`**: the records of a query a batch at a time, with no lock held while the caller works;
   each record at most once, none inserted after the start.
 
+### Writer priority
+
+- **`writerPriority`** (setting, off by default): a writer that waits for a database's lock stops new readers, so
+  readers that scan without pause can no longer keep writers out until `LOCK_FAILED` (in 4.0.0 too). 4 writers among 8
+  nonstop readers of 3 000 records in 30 shards, 15 seconds: 1 write committed and 11 timed out without it, 1 778
+  committed and none timed out with it.
+  A turnstile per database, an empty file in `.nonedb-maintenance/turnstile/` (STORAGE_FORMAT.md §4.2.2), costs two
+  more `flock()` calls per operation while the setting is on; off, nothing of it runs. Every process of a store should
+  use the same value (CONFIGURATION.md "Writer priority"). noneDB 4.0.0 never looks at the files.
+
 ### Fixes
 
+- **Two instances with caches of their own in one lock session.** After `noneDB::disableStaticCache()`, a second
+  instance used inside a `transaction()` callback (or inside a lock session another instance opened) was brought
+  up to date once, not after every write of the first: the state record moves with a session's first write only.
+  It could miss a later record of the transaction, and a write of it could cut that record off as an unfinished
+  line (the bytes went to the quarantine, and the transaction committed without the record); after a rollback it
+  could keep a key index of the lines that were undone and later write it as a checkpoint (a process that held
+  nothing counted a record too many). Rules it set inside an operation of the other instance, after that
+  operation's first append, were never seen by the other one (`getRules()` empty, a unique value accepted twice);
+  and when its insert switched the database to shards, the other instance went on in the old layout (a read
+  returned nothing, an update changed nothing, an insert threw). Now every call of an instance into an open
+  session notes what it wrote, and when it leaves, a call that wrote is told to the other instances of the process
+  that hold the database, as a write of another process is: a new epoch drops what they hold, the same epoch keeps
+  what only grew, and none of them believes the state it was checked against again. The undo of a transaction or of
+  a `bulkWrite()` drops what every instance holds of the database (ARCHITECTURE.md "Instances with caches of their
+  own"). With the shared caches (the default) nothing of this runs, and nothing happened.
+- **A rollback in the sharded layout cost more the more shards the database had.** A transaction that was rolled
+  back, or a write refused after it wrote (a `bulkWrite()`, an update by filter over several shards), dropped
+  everything the process held of the database and counted every shard again from its key index. The undo now drops
+  and counts only the shards the write appended to, with the shard list and the global indexes; the key indexes and
+  field indexes of the other shards stay. With 10 shards (`tests/Integration/RollbackCostTest.php`), the key indexes
+  the undo and the reads after it looked at (a transaction) or loaded again (the others): a transaction that changed
+  one record and threw 10 before, 1 now;
+  a `bulkWrite()` refused after its first entry 12 before, 1 now; an update refused at its second shard 20 before, 2
+  at most now; a transaction whose insert made a new shard 13 before, 1 at most now. An undo of one changed record
+  with 200 shards of 100 records took 47–61 ms before and 5 ms now, with 800 shards 232–252 ms before and 11 ms now,
+  on a machine busy with other work, where a commit took about 1 ms (`build/evidence/V4.1/rollback-cost/`). A write
+  that wrote to the buffer, or in which a flush, a compaction or the switch to shards ran, still forgets everything
+  when it fails.
 - **A rolled-back write could leave an index of its lines behind.** A write of several steps (`bulkWrite()`, a
   write by filter over several shards) that built an index or wrote a checkpoint after its first append, and was
   then rolled back, left that file in place. A global field index made that way went on being used: a lookup
@@ -210,6 +248,15 @@ take turns on the same files in `tests/Differential/Release40CompatibilityTest.p
   the file: the record ended on the torn line, and the flush set both aside as one damaged line. What a process
   remembers of the buffer's end now goes with everything else a write of another process makes stale: the torn
   line is set aside and cut first, and the record is kept.
+- **A flush of the write buffer loaded the key index the process held** (in 4.0.0 too). The flush read the next key
+  from the key index and left it out of the cache: the insert of the buffered records loaded it again from its
+  checkpoint and the lines after it, and a flush that failed because the buffer could not be renamed left the
+  process without it although nothing had been written. The index stays in the cache. A flush that failed after
+  its rename had moved the buffer (the rename moved it and still reported a failure, or its sync failed in durable
+  mode) was taken for a write that wrote nothing: the process kept what it remembered of the buffer, and other
+  processes were not told to look again. It is a write that failed now: the process forgets what it holds of the
+  database, the generation moves, and the flush reports `rolled_back`; the moved records are flushed by the next
+  session, with their keys, as before. A flush that succeeds writes and syncs the lock file as before.
 - **A long-running process that used many databases grew without bound** (in 4.0.0 too). What a process remembers
   of each database it has used (a few KiB) was not covered by `cacheMemoryLimit`: a worker that went through
   thousands of databases was over the limit for good, lost its cache with every operation, and ended at PHP's
@@ -248,6 +295,14 @@ take turns on the same files in `tests/Differential/Release40CompatibilityTest.p
 - **`deletedCount` after a rolled-back delete.** In a sharded database the counters of deleted records
   (`getShardInfo()['deletedCount']`, `compact()['freedSlots']`) stayed raised when a delete was rolled back.
   They are put back to what they were before the write.
+- **Memory to load the library.** Without opcache, PHP compiled the 1.2 MB `noneDB.php` with its comments: loading
+  peaked at 11.1 MiB over the start of the process (4.0.0: 8.8 MiB), and a small query (10 000 records in shards of
+  100, a `find()` by a field and a `sum()`) needed a `memory_limit` of `14M`. The artifact now leaves out the
+  comments of its internal classes (0.93 MB; each comment becomes its newlines, so line numbers stay): loading
+  peaks at 10.6 MiB, about 0.5 MiB less, and keeps 0.2 MiB less of compiled code. **The library needs a
+  `memory_limit` of at least `12M`** without opcache, the small query included; with opcache, the process that
+  compiles the file needs `20M` (was `22M`). OPERATIONS.md §10. The public classes keep their doc comments; the
+  test build and `src/` keep every comment, and `noneDB-migrate.php` is built the same way.
 ### Storage format and durability
 
 - A switch to shards writes each shard's checkpoint with the counters of the shard's own lines (`n` was the shard
@@ -273,16 +328,12 @@ take turns on the same files in `tests/Differential/Release40CompatibilityTest.p
 
 ### Known issues
 
-- **Two instances with caches of their own in one transaction.** After `noneDB::disableStaticCache()`, a second
-  instance used inside a `transaction()` callback (or inside a lock session another instance opened) is brought
-  up to date once, not after every write of the first. It can miss a later record of the transaction, and a
-  write of it can cut that record off as an unfinished line (the bytes go to the quarantine); after a rollback
-  it can keep a key index of the lines that were undone. Use one instance inside a transaction while the static
-  cache is off. With the shared caches (the default) none of this happens.
-- **A rollback costs more the larger the database.** A transaction that is rolled back, or a `bulkWrite()` that
-  is refused after it wrote, drops what the process holds of the database and, in the sharded layout, counts
-  every shard again: about 11 ms with 50 shards, 35 ms with 200, 186 ms with 800, where a commit takes under
-  1 ms.
+- **A rollback in the single layout costs more the larger the database.** The undo of a transaction or of a write
+  refused after it wrote drops the key index of the one data file, and the next reads load it again and decode it:
+  52–66 ms with 80 000 records, against an undo of 1.2 ms, on a busy machine
+  (`build/evidence/V4.1/rollback-cost/bench.txt`). In the sharded layout only the shards the write touched are
+  loaded again, but the undo still goes through the shard list once; a plain write (not a transaction or a
+  `bulkWrite()`) that fails with an I/O error leaves its shards to the next session, which counts every shard again.
 - **Deleting many records that share one value of an indexed field is slow** (in 4.0.0 too): 10 000 of 60 000
   records with the same value take about 13 s, against 0.2 s when the values differ.
 

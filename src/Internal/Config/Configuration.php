@@ -20,7 +20,7 @@ final class Configuration
 {
     /** The settings (docs/CONFIGURATION.md "Settings"), in the order the documentation lists them */
     public const SETTINGS = ['secretKey', 'dbDir', 'autoCreateDB', 'shardingEnabled', 'shardSize', 'autoCompactThreshold', 'lockTimeout',
-        'lockRetryDelay', 'bufferEnabled', 'fieldIndexEnabled', 'spatialIndexEnabled', 'durability', 'cacheMemoryLimit', 'filePermissions',
+        'lockRetryDelay', 'writerPriority', 'bufferEnabled', 'fieldIndexEnabled', 'spatialIndexEnabled', 'durability', 'cacheMemoryLimit', 'filePermissions',
         'directoryPermissions'];
 
     /** @var \noneDB\Internal\Core\Kernel */
@@ -44,6 +44,7 @@ final class Configuration
     private $shardSize;
     private $shardingEnabled;
     private $spatialIndexEnabled;
+    private $writerPriority;
     private $cacheMemoryLimit;
     private $configData;
     private $configFileDir;
@@ -82,6 +83,7 @@ final class Configuration
         $this->shardSize = &$this->k->shardSize;
         $this->shardingEnabled = &$this->k->shardingEnabled;
         $this->spatialIndexEnabled = &$this->k->spatialIndexEnabled;
+        $this->writerPriority = &$this->k->writerPriority;
         $this->cacheMemoryLimit = &$this->rt->cacheMemoryLimit;
         $this->configData = &$this->rt->configData;
         $this->configFileDir = &$this->rt->configFileDir;
@@ -434,6 +436,9 @@ final class Configuration
                 throw new \InvalidArgumentException("noneDB: 'lockRetryDelay' must be a positive number of microseconds");
             }
             $this->lockRetryDelay = $delay;
+        }
+        if (array_key_exists('writerPriority', $config)) {
+            $this->writerPriority = self::configBool('writerPriority', $config['writerPriority']);
         }
 
         // Write buffer

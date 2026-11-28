@@ -48,7 +48,7 @@ final class Runtime
     public $pendingRecoveryEvents = []; // lock path -> event id -> event found by a reader, logged by the next writer
     public $uncheckpointed = [];        // lock path -> segments loaded without a checkpoint, written by the next writer
     public $decodeDue = [];             // lock path -> key index paths decoded at the start of the database's next operation
-    public $indexStats = ['loads' => 0, 'replayedLines' => 0, 'checkpoints' => 0, 'pointLookups' => 0, 'pagesRead' => 0, 'bodiesRead' => 0, 'evictionsBetween' => 0, 'bodiesBuilt' => 0, 'filtersBuilt' => 0, 'bodiesDecoded' => 0, 'keyDecodes' => 0, 'bodyLookups' => 0, 'dataHeld' => 0, 'heldReads' => 0, 'liveReads' => 0, 'liveTries' => 0, 'tailLines' => 0, 'tailRows' => 0, 'databaseDrops' => 0, 'shardListScans' => 0]; // tests count the work // @test
+    public $indexStats = ['loads' => 0, 'replayedLines' => 0, 'checkpoints' => 0, 'pointLookups' => 0, 'pagesRead' => 0, 'bodiesRead' => 0, 'evictionsBetween' => 0, 'bodiesBuilt' => 0, 'filtersBuilt' => 0, 'bodiesDecoded' => 0, 'keyDecodes' => 0, 'bodyLookups' => 0, 'dataHeld' => 0, 'heldReads' => 0, 'liveReads' => 0, 'liveTries' => 0, 'tailLines' => 0, 'tailRows' => 0, 'databaseDrops' => 0, 'shardListScans' => 0, 'fileLooks' => 0]; // tests count the work // @test
     public $staticGenerationFiles = [];
     public $staticMetaCache = [];
     public $staticHashCache = [];
@@ -63,6 +63,8 @@ final class Runtime
     // Process-wide lock registry (shared by every instance so two instances never self-deadlock)
     public $lockRegistry = [];          // lock path -> ['fp', 'mode' => LOCK_SH|LOCK_EX, 'depth', 'dbname', 'gen', 'flags', 'bumped', 'pending', 'scope', 'rolledBack', 'refused', 'sid'] while locked
     public $lockHandles = [];           // lock path -> ['fp' => resource, 'pid' => int]: unlocked handles kept open for the next operation
+    public $turnstiles = [];            // lock path -> ['fp' => resource, 'pid' => int]: turnstile handles of writerPriority (STORAGE_FORMAT.md §4.2.2)
+    public $turnstileFlocks = 0;        // flock() calls that took or released a turnstile (tests count the cost of writerPriority) // @test
     public $sessionCounter = 0;         // id of the latest lock session ('sid' in the registry)
     public $sessionLimit = null;        // the cache limit in that session, null until it is needed (segments read it, memory_limit once)
     public $sessionNear = null;         // where the process's peak is near memory_limit in that session, null until it is needed
@@ -94,6 +96,7 @@ final class Runtime
     public $noWrites = 0;               // > 0 while checkIntegrity() runs: no recovery, no repair, no file written
     public $multiLock = 0;              // > 0 inside withSnapshot(): no exclusive lock may be waited for
     public $txn = null;                // the transaction of the process while transaction() runs (Core\Transaction::run())
+    public $ownCacheLocks = 0;          // live instances with caches of their own (disableStaticCache()): LockManager::joinSession()
 
     public $faultHook = null;           // tests only: callable($point, array $context), may throw or exit // @test
     public $sessionHook = null;         // tests only: callable($at, $dbname, $lockPath, $ok) while a lock session holds its lock: 'begin', 'upgrade', 'end' // @test

@@ -13,16 +13,16 @@
  */
 namespace noneDB\Migrate {
 
-/**
- * @internal
- */
+
+
+
 final class Stop extends \RuntimeException
 {
-    /** Exit status of each result (docs/MIGRATION.md §13) */
+
     public const STATUS = ['AMBIGUOUS_SOURCE' => 2, 'UNSUPPORTED_SOURCE' => 2, 'MAINTENANCE_BUSY' => 3,
         'MAINTENANCE_IN_PROGRESS' => 4, 'FAILED' => 5];
 
-    /** @var string one of the keys of STATUS */
+
     public $result;
 
     public function __construct(string $result, string $message, ?\Throwable $previous = null)
@@ -34,23 +34,23 @@ final class Stop extends \RuntimeException
 }
 namespace noneDB\Migrate {
 
-/**
- * @internal
- */
+
+
+
 final class Files
 {
-    /** The permissions of what the tool writes into a store: the engine's defaults (STORAGE_FORMAT.md §3) */
+
     public const FILE_MODE = 0640;
     public const DIR_MODE = 0750;
 
-    /** The lock handles of the run by file name: on Windows a lock keeps every other handle from reading the file */
+
     private static $locked = [];
 
-    /**
-     * Write a file atomically: a temp file in the same directory, synced, renamed over the target, the directory
-     * synced; $mode set on it whatever the umask
-     * @throws Stop
-     */
+
+
+
+
+
     public static function writeAtomic(string $path, string $bytes, int $mode = self::FILE_MODE): void
     {
         self::removeStaleTemps($path);
@@ -77,10 +77,10 @@ final class Files
         self::syncDir(dirname($path));
     }
 
-    /**
-     * Remove the temps a crashed replacement of $path left ({name}.tmp{8 hex}, STORAGE_FORMAT.md §2: never read); the tool
-     * writes only while it holds the store's locks, so no other writer is in the middle of one
-     */
+
+
+
+
     public static function removeStaleTemps(string $path): void
     {
         $pattern = '/^' . preg_quote(basename($path), '/') . '\.tmp[0-9a-f]{8}$/';
@@ -92,10 +92,10 @@ final class Files
     }
 
 
-    /**
-     * Create a file that must not exist yet and write it (synced), for files written once; $mode set on it
-     * @throws Stop
-     */
+
+
+
+
     public static function writeNew(string $path, string $bytes, int $mode = self::FILE_MODE): void
     {
         $fp = @fopen($path, 'xb');
@@ -111,18 +111,18 @@ final class Files
         fclose($fp);
     }
 
-    /**
-     * fsync of a handle: true when done; plain files only
-     */
+
+
+
     public static function syncHandle($fp): bool
     {
         return @fsync($fp);
     }
 
-    /**
-     * fsync of a directory, so its new, renamed or removed entries survive a power loss (not possible on Windows)
-     * @throws Stop
-     */
+
+
+
+
     public static function syncDir(string $dir): void
     {
         if (PHP_OS_FAMILY === 'Windows') {
@@ -138,10 +138,10 @@ final class Files
         }
     }
 
-    /**
-     * Create a directory and its missing parents, each with $mode whatever the umask
-     * @throws Stop
-     */
+
+
+
+
     public static function makeDir(string $dir, int $mode = self::DIR_MODE): void
     {
         $missing = [];
@@ -156,10 +156,10 @@ final class Files
         }
     }
 
-    /**
-     * Open a lock file, created if missing (with FILE_MODE)
-     * @return resource|false
-     */
+
+
+
+
     public static function openLock(string $path)
     {
         $created = !is_file($path);
@@ -170,13 +170,13 @@ final class Files
         return $fp;
     }
 
-    /** The run has this file locked: from now on it is read through this handle */
+
     public static function keepLocked(string $path, $fp): void
     {
         self::$locked[basename($path)] = $fp;
     }
 
-    /** The handle of a file the run has locked, at the file's start; null for any other file */
+
     private static function lockedHandle(string $path)
     {
         $fp = self::$locked[basename($path)] ?? null;
@@ -187,7 +187,7 @@ final class Files
         return $fp;
     }
 
-    /** SHA-256 of a file */
+
     public static function sha256(string $path): string
     {
         $fp = self::lockedHandle($path);
@@ -199,17 +199,17 @@ final class Files
         return hash_final($hash);
     }
 
-    /** The first bytes of a file, '' when it can't be read */
+
     public static function head(string $path, int $length): string
     {
         $fp = self::lockedHandle($path);
         return (string)($fp === null ? @file_get_contents($path, false, null, 0, $length) : fread($fp, $length));
     }
 
-    /**
-     * Copy a file, synced, and return the SHA-256 of what was copied. $mode: set on the copy (else the umask decides)
-     * @throws Stop
-     */
+
+
+
+
     public static function copy(string $from, string $to, ?int $mode = null): string
     {
         $held = self::lockedHandle($from);
@@ -246,10 +246,10 @@ final class Files
         return hash_final($hash);
     }
 
-    /**
-     * Remove a file or directory tree
-     * @throws Stop
-     */
+
+
+
+
     public static function removeTree(string $path): void
     {
         if (is_link($path) || is_file($path)) {
@@ -274,25 +274,25 @@ final class Files
 }
 namespace noneDB\Migrate\Readers {
 
-/**
- * @internal
- */
+
+
+
 final class Discovery
 {
-    /** Entries of a noneDB 4 store (STORAGE_FORMAT.md §3.4): never sources */
+
     private const STORE_ENTRY = '/^(STORE|STORE\.2|STORE\.LOCK|STORE(\.2)?\.tmp.*|[0-9a-f]{32}\.ndb4|\.nonedb-maintenance|\.nonedb-retained|\.htaccess|index\.html|\.gitkeep|\.gitignore|\.DS_Store)$/';
 
-    /**
-     * The entries of $dir for the source key $key:
-     * - databases: name => its files (a data file, a meta, or a write buffer holding records);
-     * - leftovers: name => files of the key that belong to no database;
-     * - keyFiles: files of the directory that only this key uses (its 3.2+ hash cache);
-     * - sharedFiles: the 3.0/3.1 hash cache, which no key owns;
-     * - otherKeys: files of the old formats that belong to another key;
-     * - foreign: anything else that is neither a source nor part of a store;
-     * - store: entries of a noneDB 4 store.
-     * @return array<string, array>
-     */
+
+
+
+
+
+
+
+
+
+
+
     public static function scan(string $dir, string $key): array
     {
         $out = ['databases' => [], 'leftovers' => [], 'keyFiles' => [], 'sharedFiles' => [], 'otherKeys' => [], 'foreign' => [], 'store' => []];
@@ -353,15 +353,15 @@ final class Discovery
         return $out;
     }
 
-    /** The name hash of every release: PBKDF2-SHA256, the name as password, the key as salt, 20 hex digits */
+
     public static function hashOf(string $name, string $key): string
     {
         return hash_pbkdf2('sha256', $name, $key, 1000, 20);
     }
 
-    /**
-     * A database has a data file (its own or a shard's), a meta, or a write buffer holding a record
-     */
+
+
+
     private static function isDatabase(string $dir, string $name, string $hash, array $files): bool
     {
         $base = $hash . '-' . $name;
@@ -381,70 +381,70 @@ namespace noneDB\Migrate\Readers {
 
 use noneDB\Migrate\Stop;
 
-/**
- * @internal
- */
+
+
+
 final class Source
 {
-    /** @var string */
+
     public $name;
-    /** @var string[] its files, names in the directory */
+
     public $files;
-    /** @var string READY, AMBIGUOUS_SOURCE or UNSUPPORTED_SOURCE */
+
     public $status = 'READY';
-    /** @var string[] why it is not READY */
+
     public $reasons = [];
-    /** @var string[] segment id => kind (W, J30, J32, J33, EMPTY) */
+
     public $kinds = [];
-    /** @var string single or sharded */
+
     public $layout = 'single';
-    /** @var int */
+
     public $shardSize;
-    /** @var int */
+
     public $nextKey = 0;
-    /** @var int live records, buffered ones included */
+
     public $count = 0;
-    /** @var int records imported from write buffers */
+
     public $buffered = 0;
-    /** @var string[] indexed fields */
+
     public $fields = [];
-    /** @var array spatial field => node size (null: the engine's default) */
+
     public $spatial = [];
-    /** @var int[] what is not carried over: reason => lines or entries */
+
     public $notCarried = [];
 
-    /** @var string */
+
     private $dir;
-    /** @var string "{hash}-{name}" */
+
     private $base;
-    /** @var string "{hash}" */
+
     private $hash;
-    /** @var array options: rebuildFromData, flushing (null, import, skip), shardSize */
+
     private $options;
-    /** @var bool the lock record has an epoch: 3.3-dev wrote the database */
+
     private $epoch = false;
-    /** @var bool a 3.2+ lock file exists */
+
     private $locked = false;
-    /**
-     * @var array segment id => [kind, path, jidx (its index file), slots: next local key, count: live records]. The live
-     * records themselves are read again per segment when written or verified (content()), so memory stays bounded by
-     * the largest segment
-     */
+
+
+
+
+
     private $segments = [];
-    /** @var bool reading again (content()): what was checked and reported is neither checked nor reported twice */
+
     private $quiet = false;
-    /** @var array [segment id, its content] of the last segment read again */
+
     private $content = [null, null];
-    /** @var array key => record of buffered records, by segment id */
+
     private $bufferedRecords = [];
 
-    /** Line encoding of the engine (STORAGE_FORMAT.md §2, §6.1) */
+
     private const JSON = JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRESERVE_ZERO_FRACTION;
 
-    /**
-     * Read the database $name of $dir from its files (as Discovery grouped them)
-     * @param array $options rebuildFromData (bool), flushing (null|'import'|'skip'), shardSize (int, single layout)
-     */
+
+
+
+
     public static function read(string $dir, string $name, string $key, array $files, array $options): self
     {
         $source = new self();
@@ -493,7 +493,7 @@ final class Source
         $this->count += $this->buffered;
     }
 
-    /** Read a segment once to check it and count it (§4.1, §4.2); its records are not kept */
+
     private function summarize($id, string $path, string $jidxPath): void
     {
         $segment = $this->readSegment($id, $path, $jidxPath);
@@ -501,10 +501,10 @@ final class Source
             'count' => count($segment['live'] ?? $segment['records'])];
     }
 
-    /**
-     * A segment's live records, read again: key => [offset, length] of a JSONL line, or key => record (W); [] for a
-     * segment that holds none
-     */
+
+
+
+
     private function content($id): array
     {
         if ($this->content[0] !== $id) {
@@ -520,7 +520,7 @@ final class Source
         return $this->content[1];
     }
 
-    // ------------------------------------------------------------------ layout
+
 
     private function readSharded(): void
     {
@@ -545,12 +545,12 @@ final class Source
         }
     }
 
-    // ------------------------------------------------------------------ segments
 
-    /**
-     * A segment's live set by its kind (§4.1); shard keys checked against the shard size (§4.2). $decided: the kind a
-     * first read decided (read again: the same rule, without deciding anew)
-     */
+
+
+
+
+
     private function readSegment($id, string $path, string $jidxPath, ?string $decided = null): array
     {
         $base = $id === 'main' ? 0 : $id * $this->shardSize;
@@ -575,7 +575,7 @@ final class Source
         } elseif (is_array($index) && is_array($index['o'] ?? null) && ($index['v'] ?? null) === 3) {
             $kind = isset($index['s']) ? 'J32' : 'J30';
         } elseif ($this->epoch) {
-            $kind = 'J33'; // 3.3-dev: the data file is the database, its checkpoints (written now and then) only a shortcut
+            $kind = 'J33';
         } elseif ($this->options['rebuildFromData']) {
             $kind = 'J33';
             $this->noteNotCarried('index replaced by the data file (--rebuild-from-data)', 1);
@@ -592,13 +592,13 @@ final class Source
                 if (!$this->options['rebuildFromData']) {
                     throw $e;
                 }
-                $kind = 'J33'; // an index that doesn't fit its data, replaced by a replay on request (§6.2)
+                $kind = 'J33';
                 $this->noteNotCarried('index replaced by the data file (--rebuild-from-data)', 1);
                 $segment = $this->replay($id, $path);
             }
         }
         if (is_array($index) && is_int($index['n'] ?? null)) {
-            // The index's counter: the next key of a single segment, the next local key of a shard
+
             $this->raiseNextKey($base + $index['n']);
             $segment['slots'] = max($segment['slots'], $index['n']);
         }
@@ -613,7 +613,7 @@ final class Source
         return $segment;
     }
 
-    /** The decoded file when it is one JSON object whose only member is "data", an array; else null */
+
     private function wholeJson(string $path): ?array
     {
         $fp = fopen($path, 'rb');
@@ -626,7 +626,7 @@ final class Source
         return is_array($json) && array_keys($json) === ['data'] && is_array($json['data']) ? $json['data'] : null;
     }
 
-    /** W: every array entry is a record keyed by its position; other entries only count for the next key */
+
     private function readWhole($id, array $data): array
     {
         $base = $id === 'main' ? 0 : $id * $this->shardSize;
@@ -651,10 +651,10 @@ final class Source
         return ['kind' => 'W', 'path' => null, 'records' => $records, 'slots' => $slots];
     }
 
-    /**
-     * J30, J32: the index's map is the live set. Every entry must point at a line that decodes to its key; an entry of
-     * length 0 is not live; J32 lines after s are not live.
-     */
+
+
+
+
     private function indexed(string $path, array $index, string $kind): array
     {
         $size = filesize($path);
@@ -681,7 +681,7 @@ final class Source
                 continue;
             }
             if ($this->quiet) {
-                $live[$k] = $where; // read again: checked when first read, and the files are unchanged (fingerprints)
+                $live[$k] = $where;
                 continue;
             }
             fseek($fp, $where[0]);
@@ -707,10 +707,10 @@ final class Source
         return ['path' => $path, 'live' => $live, 'slots' => 0];
     }
 
-    /**
-     * J33: the data file is the database. The last line of a key wins, a tombstone removes it; a line that does
-     * not decode is salvaged (STORAGE_FORMAT.md §6.1); shard lines outside the shard's range are not live.
-     */
+
+
+
+
     private function replay($id, string $path): array
     {
         $base = $id === 'main' ? 0 : $id * $this->shardSize;
@@ -751,10 +751,10 @@ final class Source
         return ['path' => $path, 'live' => $live, 'slots' => $slots];
     }
 
-    /**
-     * [record|tombstone|null, key, offset of the JSON in the line]: a whole line, else the salvage rule: from right
-     * to left, the first "{" from which a record or tombstone decodes to the line end
-     */
+
+
+
+
     private function classify(string $line): array
     {
         $value = json_decode($line, true);
@@ -782,10 +782,10 @@ final class Source
         return [null, 0, 0];
     }
 
-    /**
-     * Every key in a JSONL data file raises the next key (records and tombstones, live or not). Returns the number
-     * of complete lines before $end (the bytes a 3.2 index covers; null: all) and after it.
-     */
+
+
+
+
     private function scanLines(string $path, ?int $end): array
     {
         $fp = fopen($path, 'rb');
@@ -813,7 +813,7 @@ final class Source
         return (string)fread($fp, 1);
     }
 
-    // ------------------------------------------------------------------ buffers (§4.3)
+
 
     private function readBuffers(): void
     {
@@ -837,7 +837,7 @@ final class Source
                 $flushingK[(int)$m[3]] = [$file, $records];
             }
         }
-        // 1. shard buffers of 2.3-3.1: after the shard's slots
+
         foreach ($current as $shard => $records) {
             if ($shard === 'main') {
                 continue;
@@ -850,7 +850,7 @@ final class Source
                 $this->addBuffered($next++, $record);
             }
         }
-        // 2. interrupted flushes of 3.2/3.3-dev: from K on, skipping keys already stored
+
         ksort($flushingK);
         foreach ($flushingK as $k => [$file, $records]) {
             foreach ($records as $record) {
@@ -860,7 +860,7 @@ final class Source
                 $k++;
             }
         }
-        // 3. the current buffer: from the next key
+
         if (isset($current['main'])) {
             if ($this->layout === 'sharded' && !$this->locked) {
                 throw new Stop('AMBIGUOUS_SOURCE', 'a write buffer next to a meta, which releases before 3.2 never flushed');
@@ -870,7 +870,7 @@ final class Source
                 $this->addBuffered($next++, $record);
             }
         }
-        // 4. interrupted flushes of 2.3-3.1: only on request, fresh keys after everything else
+
         if ($plain !== []) {
             if ($this->options['flushing'] === null) {
                 throw new Stop('AMBIGUOUS_SOURCE', 'an interrupted flush of a release before 3.2 (' . implode(', ', array_column($plain, 0))
@@ -889,7 +889,7 @@ final class Source
         }
     }
 
-    /** The records of a buffer file: lines that decode to an array (blank lines ignored, others reported) */
+
     private function bufferRecords(string $path): array
     {
         $records = [];
@@ -922,9 +922,9 @@ final class Source
         return isset($this->bufferedRecords[$id][$key]) || isset($this->content($id)[$key]);
     }
 
-    // ------------------------------------------------------------------ indexes
 
-    /** Indexed fields and spatial fields: the release's index list, else the headers of its index files */
+
+
     private function readIndexList(): void
     {
         $list = json_decode((string)@file_get_contents($this->path('.nonedb.indexes')), true);
@@ -962,7 +962,7 @@ final class Source
         return is_string($header['field'] ?? null) ? $header['field'] : null;
     }
 
-    /** An index file's header: its first line as JSON (3.1 files are JSON encoded twice) */
+
     private function header(string $path): array
     {
         $fp = @fopen($path, 'rb');
@@ -977,13 +977,13 @@ final class Source
         return is_array($value) ? $value : [];
     }
 
-    // ------------------------------------------------------------------ output
 
-    /**
-     * The record lines of a segment in key order, without "\n": a JSONL line as stored when it ends with its key,
-     * else the record encoded as the engine encodes one
-     * @return \Generator key => line
-     */
+
+
+
+
+
+
     public function lines($id): \Generator
     {
         $content = $this->content($id);
@@ -1013,7 +1013,7 @@ final class Source
         }
     }
 
-    /** Segment ids that hold records (sharded: shard ids; single: main) */
+
     public function segmentIds(): array
     {
         $ids = [];
@@ -1030,7 +1030,7 @@ final class Source
         return $ids;
     }
 
-    /** A record as a data line: its fields, then "key" (STORAGE_FORMAT.md §6.1) */
+
     public static function encode(array $record, int $key): string
     {
         unset($record['key']);
@@ -1070,19 +1070,19 @@ use noneDB\Migrate\Files;
 use noneDB\Migrate\Readers\Source;
 use noneDB\Migrate\Stop;
 
-/**
- * @internal
- */
+
+
+
 final class Writer
 {
-    /**
-     * Write $source into the store directory $storeDir under $key: the state record, generation 1 (segments with
-     * their key-index checkpoints, shards.json for the sharded layout, metadata), CURRENT, and FORMAT last
-     * (STORAGE_FORMAT.md §8.1). The segments hold the live records in key order; the segment of the highest key ever
-     * used ends with its tombstone when that key is not live (§6.2). The checkpoints are written as compaction writes
-     * them (§6.2 step 4, §6.4), so the engine never replays a whole migrated segment. Everything is synced. Returns the
-     * database's directory.
-     */
+
+
+
+
+
+
+
+
     public static function write(string $storeDir, string $key, Source $source): string
     {
         $home = rtrim($storeDir, '/') . '/' . StoreRecord::locatorOf($source->name, $key) . '.ndb4/';
@@ -1094,7 +1094,7 @@ final class Writer
         $lastSegment = $last < 0 ? null : ($sharded ? intdiv($last, $source->shardSize) : 'main');
         $ids = $source->segmentIds();
         if (!$sharded && !in_array('main', $ids, true)) {
-            $ids[] = 'main'; // a single-layout generation always has its main segment
+            $ids[] = 'main';
         }
         if ($lastSegment !== null && !in_array($lastSegment, $ids, true)) {
             $ids[] = $lastSegment;
@@ -1108,7 +1108,7 @@ final class Writer
                 throw new Stop('FAILED', "cannot create $path");
             }
             @chmod($path, Files::FILE_MODE);
-            $index = ['kb' => '', 'p' => [], 'l' => []]; // key => offset, key => length of its line
+            $index = ['kb' => '', 'p' => [], 'l' => []];
             $offset = 0;
             $tail = '';
             $max = -1;
@@ -1187,31 +1187,31 @@ namespace noneDB\Migrate\Validator {
 use noneDB\Migrate\Readers\Source;
 use noneDB\Migrate\Stop;
 
-/**
- * @internal
- */
+
+
+
 final class Verifier
 {
-    /** Keys read per find() */
+
     private const BATCH = 1000;
-    /** Values of each indexed field compared with a scan */
+
     private const SAMPLES = 50;
 
-    /**
-     * records(), then totals(); $scan reads without indexes
-     * @throws Stop
-     */
+
+
+
+
     public static function verify(\noneDB $db, \noneDB $scan, Source $source): void
     {
         self::totals($db, $scan, $source, self::records($db, $source));
     }
 
-    /**
-     * Every record (===), read in batches of keys: one operation per batch, so the engine reads one segment at a time
-     * (and frees memory between operations). On the way, the keys that hold each of up to SAMPLES values of every
-     * indexed field: what a scan answers for them, for totals().
-     * @throws Stop
-     */
+
+
+
+
+
+
     public static function records(\noneDB $db, Source $source): array
     {
         $samples = [];
@@ -1231,11 +1231,11 @@ final class Verifier
         return $samples;
     }
 
-    /**
-     * checkIntegrity(), the count, the next key, the indexed lookups of the sampled values against the keys records()
-     * found, every spatial index against a scan of the whole world, and an empty recovery log
-     * @throws Stop
-     */
+
+
+
+
+
     public static function totals(\noneDB $db, \noneDB $scan, Source $source, array $samples): void
     {
         $name = $source->name;
@@ -1267,7 +1267,7 @@ final class Verifier
         }
     }
 
-    /** Each expected record (key => record) must be what find() returns for its key */
+
     private static function compare(\noneDB $db, string $name, array $expected): void
     {
         if ($expected === []) {
@@ -1288,16 +1288,16 @@ final class Verifier
         }
     }
 
-    /**
-     * field => [serialized value => [value, keys holding it (ascending)]]: the first SAMPLES values of each indexed field
-     * met, and every key that holds one of them
-     */
+
+
+
+
     private static function sample(array $records, Source $source, array &$samples): void
     {
         foreach ($records as $key => $record) {
             foreach ($source->fields as $field) {
-                // The engine reads a name with "." as a path (its top-level key first), and $or/$and/$nor in a filter
-                // are no field names: such a field is sampled as the engine reads it, or not at all
+
+
                 if (in_array((string)$field, ['$or', '$and', '$nor'], true)) {
                     continue;
                 }
@@ -1329,17 +1329,17 @@ use noneDB\Internal\Storage\StoreRecord;
 use noneDB\Migrate\Files;
 use noneDB\Migrate\Stop;
 
-/**
- * @internal
- */
+
+
+
 final class Backup
 {
-    /**
-     * Copy $files (names in $dir) into {$runDir}/files/ (directories 0700, files 0600), write manifest.json last (a
-     * sealed record: $info plus every file's name, size, mtime and SHA-256), then read the copy back and compare
-     * @return array the manifest
-     * @throws Stop
-     */
+
+
+
+
+
+
     public static function create(string $dir, string $runDir, array $files, array $info): array
     {
         Files::makeDir($runDir . '/files', 0700);
@@ -1348,7 +1348,7 @@ final class Backup
         foreach ($files as $file) {
             $target = "$runDir/files/$file";
             if (is_file($target)) {
-                @unlink($target); // left by an interrupted backup: copied again
+                @unlink($target);
             }
             $stat = stat("$dir/$file");
             $entries[] = ['name' => $file, 'size' => $stat['size'], 'mtime' => $stat['mtime'], 'sha256' => Files::copy("$dir/$file", $target, 0600)];
@@ -1359,10 +1359,10 @@ final class Backup
         return self::verify($runDir);
     }
 
-    /**
-     * The manifest of a backup whose checksum and every file's size and SHA-256 verify
-     * @throws Stop
-     */
+
+
+
+
     public static function verify(string $runDir): array
     {
         $manifest = StoreRecord::openRecord(@file_get_contents("$runDir/manifest.json"), 'migration-backup');
@@ -1385,12 +1385,12 @@ use noneDB\Internal\Storage\StoreRecord;
 use noneDB\Migrate\Files;
 use noneDB\Migrate\Stop;
 
-/**
- * @internal
- */
+
+
+
 final class Journal
 {
-    /** The states of a migration, in order */
+
     public const STATES = ['DISCOVERED', 'BACKED_UP', 'STAGING', 'VERIFIED', 'PUBLISHING', 'COMMITTED', 'FINAL_VERIFIED'];
 
     public static function path(string $dir): string
@@ -1398,10 +1398,10 @@ final class Journal
         return rtrim($dir, '/') . '/.nonedb-maintenance/journal.json';
     }
 
-    /**
-     * The open journal, null when there is none
-     * @throws Stop an unreadable journal: nothing is decided from it
-     */
+
+
+
+
     public static function read(string $dir): ?array
     {
         $path = self::path($dir);
@@ -1416,14 +1416,14 @@ final class Journal
         return $journal;
     }
 
-    /** Write the journal (atomic, synced) */
+
     public static function write(string $dir, array $journal): void
     {
         Files::makeDir(dirname(self::path($dir)));
         Files::writeAtomic(self::path($dir), StoreRecord::sealRecord(['magic' => 'NONEDB4', 'kind' => 'journal'] + $journal));
     }
 
-    /** Close the journal: it moves to $to (the run's backup directory) */
+
     public static function close(string $dir, string $to): void
     {
         $path = self::path($dir);
@@ -1448,20 +1448,20 @@ use noneDB\Migrate\Readers\Source;
 use noneDB\Migrate\Stop;
 use noneDB\Migrate\Validator\Verifier;
 
-/**
- * @internal
- */
+
+
+
 final class Migration
 {
-    /** @var string the directory, with a trailing slash */
+
     private $dir;
-    /** @var string */
+
     private $sourceKey;
-    /** @var string */
+
     private $targetKey;
-    /** @var array cli options */
+
     private $options;
-    /** @var resource[] held until the run ends */
+
     private $locks = [];
 
     private function __construct(string $dir, string $sourceKey, string $targetKey, array $options)
@@ -1472,20 +1472,20 @@ final class Migration
         $this->options = $options + ['db' => null, 'rebuildFromData' => false, 'flushing' => null, 'shardSize' => 10000, 'verify' => false];
     }
 
-    /**
-     * The pre-check (§7.1): every database of the source key read and judged, nothing written
-     * @return array the report
-     */
+
+
+
+
     public static function check(string $dir, string $sourceKey, string $targetKey, array $options): array
     {
         return (new self($dir, $sourceKey, $targetKey, $options))->precheck()['report'];
     }
 
-    /**
-     * A migration, or the continuation of an interrupted one (§10)
-     * @return array the report
-     * @throws Stop
-     */
+
+
+
+
+
     public static function run(string $dir, string $sourceKey, string $targetKey, array $options): array
     {
         $run = new self($dir, $sourceKey, $targetKey, $options);
@@ -1503,15 +1503,15 @@ final class Migration
             throw new Stop($check['report']['result'], 'the pre-check found databases that cannot be migrated: ' . json_encode($check['report']));
         }
         if ($check['targets'] === [] && $check['files'] === []) {
-            // No old file of the key: only a key a partial run left unregistered, with databases here, is registered
+
             $registered = in_array(StoreRecord::keyCheckOf($targetKey), $run->readStore()['keys'] ?? [], true);
             if ($registered || !$run->hasDatabasesOf($targetKey)) {
                 return ['run' => null, 'databases' => [], 'keyRegistered' => $registered];
             }
         }
         $run->checkSpace($check['report']['bytes']);
-        // Files of the store the run makes where there were none: a restore removes them again (§11). A STORE.LOCK without
-        // a STORE record is one an earlier run stopped before its journal left (noneDB 4 creates none next to old files)
+
+
         $noStore = !file_exists($run->dir . 'STORE') && !file_exists($run->dir . 'STORE.2');
         $created = array_values(array_filter(['STORE.LOCK', '.htaccess', 'index.html'], function ($file) use ($run, $noStore) {
             return !file_exists($run->dir . $file) || ($file === 'STORE.LOCK' && $noStore);
@@ -1527,14 +1527,14 @@ final class Migration
         return $run->resume($journal);
     }
 
-    /**
-     * Roll back an interrupted run that has not committed (§10)
-     * @return array ['run' => id, 'state' => the state it was in]
-     * @throws Stop
-     */
+
+
+
+
+
     public static function abort(string $dir): array
     {
-        \noneDB::clearStaticCache(); // staging goes: Windows removes no file that is open
+        \noneDB::clearStaticCache();
         $run = new self($dir, '', '', []);
         $journal = Journal::read($run->dir);
         if ($journal === null || ($journal['op'] ?? null) !== 'migrate') {
@@ -1548,7 +1548,7 @@ final class Migration
         if ($journal['state'] === 'PUBLISHING') {
             foreach ($journal['published'] ?? [] as $locator) {
                 if (is_dir($run->dir . $locator)) {
-                    Files::removeTree($run->dir . $locator); // still carries m: never visible, the old files are untouched
+                    Files::removeTree($run->dir . $locator);
                 }
             }
             Files::syncDir($run->dir);
@@ -1560,9 +1560,9 @@ final class Migration
         return ['run' => $journal['id'], 'state' => $journal['state']];
     }
 
-    // ------------------------------------------------------------------ pre-check
 
-    /** ['report' => array, 'targets' => name => Source, 'files' => the files the run moves] */
+
+
     private function precheck(): array
     {
         if (!is_dir($this->dir)) {
@@ -1599,7 +1599,7 @@ final class Migration
                 }
             }
         }
-        // The files the run moves, by database ('': leftovers and files of the directory)
+
         $files = [];
         foreach ($targets as $name => $source) {
             $files[$name] = $source->files;
@@ -1608,7 +1608,7 @@ final class Migration
         if ($report['completesKey']) {
             $own = array_merge($scan['keyFiles'], ...array_values($scan['leftovers']));
             if ($scan['otherKeys'] === []) {
-                $own = array_merge($own, $scan['sharedFiles']); // the 3.0/3.1 hash cache, once no old file of any key is left
+                $own = array_merge($own, $scan['sharedFiles']);
             }
             if ($own !== []) {
                 sort($own);
@@ -1625,7 +1625,7 @@ final class Migration
         return ['report' => $report, 'targets' => $targets, 'files' => $files];
     }
 
-    /** True when the directory holds noneDB 4 databases whose directory names are this key's locators */
+
     private function hasDatabasesOf(string $key): bool
     {
         foreach (glob($this->dir . '*.ndb4', GLOB_ONLYDIR) ?: [] as $home) {
@@ -1637,11 +1637,11 @@ final class Migration
         return false;
     }
 
-    /**
-     * The backup and the staged databases take about the size of the old files each (§7.1); on one file system,
-     * the sum
-     * @throws Stop
-     */
+
+
+
+
+
     private function checkSpace(int $bytes): void
     {
         $backup = rtrim($this->options['backupDir'], '/');
@@ -1658,7 +1658,7 @@ final class Migration
         }
     }
 
-    /** The report of one database */
+
     private static function describe(Source $source): array
     {
         return ['status' => $source->status, 'reasons' => $source->reasons, 'layout' => $source->layout, 'shardSize' => $source->shardSize,
@@ -1666,9 +1666,9 @@ final class Migration
             'fields' => $source->fields, 'spatial' => array_keys($source->spatial), 'notCarried' => $source->notCarried];
     }
 
-    // ------------------------------------------------------------------ the run
 
-    /** Continue the run from its journal's state */
+
+
     private function resume(array $journal): array
     {
         $this->lock($journal['targets']);
@@ -1701,7 +1701,7 @@ final class Migration
         return $journal;
     }
 
-    /** Build every target in a staging store and verify it with the engine (§7.4, §7.5) */
+
     private function stage(array $journal): array
     {
         $journal['state'] = 'STAGING';
@@ -1718,8 +1718,8 @@ final class Migration
         $scan = new \noneDB(['secretKey' => $this->targetKey, 'dbDir' => $staging, 'autoCreateDB' => false, 'fieldIndexEnabled' => false, 'spatialIndexEnabled' => false]);
         $journal['records'] = [];
         foreach ($sources as $name => $source) {
-            // Records first: the engine writes each segment's checkpoint at its first read, one segment at a time,
-            // before the indexes read every segment in one operation
+
+
             $samples = Verifier::records($db, $source);
             foreach ($source->fields as $field) {
                 $result = $db->createFieldIndex($name, $field);
@@ -1742,7 +1742,7 @@ final class Migration
         return $journal;
     }
 
-    /** The targets read again from their files (verified unchanged) */
+
     private function sources(array $journal): array
     {
         $sources = [];
@@ -1756,7 +1756,7 @@ final class Migration
         return $sources;
     }
 
-    /** Move every staged database into the directory, each carrying m (§7.6) */
+
     private function publish(array $journal): array
     {
         if ($journal['state'] !== 'PUBLISHING') {
@@ -1766,11 +1766,11 @@ final class Migration
             }, $journal['targets']);
             $this->write($journal);
         }
-        \noneDB::clearStaticCache(); // the engine's lock handles: Windows moves no directory with an open file in it
+        \noneDB::clearStaticCache();
         foreach ($journal['published'] as $locator) {
             $staged = $this->staging() . $locator;
             if (is_dir($this->dir . $locator) && !is_dir($staged)) {
-                continue; // published before the interruption
+                continue;
             }
             if (!is_dir($staged) || is_dir($this->dir . $locator)) {
                 throw new Stop('FAILED', "$locator is neither only staged nor only published: the run's state contradicts its files; nothing was changed");
@@ -1786,7 +1786,7 @@ final class Migration
         return $journal;
     }
 
-    /** The commit point: the journal records COMMITTED with the target STORE record (§7.7) */
+
     private function commit(array $journal): array
     {
         $this->verifyFingerprints($journal);
@@ -1805,13 +1805,13 @@ final class Migration
         return $journal;
     }
 
-    /** After the commit, each step idempotent: STORE copies, retained sources, m cleared, staging removed (§7.7) */
+
     private function apply(array $journal): array
     {
         $this->writeStore(rtrim($this->dir, '/'), $journal['store']);
         foreach (['.htaccess' => "Require all denied\nDeny from all\n", 'index.html' => ''] as $file => $content) {
             if (!file_exists($this->dir . $file)) {
-                Files::writeNew($this->dir . $file, $content); // no temp file: one would be a foreign entry of the store
+                Files::writeNew($this->dir . $file, $content);
             }
         }
         $retained = $this->dir . '.nonedb-retained/' . $journal['id'];
@@ -1840,15 +1840,15 @@ final class Migration
             }
         }
         Files::removeTree($this->staging());
-        // Closed before the final check: the engine opens no store while a maintenance journal is open
+
         Journal::close(rtrim($this->dir, '/'), $journal['backup'] . '/journal.done.json');
         return $journal;
     }
 
-    /**
-     * The closed journal of a run of these keys in this directory that has no final verification (a crash after the
-     * close, §10), found through the retained files' manifest; null when there is none
-     */
+
+
+
+
     private function unverified(): ?array
     {
         foreach (glob($this->dir . '.nonedb-retained/*/manifest.json') ?: [] as $path) {
@@ -1862,10 +1862,10 @@ final class Migration
         return null;
     }
 
-    /**
-     * Final check (§7.8) with a new engine instance: checkIntegrity() and count() of every migrated database, and with
-     * --verify every record against the live set read from the backup. Recorded as FINAL_VERIFIED in the closed journal.
-     */
+
+
+
+
     private function finish(array $journal): array
     {
         $report = ['run' => $journal['id'], 'backup' => $journal['backup'], 'databases' => $journal['records'],
@@ -1893,19 +1893,19 @@ final class Migration
             }
             unset($db, $scan);
         }
-        // The report first: a closed journal that records FINAL_VERIFIED always has it next to it
+
         Files::writeAtomic($journal['backup'] . '/report.json', json_encode($report, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES) . "\n", 0600);
         $journal['state'] = 'FINAL_VERIFIED';
         Files::writeAtomic($journal['backup'] . '/journal.done.json', StoreRecord::sealRecord(['magic' => 'NONEDB4', 'kind' => 'journal'] + $journal), 0600);
         return $report;
     }
 
-    // ------------------------------------------------------------------ store, locks, fingerprints
 
-    /**
-     * STORE.LOCK, then the lock file of every target that has one (3.2, 3.3-dev), all non-blocking (§7.2)
-     * @throws Stop MAINTENANCE_BUSY, nothing written
-     */
+
+
+
+
+
     private function lock(array $targets): void
     {
         if ($this->locks !== []) {
@@ -1938,7 +1938,7 @@ final class Migration
         }
     }
 
-    /** The run belongs to these keys: a journal of another source or target key is never resumed */
+
     private function own(array $journal): void
     {
         if (($journal['op'] ?? null) !== 'migrate') {
@@ -1949,7 +1949,7 @@ final class Migration
         }
     }
 
-    /** group => file => [size, mtime, inode, sha256] */
+
     private function fingerprints(array $groups): array
     {
         $prints = [];
@@ -1962,7 +1962,7 @@ final class Migration
         return $prints;
     }
 
-    /** A file of the run leaves the directory: its lock goes first */
+
     private function unlock(string $path): void
     {
         if (isset($this->locks[$path])) {
@@ -1979,7 +1979,7 @@ final class Migration
         return $stat === false ? null : [$stat['size'], $stat['mtime'], $stat['ino'], Files::sha256($this->dir . $file)];
     }
 
-    /** Every file of the groups: file => fingerprint */
+
     private static function prints(array $groups): array
     {
         return array_merge(...array_values($groups));
@@ -1992,10 +1992,10 @@ final class Migration
         return $names;
     }
 
-    /**
-     * The source files (of one database, or all) as the journal recorded them (§7.6); a change rolls the run back
-     * @throws Stop AMBIGUOUS_SOURCE
-     */
+
+
+
+
     private function verifyFingerprints(array $journal, ?string $group = null): void
     {
         foreach ($group === null ? self::prints($journal['files']) : $journal['files'][$group] as $file => $print) {
@@ -2011,10 +2011,10 @@ final class Migration
         }
     }
 
-    /**
-     * The STORE record of the directory, null when there is none
-     * @throws Stop a store whose copies are not valid and identical
-     */
+
+
+
+
     private function readStore(): ?array
     {
         $copies = [];
@@ -2034,7 +2034,7 @@ final class Migration
         return ['storeId' => $store['storeId'], 'seq' => $store['seq'], 'keys' => $store['keys']];
     }
 
-    /** Both STORE copies (STORE.2, then STORE), each written only when it differs (STORAGE_FORMAT.md §3.1) */
+
     private function writeStore(string $dir, array $store): void
     {
         $bytes = StoreRecord::sealRecord(['magic' => 'NONEDB4', 'kind' => 'store', 'storageFormat' => \noneDB::STORAGE_FORMAT] + $store);
@@ -2045,7 +2045,7 @@ final class Migration
         }
     }
 
-    /** A database's state record with a new epoch and $flags (STORAGE_FORMAT.md §4.2), synced */
+
     private static function writeState(string $lockPath, array $flags): void
     {
         $record = (string)@file_get_contents($lockPath, false, null, 0, 128);
@@ -2078,17 +2078,17 @@ use noneDB\Migrate\Files;
 use noneDB\Migrate\Journal\Journal;
 use noneDB\Migrate\Stop;
 
-/**
- * @internal
- */
+
+
+
 final class Restore
 {
-    /**
-     * The directory as before the run $runId (§11): its noneDB 4 databases move into the backup, the key ($key, the
-     * run's target key) leaves the STORE record, the old files come back byte for byte
-     * @return array report
-     * @throws Stop
-     */
+
+
+
+
+
+
     public static function restore(string $dir, string $backupDir, string $runId, string $key): array
     {
         $dir = rtrim($dir, '/') . '/';
@@ -2106,7 +2106,7 @@ final class Restore
             throw new Stop('MAINTENANCE_IN_PROGRESS', "another maintenance operation ({$open['op']}) is open in $dir");
         }
         $locks = self::lock($dir, $done['published']);
-        // A database the key gained after the run would lose its key: refused, nothing changed
+
         foreach (glob($dir . '*.ndb4', GLOB_ONLYDIR) ?: [] as $home) {
             $format = StoreRecord::openRecord(@file_get_contents("$home/FORMAT"), 'database');
             if ($format !== null && !in_array(basename($home), $done['published'], true)
@@ -2120,7 +2120,7 @@ final class Restore
         Journal::write(rtrim($dir, '/'), ['op' => 'restore-old', 'id' => $runId, 'state' => 'RESTORING']);
         Files::makeDir("$runDir/v4", 0700);
         foreach ($done['published'] as $locator) {
-            if (isset($locks[$dir . $locator . '/LOCK'])) { // Windows moves no directory with an open file in it
+            if (isset($locks[$dir . $locator . '/LOCK'])) {
                 flock($locks[$dir . $locator . '/LOCK'], LOCK_UN);
                 fclose($locks[$dir . $locator . '/LOCK']);
                 unset($locks[$dir . $locator . '/LOCK']);
@@ -2150,7 +2150,7 @@ final class Restore
         }
         Journal::close(rtrim($dir, '/'), "$runDir/restore.done.json");
         if (!is_file($dir . 'STORE') && !is_file($dir . 'STORE.2')) {
-            // No store is left: the files the run made, and the store's directories when empty, go too
+
             foreach ($done['created'] as $file) {
                 if (is_file($dir . $file)) {
                     Files::removeTree($dir . $file);
@@ -2170,10 +2170,10 @@ final class Restore
         return ['run' => $runId, 'restored' => count($manifest['files']), 'v4' => "$runDir/v4"];
     }
 
-    /**
-     * Remove .nonedb-retained/$runId after verifying every file against the backup's manifest (§12)
-     * @throws Stop
-     */
+
+
+
+
     public static function cleanup(string $dir, string $backupDir, string $runId): array
     {
         $dir = rtrim($dir, '/') . '/';
@@ -2197,7 +2197,7 @@ final class Restore
         return ['run' => $runId, 'removed' => count($manifest['files'])];
     }
 
-    /** STORE.LOCK, then the LOCK of every database of the run, all non-blocking */
+
     private static function lock(string $dir, array $published): array
     {
         $locks = [];
@@ -2225,12 +2225,12 @@ final class Restore
         return $locks;
     }
 
-    /** The run's key leaves the STORE record; when no key is left, the STORE copies move into the backup too */
+
     private static function removeKey(string $dir, string $runDir, string $keyCheck): void
     {
         $store = StoreRecord::openRecord(@file_get_contents($dir . 'STORE'), 'store');
         if ($store === null) {
-            return; // removed by an earlier attempt
+            return;
         }
         $keys = array_values(array_diff($store['keys'], [$keyCheck]));
         if ($keys === []) {
@@ -2255,9 +2255,9 @@ namespace noneDB\Migrate {
 use noneDB\Migrate\Publisher\Migration;
 use noneDB\Migrate\Restore\Restore;
 
-/**
- * @internal
- */
+
+
+
 final class Cli
 {
     private const USAGE = <<<'TXT'
@@ -2270,7 +2270,7 @@ TXT;
     private const FLAGS = ['dry-run', 'confirm-stopped', 'verify', 'rebuild-from-data', 'abort', 'json'];
     private const VALUES = ['dir', 'config', 'backup-dir', 'db', 'flushing', 'shard-size', 'restore', 'cleanup'];
 
-    /** @return int the exit status (§13) */
+
     public static function main(array $args): int
     {
         ini_set('serialize_precision', '-1');
@@ -2286,7 +2286,7 @@ TXT;
             self::output($json, ['result' => $e->result, 'message' => $e->getMessage()]);
             return Stop::STATUS[$e->result];
         } catch (\Throwable $e) {
-            // Anything else: the run stays where its journal says, to be continued or aborted
+
             self::output($json, ['result' => 'FAILED', 'message' => get_class($e) . ': ' . $e->getMessage() . ' (' . basename($e->getFile()) . ':' . $e->getLine() . ')']);
             return Stop::STATUS['FAILED'];
         }
@@ -2294,7 +2294,7 @@ TXT;
         return isset($result['report']['result']) && $result['report']['result'] !== 'READY' ? Stop::STATUS[$result['report']['result']] : 0;
     }
 
-    /** Options, or null for a usage error */
+
     private static function parse(array $args): ?array
     {
         $o = [];
@@ -2318,9 +2318,9 @@ TXT;
         return $o;
     }
 
-    /**
-     * @throws Stop
-     */
+
+
+
     private static function dispatch(array $o): array
     {
         $config = [];
@@ -2330,7 +2330,7 @@ TXT;
                 throw new Stop('FAILED', "{$o['config']} is not a readable .nonedb config file");
             }
             if (isset($config['dbDir']) && is_string($config['dbDir']) && $config['dbDir'] !== '' && $config['dbDir'][0] !== '/') {
-                $config['dbDir'] = dirname(realpath($o['config'])) . '/' . $config['dbDir']; // relative to the config file
+                $config['dbDir'] = dirname(realpath($o['config'])) . '/' . $config['dbDir'];
             }
         }
         $dir = $o['dir'] ?? $config['dbDir'] ?? null;
@@ -2371,7 +2371,7 @@ TXT;
         return ['migrated' => Migration::run($dir, $source, $target, $options + ['backupDir' => $backup])];
     }
 
-    /** A path made absolute without requiring it to exist, to compare */
+
     private static function absolute(string $path): string
     {
         $real = realpath($path);
@@ -2382,7 +2382,7 @@ TXT;
         return preg_match('~^([a-z]:)?/~i', $path) === 1 ? $path : self::comparable((string)getcwd()) . '/' . $path;
     }
 
-    /** A path as paths of the system compare: on Windows / and \ are one and case doesn't count */
+
     private static function comparable(string $path): string
     {
         return DIRECTORY_SEPARATOR === '\\' ? strtolower(str_replace('\\', '/', $path)) : $path;

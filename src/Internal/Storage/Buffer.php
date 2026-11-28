@@ -279,13 +279,25 @@ final class Buffer
                 }
                 $startKey = $this->nextKeyOf($dbname);
                 $flushingPath = dirname($bufferPath) . '/flushing.' . $startKey . '.jsonl';
-                if (!$this->sync->renameWithRetry($bufferPath, $flushingPath)) {
-                    throw new \RuntimeException("noneDB: could not flush the write buffer of database '{$dbname}'");
+                $renamed = $this->sync->renameWithRetry($bufferPath, $flushingPath);
+                try {
+                    if (!$renamed) {
+                        throw new \RuntimeException("noneDB: could not flush the write buffer of database '{$dbname}'");
+                    }
+                    $this->bufferEnds[$bufferPath] = 0; // the buffer is gone: the next append creates it
+                    // The rename must survive a power loss before records get keys (else replayed twice)
+                    $this->sync->requireSync(null, dirname($bufferPath), 'dir');
+                    $flushed += $this->flushBufferFile($dbname, $flushingPath, $startKey);
+                } catch (\Throwable $e) {
+                    if (file_exists($flushingPath)) {
+                        // The buffer moved (all of it, or a part when the rename reported a failure): a write that
+                        // failed, so the process forgets what it holds of the database and the generation moves. A
+                        // flush that succeeds moves it with its first append, in a write of the state record it makes
+                        // anyway; one whose rename moved nothing wrote nothing (RollbackScope::rollbackScope())
+                        $this->locks->noteWrite($flushingPath);
+                    }
+                    throw $e;
                 }
-                $this->bufferEnds[$bufferPath] = 0; // the buffer is gone: the next append creates it
-                // The rename must survive a power loss before records get keys (else replayed twice)
-                $this->sync->requireSync(null, dirname($bufferPath), 'dir');
-                $flushed += $this->flushBufferFile($dbname, $flushingPath, $startKey);
             }
             unset($this->bufferCounts[$bufferPath]);
             $this->locks->setBufferFlag($dbname, false);
@@ -325,7 +337,11 @@ final class Buffer
             return $meta === null ? 0 : (int)$meta['nextKey'];
         }
         $index = $this->checkpoints->writableSegmentIndex($dbname, null);
-        return $index === null ? 0 : (int)$index['n'];
+        if ($index === null) {
+            return 0;
+        }
+        $this->checkpoints->releaseSegmentIndex($dbname, null, $index); // only read: the cache's again, as it was
+        return (int)$index['n'];
     }
     /**
      * Append validated records to the database's write buffer (exclusive lock)

@@ -26,6 +26,13 @@
  * and counters) and the lines from one ending in "// @test-begin" to one ending in "// @test-end" are left out of
  * them; a line ending in "// @prod" is its production form and is left out of the test build ($testBuild), which
  * the tests load (tests/bootstrap.php writes both to tests/build/).
+ *
+ * Comments: the artifacts leave out the comments of the class files (namespace noneDB\Internal... and
+ * noneDB\Migrate... blocks): PHP holds the source text and every doc comment while it compiles the file, without
+ * opcache on every request (docs/OPERATIONS.md, "Memory to load the library"). Each comment becomes the newlines it
+ * spanned, so every line keeps its number (errors, --map). The header, the public classes noneDB and noneDBQuery
+ * (their doc comments are the help of editors) and the tool's command line entry keep theirs, and so does every test
+ * build ($comments: the production build with them, as the tests compare it).
  */
 
 if (!function_exists('nonedb_build')) {
@@ -33,7 +40,7 @@ if (!function_exists('nonedb_build')) {
      * @return array ['code' => string, 'map' => list of [class, module, first line, last line]]
      * @throws RuntimeException when a file is missing or malformed, or the result isn't valid PHP
      */
-    function nonedb_build(string $root, bool $testBuild = false): array
+    function nonedb_build(string $root, bool $testBuild = false, bool $comments = false): array
     {
         $src = rtrim($root, '/') . '/src/';
         nonedb_build_read($src . 'manifest.php'); // exists, LF only
@@ -50,7 +57,7 @@ if (!function_exists('nonedb_build')) {
         $map = [];
         $expected = [];
         foreach ($manifest['files'] ?? [] as $file) {
-            nonedb_build_class($src, $file, 'noneDB\\Internal', $read, $code, $map, $expected);
+            nonedb_build_class($src, $file, 'noneDB\\Internal', $read, $code, $map, $expected, $testBuild || $comments);
         }
         $code .= "namespace {\n";
         foreach ($manifest['classes'] as $class) {
@@ -111,10 +118,47 @@ if (!function_exists('nonedb_build')) {
     }
 
     /**
+     * PHP code (what follows an open tag) without its comments: each T_COMMENT and T_DOC_COMMENT becomes the newlines
+     * it spans, so every line keeps its number. A comment that ends its line takes the spaces before it on that line
+     * with it; one followed by code on its line leaves a space between tokens it alone separated. Strings, heredocs
+     * and attributes ("#[") are tokens of their own and stay as they are.
+     */
+    function nonedb_build_strip_comments(string $code): string
+    {
+        $tokens = token_get_all("<?php\n" . $code);
+        unset($tokens[0]); // the open tag added above
+        $out = '';
+        $space = ''; // the whitespace token before the next one, held back for a comment that ends its line
+        foreach ($tokens as $i => $token) {
+            $id = is_array($token) ? $token[0] : null;
+            if ($id === T_WHITESPACE) {
+                $space = $token[1]; // never two in a row: the lexer makes one token of a run of whitespace
+                continue;
+            }
+            if ($id !== T_COMMENT && $id !== T_DOC_COMMENT) {
+                $out .= $space . (is_array($token) ? $token[1] : $token);
+                $space = '';
+                continue;
+            }
+            $newlines = str_repeat("\n", substr_count($token[1], "\n"));
+            $next = $tokens[$i + 1] ?? null;
+            if ($next === null || (is_array($next) && $next[0] === T_WHITESPACE && strpos($next[1], "\n") !== false)) {
+                $out .= rtrim($space, " \t") . $newlines; // the comment ended its line
+            } elseif ($newlines === '' && $space === '' && !(is_array($next) && $next[0] === T_WHITESPACE)) {
+                $out .= ' '; // between two tokens of one line
+            } else {
+                $out .= $space . $newlines;
+            }
+            $space = '';
+        }
+        return $out . $space;
+    }
+
+    /**
      * One class file of a manifest into a bracketed namespace block of $code: "<?php", // comments,
      * "namespace <$prefix>...;" and the rest, which declares the class named as the file
      */
-    function nonedb_build_class(string $dir, string $file, string $prefix, callable $read, string &$code, array &$map, array &$expected): void
+    function nonedb_build_class(string $dir, string $file, string $prefix, callable $read, string &$code, array &$map, array &$expected, bool $comments): void
     {
         $content = $read($dir . $file);
         if (!preg_match('/\A<\?php\n(?:(?:\/\/[^\n]*)?\n)*namespace (' . preg_quote($prefix, '/') . '(?:\\\\\w+)*);\n(.*)\z/s', $content, $m)) {
@@ -125,7 +169,7 @@ if (!function_exists('nonedb_build')) {
             throw new RuntimeException("$dir$file: the file must declare the class $name");
         }
         $first = substr_count($code, "\n") + 1;
-        $code .= "namespace {$m[1]} {\n" . $m[2] . "}\n";
+        $code .= "namespace {$m[1]} {\n" . ($comments ? $m[2] : nonedb_build_strip_comments($m[2])) . "}\n";
         $map[] = [$m[1], $name, $first, substr_count($code, "\n")];
         $expected[] = $name;
     }
@@ -135,7 +179,7 @@ if (!function_exists('nonedb_build')) {
      * @return array ['code' => string, 'map' => list of [namespace, class, first line, last line]]
      * @throws RuntimeException when a file is missing or malformed, or the result isn't valid PHP
      */
-    function nonedb_build_tool(string $root, bool $testBuild = false): array
+    function nonedb_build_tool(string $root, bool $testBuild = false, bool $comments = false): array
     {
         $dir = rtrim($root, '/') . '/migrate/';
         nonedb_build_read($dir . 'manifest.php');
@@ -152,7 +196,7 @@ if (!function_exists('nonedb_build')) {
         $map = [];
         $expected = [];
         foreach ($manifest['files'] as $file) {
-            nonedb_build_class($dir, $file, 'noneDB\\Migrate', $read, $code, $map, $expected);
+            nonedb_build_class($dir, $file, 'noneDB\\Migrate', $read, $code, $map, $expected, $testBuild || $comments);
         }
         if (!preg_match('/\A<\?php\n(?:(?:\/\/[^\n]*)?\n)*(namespace \{\n.*\}\n)\z/s', $read($dir . $manifest['footer']), $m)) {
             throw new RuntimeException('migrate/' . $manifest['footer'] . ': expected "<?php", // comments, one "namespace {" block');

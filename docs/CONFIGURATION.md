@@ -88,6 +88,7 @@ arrays, `"10abc"` and NAN are refused.
 | `autoCompactThreshold` | float > 0 | `0.3` | Compact a segment when its deleted and superseded lines exceed this share of its lines. |
 | `lockTimeout` | float ≥ 0 | `5` | Seconds to wait for a lock before `LOCK_FAILED`; fractions work, `0` waits forever. A `transaction()` has this long for all its locks together. |
 | `lockRetryDelay` | int ≥ 1 | `10000` | Microseconds between lock attempts. |
+| `writerPriority` | bool | `false` | A writer that waits for a database's lock stops new readers, so readers that scan without pause can't keep it out until `lockTimeout` ([below](#writer-priority-writerpriority)). Every process of a store should use the same value. |
 | `bufferEnabled` | bool | `false` | Collect inserts in a buffer file and add them in batches (API.md "Write buffer"). |
 | `fieldIndexEnabled` | bool | `true` | Use field indexes in queries. Indexes are kept up to date either way. |
 | `spatialIndexEnabled` | bool | `true` | Allow creating and using spatial indexes. |
@@ -101,6 +102,34 @@ arrays, `"10abc"` and NAN are refused.
 
 The key maintenance methods (`migrateKey()`, `registerKey()`, `repairStore()`) take `['durability' => ...]` as
 an option.
+
+### Writer priority (`writerPriority`)
+
+Every lock is a `flock()` of the database's `LOCK` file, tried every `lockRetryDelay` until `lockTimeout`. Readers
+share the lock: readers that scan without pause overlap, the file is never free, and a writer waits until its
+`lockTimeout` ends in `LOCK_FAILED`. 4 writers inserting among 8 readers that each read 3 000 records in 30 shards
+without pause, `lockTimeout` 5, for 15 seconds: 1 write committed, 11 failed after 5 s each. With `writerPriority`:
+1 778 writes committed, none failed, the slowest took 0.79 s, and the readers read 3 602 times (10 523 without the
+writers' turns). A blocking `flock()` would not help: on Linux and macOS a waiting exclusive lock does not stop new
+shared ones.
+
+With `'writerPriority' => true` each database has a **turnstile** (an empty file,
+`.nonedb-maintenance/turnstile/{locator}`, [STORAGE_FORMAT.md](STORAGE_FORMAT.md) §4.2.2). A writer holds it
+exclusively while it waits for the lock; a reader passes it (shared) before it takes its shared lock. A waiting writer
+so stops new readers, the readers inside finish, and the writer gets the lock after them: within about one read.
+Turnstile and lock share one deadline, `lockTimeout`. The setting changes the order in which processes get the lock,
+never what a lock holder may do.
+
+- **Every process of a store should use the same value.** A process without the setting never looks at the
+  turnstile: its readers pass a waiting writer as before.
+- **Cost:** two more `flock()` calls per operation (take and release the turnstile), an `fstat()` and a `stat()`:
+  a warm `find()` of one record by key took 30.9 µs instead of 23.4 µs here (PHP 8.4, macOS, APFS; medians of
+  2 000 calls). Operations that read or write much take the same few microseconds more. Off (the default), nothing of
+  it runs and no file is made.
+- A process that holds a database's lock (a nested call, `transaction()`) takes no turnstile for it; `transaction()`
+  and joins take one turnstile at a time, each while they take one database's lock, so they never wait for each other
+  in a circle.
+- `getMetrics()`: a wait for the turnstile counts in `locks.waited` (and its time) like a wait for the lock.
 
 ---
 
@@ -282,7 +311,8 @@ new noneDB(['cacheMemoryLimit' => 'auto']);           // the default: half of me
   A dropped index is loaded again when it is needed.
 - **Near `memory_limit`.** `memory_limit` counts what PHP holds for the process, which a large read leaves above what
   the process uses. Once the process's peak has come within an eighth of `memory_limit`, the drop between segments
-  measures what PHP holds too, and what the process has freed goes back to the system.
+  measures what PHP holds too, and what the process has freed goes back to the system. The library itself needs a
+  `memory_limit` of at least `12M` to load without opcache (OPERATIONS.md §10).
 - Only what is cached is dropped; what else the process holds (an answer, the caller's data) stays. A limit
   below what the process needs without the cache leaves nothing cached, and every lookup loads again
   (`getMetrics()`: `indexCache.evictions` and `misses` grow with every operation).
@@ -353,6 +383,7 @@ engine keeps a few KiB per segment (about 7 MiB for 1000 segments).
 |---|---|
 | `autoCompactThreshold` | `0.2` for many deletes, `0.5`–`0.7` to write less often (more disk space) |
 | `lockTimeout` | larger for long compactions or backups of large databases; `0` waits forever |
+| `writerPriority` | `true` when writers fail with `LOCK_FAILED` behind readers that never stop (every process of the store) |
 | `shardSize` | larger for queries that read every shard, smaller for cold lookups |
 | `cacheMemoryLimit` | larger for long-running workers with large databases |
 
@@ -396,7 +427,7 @@ Production:
 | `UNSUPPORTED_FORMAT` | `dbDir` holds files that are not noneDB 4 objects: databases of noneDB 1.x–3.x, or anything else | Migrate them (MIGRATION.md) or move them out |
 | `FORMAT_DAMAGED` | A store record, FORMAT, CURRENT or generation can't be read and can't be repaired with proof | OPERATIONS.md §5 |
 | `MAINTENANCE_IN_PROGRESS` | Key maintenance or a migration is running or was interrupted | Run it again to finish it (OPERATIONS.md §4) |
-| `LOCK_FAILED` ("timed out ... waiting for the lock") | Another process held the lock longer than `lockTimeout` (a long write, a backup), or readers that never stop kept a writer out (no queue, PERFORMANCE.md "Known limits") | A larger `lockTimeout`; find the long holder; retry the write |
+| `LOCK_FAILED` ("timed out ... waiting for the lock") | Another process held the lock longer than `lockTimeout` (a long write, a backup), or readers that never stop kept a writer out (PERFORMANCE.md "Known limits") | A larger `lockTimeout`; find the long holder; retry the write; `writerPriority` against readers that never stop |
 | `DURABILITY_FAILED` | A required sync failed before the commit point (durable mode): rolled back | Check the disk; `getDurability()['lastSyncError']` |
 | `OUTCOME_UNKNOWN` | A failure after the commit point, or an undo that failed | Read the state again before retrying; the next access recovers |
 | "could not create ... a quarantine file" | A write must move a damaged tail aside first and can't (disk full, permissions) | Free space or fix permissions; reads keep working |

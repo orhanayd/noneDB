@@ -126,6 +126,7 @@ final class Kernel
     // File locking configuration
     public $lockTimeout = 5;           // Max seconds to wait for a database lock (0 = wait forever)
     public $lockRetryDelay = 10000;    // Microseconds between lock attempts (10ms)
+    public $writerPriority = false;    // A waiting writer stops new readers (a turnstile per database, STORAGE_FORMAT.md §4.2.2)
 
     // Write buffer configuration (off by default: direct writes are faster and always visible)
     public $bufferEnabled = false;             // Enable/disable write buffering

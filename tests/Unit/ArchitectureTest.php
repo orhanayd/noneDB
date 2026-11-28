@@ -164,7 +164,21 @@ class ArchitectureTest extends TestCase
      */
     public function theEngineHasNoTraceOfEarlierVersions(): void
     {
-        $code = (string)file_get_contents(self::root() . '/noneDB.php');
+        // The artifact and its build with the comments of the class files, which the artifact leaves out (T42)
+        foreach ([(string)file_get_contents(self::root() . '/noneDB.php'), self::buildWithComments()] as $code) {
+            $this->assertNoTraceOfEarlierVersions($code);
+        }
+    }
+
+    /** The production build of src/ with the comments of its class files (tools/build.php) */
+    private static function buildWithComments(): string
+    {
+        require_once self::root() . '/tools/build.php';
+        return nonedb_build(self::root(), false, true)['code'];
+    }
+
+    private function assertNoTraceOfEarlierVersions(string $code): void
+    {
         $patterns = [
             'old file names' => '/jidx|fidx|gfidx|\bsidx|gsidx|nonedbinfo|\.nonedb\.(meta|buffer|indexes|recovery|lock)\b|_s[0-9]+\.nonedb|hash_cache|pbkdf2/',
             'old conversions' => '/migrateToJsonl|convertSegmentIndexes|upgradeIndexes|"data":\[|legacy/i',
@@ -201,11 +215,13 @@ class ArchitectureTest extends TestCase
      */
     public function theEngineHoldsNoTestCode(): void
     {
-        $code = (string)file_get_contents(self::root() . '/noneDB.php');
-        foreach (['class Testing', '@test', '@prod', 'faultHook', 'sessionHook', '->fault(', 'syncFn', 'flushFn', 'writeFn', 'renameFn', 'sleepFn', 'mbstringFn',
-                  'sweepBudget', 'segmentPairTests', 'pointEdgeTests', 'geometryValidations', 'segmentReads', 'directoryListings',
-                  'indexStats', 'cacheEvictions', '$counter'] as $name) {
-            $this->assertStringNotContainsString($name, $code, $name);
+        // The artifact and its build with the comments of the class files: a seam marker is a comment (T42)
+        foreach ([(string)file_get_contents(self::root() . '/noneDB.php'), self::buildWithComments()] as $code) {
+            foreach (['class Testing', '@test', '@prod', 'faultHook', 'sessionHook', '->fault(', 'syncFn', 'flushFn', 'writeFn', 'renameFn', 'sleepFn', 'mbstringFn',
+                      'sweepBudget', 'segmentPairTests', 'pointEdgeTests', 'geometryValidations', 'segmentReads', 'directoryListings',
+                      'indexStats', 'cacheEvictions', '$counter'] as $name) {
+                $this->assertStringNotContainsString($name, $code, $name);
+            }
         }
         $this->assertFileDoesNotExist(self::root() . '/src/Internal/Testing.php');
     }
@@ -233,9 +249,12 @@ class ArchitectureTest extends TestCase
     /** @test noneDB-migrate.php holds only the tool: its crash points exist in the test build only */
     public function theMigrationToolHoldsNoTestCode(): void
     {
-        $code = (string)file_get_contents(self::root() . '/noneDB-migrate.php');
-        foreach (['@test', '@prod', 'NONEDB_MIGRATE_KILL', 'posix_kill', 'self::point('] as $name) {
-            $this->assertStringNotContainsString($name, $code, $name);
+        // The artifact and its build with the comments of the class files: a seam marker is a comment (T42)
+        require_once self::root() . '/tools/build.php';
+        foreach ([(string)file_get_contents(self::root() . '/noneDB-migrate.php'), nonedb_build_tool(self::root(), false, true)['code']] as $code) {
+            foreach (['@test', '@prod', 'NONEDB_MIGRATE_KILL', 'posix_kill', 'self::point('] as $name) {
+                $this->assertStringNotContainsString($name, $code, $name);
+            }
         }
         $this->assertStringContainsString('NONEDB_MIGRATE_KILL', (string)file_get_contents(NONEDB_TEST_TOOL), 'the test build has them');
     }

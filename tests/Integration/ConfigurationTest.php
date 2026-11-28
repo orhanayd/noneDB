@@ -409,7 +409,7 @@ class ConfigurationTest extends TestCase
             } catch (\InvalidArgumentException $e) {
                 $this->assertStringContainsString($message, $e->getMessage(), (string)$key);
                 $this->assertStringContainsString('the settings are: secretKey, dbDir, autoCreateDB, shardingEnabled, shardSize, '
-                    . 'autoCompactThreshold, lockTimeout, lockRetryDelay, bufferEnabled, fieldIndexEnabled, spatialIndexEnabled, '
+                    . 'autoCompactThreshold, lockTimeout, lockRetryDelay, writerPriority, bufferEnabled, fieldIndexEnabled, spatialIndexEnabled, '
                     . 'durability, cacheMemoryLimit, filePermissions, directoryPermissions', $e->getMessage(), (string)$key);
             }
         }
@@ -436,7 +436,7 @@ class ConfigurationTest extends TestCase
     {
         $base = ['secretKey' => 'strict-null-test', 'dbDir' => $this->testDbDir];
         $settings = ['dbDir', 'autoCreateDB', 'shardingEnabled', 'shardSize', 'autoCompactThreshold', 'lockTimeout', 'lockRetryDelay',
-            'bufferEnabled', 'fieldIndexEnabled', 'spatialIndexEnabled', 'durability', 'cacheMemoryLimit', 'filePermissions', 'directoryPermissions'];
+            'writerPriority', 'bufferEnabled', 'fieldIndexEnabled', 'spatialIndexEnabled', 'durability', 'cacheMemoryLimit', 'filePermissions', 'directoryPermissions'];
         foreach ($settings as $setting) {
             try {
                 new \noneDB([$setting => null] + $base);
@@ -455,7 +455,7 @@ class ConfigurationTest extends TestCase
         }
 
         $db = new \noneDB($base + ['autoCreateDB' => true, 'shardingEnabled' => true, 'shardSize' => 100, 'autoCompactThreshold' => 0.5,
-            'lockTimeout' => 2.5, 'lockRetryDelay' => 5000, 'bufferEnabled' => false, 'fieldIndexEnabled' => true, 'spatialIndexEnabled' => true,
+            'lockTimeout' => 2.5, 'lockRetryDelay' => 5000, 'writerPriority' => true, 'bufferEnabled' => false, 'fieldIndexEnabled' => true, 'spatialIndexEnabled' => true,
             'durability' => 'performance', 'cacheMemoryLimit' => 'auto', 'filePermissions' => '0640', 'directoryPermissions' => 0750]);
         $this->assertSame(['n' => 1, 'keys' => [0]], $db->insert('all-settings', ['a' => 1]));
     }
