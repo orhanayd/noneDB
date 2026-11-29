@@ -1,6 +1,6 @@
 # noneDB Changelog
 
-## v4.1.0 (2026-11-27)
+## v4.1.0 (2026-11-30)
 
 ### Atomic writes, transactions, rules and the query language of MongoDB
 
