@@ -20,8 +20,6 @@ final class Unique
 {
     /** @var \noneDB\Internal\Core\Kernel */
     private $k;
-    /** @var \noneDB\Internal\Cache\Runtime */
-    private $rt;
 
     private $cache;
     private $checkpoints;
@@ -33,7 +31,6 @@ final class Unique
     public function __construct(\noneDB\Internal\Core\Kernel $k)
     {
         $this->k = $k;
-        $this->rt = $k->rt;
         unset($this->cache, $this->checkpoints, $this->fieldIndex, $this->globalFieldIndex, $this->records, $this->segments);
     }
 
@@ -65,7 +62,6 @@ final class Unique
         $this->records = null;
         $this->segments = null;
         $this->k = null;
-        $this->rt = null;
     }
 
     /**
@@ -171,7 +167,7 @@ final class Unique
             $live = 0;
             foreach ($this->segments->listSegments($dbname) as $segment) {
                 $index = $this->checkpoints->readJsonlIndex($dbname, $segment);
-                $live += $index === null ? 0 : \noneDB\Internal\Storage\KeyIndex::count($index);
+                $live += $index === null ? 0 : $index['live'];
             }
             // About 160 bytes a value held (its identity, the hash entry): as many passes as the limit needs. A
             // share is never less than the values of one batch of records: that many records are decoded at once

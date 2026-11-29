@@ -265,7 +265,7 @@ final class LockManager
             $this->store->openStore(false);
             clearstatcache(true, dirname($path) . '/FORMAT');
             if (!is_file(dirname($path) . '/FORMAT')) {
-                return $this->withMissingDatabase($dbname, $exclusive, $fn, $op);
+                return $this->withMissingDatabase($dbname, $path, $exclusive, $fn, $op);
             }
         }
         try {
@@ -274,7 +274,7 @@ final class LockManager
             if ($e->getCode() !== self::DB_GONE && $e->getCode() !== self::DB_ABSENT) {
                 throw $e;
             }
-            return $this->withMissingDatabase($dbname, $exclusive, $fn, $op);
+            return $this->withMissingDatabase($dbname, $path, $exclusive, $fn, $op);
         }
     }
 
@@ -283,9 +283,8 @@ final class LockManager
      * for foreign entries. A read of a database without a directory runs $fn without any lock (nothing is
      * created); a write creates the directory and locks it.
      */
-    private function withMissingDatabase($dbname, $exclusive, callable $fn, $op)
+    private function withMissingDatabase($dbname, $path, $exclusive, callable $fn, $op)
     {
-        $path = $this->getLockPath($dbname);
         return $this->store->withStoreRevalidated($exclusive, function () use ($dbname, $exclusive, $fn, $path, $op) {
             clearstatcache(true, dirname($path));
             if (!is_dir(dirname($path))) {
@@ -869,13 +868,13 @@ final class LockManager
         if ($epoch === null) {
             $epoch = $this->lockRegistry[$path]['epoch'] = bin2hex(random_bytes(4));
         }
-        $gen = max(1, (int)$this->lockRegistry[$path]['gen']);
+        $gen = max(1, $this->lockRegistry[$path]['gen']);
         $this->lockRegistry[$path]['gen'] = $gen;
         $state = $gen . ':' . $epoch;
         $this->generations[$path] = $state;
         $this->lockRegistry[$path]['state'] = $state;
-        $flags = $this->lockRegistry[$path]['flags'];
         unset($this->lockRegistry[$path]['flags']['damaged']);
+        $flags = $this->lockRegistry[$path]['flags'];
         foreach (['b', 'c', 'd', 'm'] as $flag) {
             if (!empty($flags[$flag])) {
                 $state .= ' ' . $flag;
@@ -900,7 +899,6 @@ final class LockManager
         // The next session of this process reads this record: parsed already (what parseLockState() would
         // return; "J" alone stands for all segments, so such a record is parsed again)
         if (strpos($state, ' J') === false) {
-            unset($flags['damaged']);
             $this->parsedLockStates[$path] = [$raw, $gen . ':' . $epoch, $flags, false];
         } else {
             unset($this->parsedLockStates[$path]);
@@ -1035,11 +1033,12 @@ final class LockManager
                 // further generation
                 $this->lockRegistry[$path]['bumped'] = true;
             }
-            if (!empty($this->lockRegistry[$path]['flags']['j']) && $this->layout->dbPresent($dbname)) {
-                $this->recovery->recoverPendingIndexes($dbname, $path);
-            } elseif (!empty($this->lockRegistry[$path]['flags']['j'])) {
-                unset($this->lockRegistry[$path]['flags']['j']);
-                $this->saveLockState($path);
+            if (!empty($this->lockRegistry[$path]['flags']['j'])) {
+                if ($this->layout->dbPresent($dbname)) {
+                    $this->recovery->recoverPendingIndexes($dbname, $path);
+                } else {
+                    $this->closePendingIndexes($path);
+                }
             }
         }, 'recovery');
     }
@@ -1065,21 +1064,18 @@ final class LockManager
     }
 
     /**
-     * Called before a segment's data changes. The journal is needed only for shard meta counters (sharded)
-     * and switches to shards ($always): field and spatial indexes follow the data by themselves.
+     * Called before a segment's data changes. The journal is needed only for shard meta counters (sharded):
+     * field and spatial indexes follow the data by themselves.
      * @param bool $reserving The caller writes counters of the shard before its first append to the shard's file (an
      *                        insert reserves its keys in shards.json first)
      */
-    public function markIndexesPending($dbname, $shardId, $always = false, $reserving = false)
+    public function markIndexesPending($dbname, $shardId, $reserving = false)
     {
         $path = $this->getLockPath($dbname);
-        if (!isset($this->lockRegistry[$path])) {
+        if (!isset($this->lockRegistry[$path]) || $shardId === null) {
             return;
         }
-        if (!$always && $shardId === null) {
-            return;
-        }
-        if (!$always && isset($this->lockRegistry[$path]['scope']['journal']) && !$this->lockRegistry[$path]['scope']['independent']
+        if (isset($this->lockRegistry[$path]['scope']['journal']) && !$this->lockRegistry[$path]['scope']['independent']
             && (!$reserving || $this->scope->noteSegment($dbname, $shardId))) {
             // A journaled write (bulkWrite(), a transaction): the line of the shard's file in its journal stands for
             // the flag, and its recovery counts the shard again (STORAGE_FORMAT.md §7.4). The line is written before
@@ -1096,9 +1092,9 @@ final class LockManager
     }
 
     /**
-     * A refused write is undone completely (RollbackScope::rollbackScope()): the shards it had noted before it
-     * changed their data need no recovery. (The session ends with the refusal; what it remembers of having noted
-     * them, `pending`, ends with it.)
+     * "j" goes from the state record: the shards it names need no recovery (any more). A refused write is undone
+     * completely (RollbackScope::rollbackScope()): the shards it had noted before it changed their data need none.
+     * (The session ends with the refusal; what it remembers of having noted them, `pending`, ends with it.)
      */
     public function closePendingIndexes($path)
     {

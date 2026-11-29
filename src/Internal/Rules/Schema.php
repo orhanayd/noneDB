@@ -72,7 +72,6 @@ final class Schema
             if (!in_array($name, self::CONSTRAINTS, true)) {
                 throw new \InvalidArgumentException("noneDB: unknown constraint '{$name}' of '{$path}' (the constraints are: " . implode(', ', self::CONSTRAINTS) . ')');
             }
-            $valid = true;
             switch ($name) {
                 case 'type':
                     $types = is_array($value) ? $value : [$value];

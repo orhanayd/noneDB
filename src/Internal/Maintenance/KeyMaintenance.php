@@ -100,7 +100,7 @@ final class KeyMaintenance
             $result['error'] = 'Both keys must be non-empty strings';
             return $result;
         }
-        if (in_array($newKey, \noneDB\Internal\Cache\Runtime::get()->placeholderKeys, true)) {
+        if (in_array($newKey, \noneDB\Internal\Config\Configuration::PLACEHOLDER_KEYS, true)) {
             $result['error'] = 'The new key is a placeholder; generate a random one';
             return $result;
         }
@@ -121,7 +121,7 @@ final class KeyMaintenance
     {
         self::checkOptions($options, ['durability'], 'registerKey()');
         $result = ['success' => false, 'storeManifest' => null, 'error' => null, 'code' => null];
-        if (trim($newKey) === '' || in_array($newKey, \noneDB\Internal\Cache\Runtime::get()->placeholderKeys, true)) {
+        if (trim($newKey) === '' || in_array($newKey, \noneDB\Internal\Config\Configuration::PLACEHOLDER_KEYS, true)) {
             $result['error'] = 'The new key must be a non-empty string and not a placeholder';
             return $result;
         }
@@ -175,7 +175,8 @@ final class KeyMaintenance
     }
 
     /**
-     * Run a maintenance operation with an instance for $dbDir and $key (no config file involved).
+     * Run a maintenance operation with an instance for $dbDir and $key (no config file involved), with STORE.LOCK
+     * held exclusively (not waited for: MAINTENANCE_BUSY) and the process's maintenance depth raised.
      * $options['durability']: 'performance' (default) or 'durable', as the setting (docs/DURABILITY.md).
      * @throws \InvalidArgumentException an invalid durability mode
      */
@@ -195,7 +196,15 @@ final class KeyMaintenance
             // The instance stays referenced while its kernel works: its destructor forgets the key
             $instance = new \noneDB(['secretKey' => $key, 'dbDir' => $dbDir, 'autoCreateDB' => false,
                 'durability' => $options['durability'] ?? 'performance']);
-            $out = $fn(\noneDB\Internal\Core\Kernel::of($instance)->keyMaintenance);
+            $db = \noneDB\Internal\Core\Kernel::of($instance)->keyMaintenance;
+            $db->maintenanceDepth++;
+            try {
+                $out = $db->store->withStoreLock(LOCK_EX, function () use ($fn, $db) {
+                    return $fn($db);
+                }, true);
+            } finally {
+                $db->maintenanceDepth--;
+            }
             unset($instance);
             \noneDB\Internal\Cache\CacheManager::clearStaticCache();
             if (is_array($out['storeManifest'] ?? null)) {
@@ -256,12 +265,6 @@ final class KeyMaintenance
     }
 
     /**
-     * Lock every target database (locator order, non-blocking). All or nothing: a busy one releases the
-     * others and fails with MAINTENANCE_BUSY before anything was written.
-     * @param string[] $locators
-     * @return array locator => handle
-     */
-    /**
      * Lock every target database exclusively without waiting, in locator order (§9.2 step 2); one busy:
      * all released, MAINTENANCE_BUSY, nothing written
      * @param array $names locator => database name (for the message)
@@ -284,10 +287,7 @@ final class KeyMaintenance
                 if ($fp !== false) {
                     fclose($fp);
                 }
-                foreach ($handles as $held) {
-                    flock($held, LOCK_UN);
-                    fclose($held);
-                }
+                self::releaseMaintenanceTargets($handles);
                 throw new \RuntimeException("noneDB: database '{$names[$locator]}' ({$locator}.ndb4) "
                     . ($open ? 'has a transaction that could not be undone or completed (checkIntegrity() says more); nothing was changed'
                         : 'is in use; stop the application processes and run the maintenance again'), \noneDB::MAINTENANCE_BUSY);
@@ -393,7 +393,10 @@ final class KeyMaintenance
         $this->maintenanceDepth = 0; // usual sessions: they recover what they find
         try {
             foreach (@scandir($this->dbDir) ?: [] as $entry) {
-                $fp = preg_match('/^[0-9a-f]{32}\.ndb4$/', $entry) === 1 && !is_link($this->dbDir . $entry) ? \noneDB\Internal\Recovery\TxnJournal::openLockFile($this->dbDir . $entry . '/LOCK') : false;
+                // Its lock file, opened to read what it says without its lock; a file only (a directory opens too,
+                // and reading it is a PHP notice)
+                $path = $this->dbDir . $entry . '/LOCK';
+                $fp = preg_match('/^[0-9a-f]{32}\.ndb4$/', $entry) === 1 && !is_link($this->dbDir . $entry) && is_file($path) ? @fopen($path, 'rb') : false;
                 if ($fp === false) {
                     continue;
                 }
@@ -405,7 +408,7 @@ final class KeyMaintenance
                     continue;
                 }
                 $lock = $this->locks->getLockPath($format['name']);
-                if ($lock !== $this->dbDir . $entry . '/LOCK') {
+                if ($lock !== $path) {
                     continue; // a database of another key
                 }
                 try {
@@ -423,56 +426,49 @@ final class KeyMaintenance
 
     private function rotateKey($oldKey, $newKey, $abort)
     {
-        $this->maintenanceDepth++;
-        try {
-            return $this->store->withStoreLock(LOCK_EX, function () use ($oldKey, $newKey, $abort) {
-                $journal = $this->readJournal();
-                if ($journal !== null) {
-                    return $this->resumeRotation($journal, $abort);
-                }
-                $this->settleTransactions();
-                $store = $this->store->loadStoreRecord();
-                $oldCheck = \noneDB\Internal\Storage\StoreRecord::keyCheckOf($oldKey);
-                if ($store === null || !in_array($oldCheck, $store['keys'], true)) {
-                    throw new \RuntimeException("noneDB: the old key is not registered for the store in {$this->dbDir}", \noneDB::KEY_NOT_REGISTERED);
-                }
-                // The databases of the old key and where they go
-                $targets = [];
-                foreach (@scandir($this->dbDir) ?: [] as $entry) {
-                    if (preg_match('/^([0-9a-f]{32})\.ndb4$/', $entry, $m) !== 1 || is_link($this->dbDir . $entry)) {
-                        continue;
-                    }
-                    $format = \noneDB\Internal\Storage\StoreRecord::openRecord(@file_get_contents($this->dbDir . $entry . '/FORMAT'), 'database');
-                    if (!is_array($format) || !is_string($format['name'] ?? null) || \noneDB\Internal\Storage\StoreRecord::locatorOf($format['name'], $oldKey) !== $m[1]) {
-                        continue;
-                    }
-                    $to = \noneDB\Internal\Storage\StoreRecord::locatorOf($format['name'], $newKey);
-                    if (file_exists($this->dbDir . $to . '.ndb4')) {
-                        throw new \RuntimeException("noneDB: the new key's directory for database '{$format['name']}' already exists", \noneDB::MAINTENANCE_BUSY);
-                    }
-                    $targets[] = ['name' => $format['name'], 'from' => $m[1], 'to' => $to, 'databaseId' => $format['databaseId'], 'done' => false];
-                }
-                $handles = $this->lockMaintenanceTargets(array_column($targets, 'name', 'from'));
-                $target = $store;
-                $target['keys'] = array_values(array_unique(array_merge(array_diff($store['keys'], [$oldCheck]), [\noneDB\Internal\Storage\StoreRecord::keyCheckOf($newKey)])));
-                sort($target['keys'], SORT_STRING);
-                $target['seq'] = $store['seq'] + 1;
-                $journal = ['op' => 'rotate', 'id' => bin2hex(random_bytes(8)), 'state' => 'STARTED', 'targets' => $targets,
-                    'store' => $target, 'clear' => array_column($targets, 'to')];
-                try {
-                    $this->writeJournal($journal);
-                    foreach ($targets as $t) {
-                        $this->markMaintenance($handles[$t['from']], true, $this->dbDir . $t['from'] . '.ndb4/LOCK');
-                    }
-                    $this->recovery->fault('rotate:marked', []); // @test
-                } finally {
-                    self::releaseMaintenanceTargets($handles); // "m" keeps every process out from here on
-                }
-                return $this->resumeRotation($journal, $abort);
-            }, true);
-        } finally {
-            $this->maintenanceDepth--;
+        $journal = $this->readJournal();
+        if ($journal !== null) {
+            return $this->resumeRotation($journal, $abort);
         }
+        $this->settleTransactions();
+        $store = $this->store->loadStoreRecord();
+        $oldCheck = \noneDB\Internal\Storage\StoreRecord::keyCheckOf($oldKey);
+        if ($store === null || !in_array($oldCheck, $store['keys'], true)) {
+            throw new \RuntimeException("noneDB: the old key is not registered for the store in {$this->dbDir}", \noneDB::KEY_NOT_REGISTERED);
+        }
+        // The databases of the old key and where they go
+        $targets = [];
+        foreach (@scandir($this->dbDir) ?: [] as $entry) {
+            if (preg_match('/^([0-9a-f]{32})\.ndb4$/', $entry, $m) !== 1 || is_link($this->dbDir . $entry)) {
+                continue;
+            }
+            $format = \noneDB\Internal\Storage\StoreRecord::openRecord(@file_get_contents($this->dbDir . $entry . '/FORMAT'), 'database');
+            if (!is_array($format) || !is_string($format['name'] ?? null) || \noneDB\Internal\Storage\StoreRecord::locatorOf($format['name'], $oldKey) !== $m[1]) {
+                continue;
+            }
+            $to = \noneDB\Internal\Storage\StoreRecord::locatorOf($format['name'], $newKey);
+            if (file_exists($this->dbDir . $to . '.ndb4')) {
+                throw new \RuntimeException("noneDB: the new key's directory for database '{$format['name']}' already exists", \noneDB::MAINTENANCE_BUSY);
+            }
+            $targets[] = ['name' => $format['name'], 'from' => $m[1], 'to' => $to, 'databaseId' => $format['databaseId'], 'done' => false];
+        }
+        $handles = $this->lockMaintenanceTargets(array_column($targets, 'name', 'from'));
+        $target = $store;
+        $target['keys'] = array_values(array_unique(array_merge(array_diff($store['keys'], [$oldCheck]), [\noneDB\Internal\Storage\StoreRecord::keyCheckOf($newKey)])));
+        sort($target['keys'], SORT_STRING);
+        $target['seq'] = $store['seq'] + 1;
+        $journal = ['op' => 'rotate', 'id' => bin2hex(random_bytes(8)), 'state' => 'STARTED', 'targets' => $targets,
+            'store' => $target, 'clear' => array_column($targets, 'to')];
+        try {
+            $this->writeJournal($journal);
+            foreach ($targets as $t) {
+                $this->markMaintenance($handles[$t['from']], true, $this->dbDir . $t['from'] . '.ndb4/LOCK');
+            }
+            $this->recovery->fault('rotate:marked', []); // @test
+        } finally {
+            self::releaseMaintenanceTargets($handles); // "m" keeps every process out from here on
+        }
+        return $this->resumeRotation($journal, $abort);
     }
 
     /**
@@ -546,111 +542,97 @@ final class KeyMaintenance
 
     private function addStoreKey($keyCheck)
     {
-        $this->maintenanceDepth++;
-        try {
-            return $this->store->withStoreLock(LOCK_EX, function () use ($keyCheck) {
-                $journal = $this->readJournal();
-                if ($journal !== null) {
-                    if ($journal['op'] !== 'register' || $journal['state'] !== 'COMMITTED') {
-                        throw new \RuntimeException("noneDB: another maintenance ({$journal['op']}) of the store in {$this->dbDir} is unfinished", \noneDB::MAINTENANCE_IN_PROGRESS);
-                    }
-                    return ['storeManifest' => $this->applyCommittedJournal($journal)];
-                }
-                $store = $this->store->loadStoreRecord();
-                if ($store === null || !in_array($this->store->keyCheck(), $store['keys'], true)) {
-                    throw new \RuntimeException("noneDB: the registered key is not registered for the store in {$this->dbDir}", \noneDB::KEY_NOT_REGISTERED);
-                }
-                if (in_array($keyCheck, $store['keys'], true)) {
-                    return ['storeManifest' => $store];
-                }
-                $this->settleTransactions();
-                $target = $store;
-                $target['keys'][] = $keyCheck;
-                sort($target['keys'], SORT_STRING);
-                $target['seq'] = $store['seq'] + 1;
-                $journal = ['op' => 'register', 'id' => bin2hex(random_bytes(8)), 'state' => 'COMMITTED', 'store' => $target, 'clear' => []];
-                $this->writeJournal($journal);
-                $this->recovery->fault('register:committed', []); // @test
-                return ['storeManifest' => $this->applyCommittedJournal($journal)];
-            }, true);
-        } finally {
-            $this->maintenanceDepth--;
+        $journal = $this->readJournal();
+        if ($journal !== null) {
+            if ($journal['op'] !== 'register' || $journal['state'] !== 'COMMITTED') {
+                throw new \RuntimeException("noneDB: another maintenance ({$journal['op']}) of the store in {$this->dbDir} is unfinished", \noneDB::MAINTENANCE_IN_PROGRESS);
+            }
+            return ['storeManifest' => $this->applyCommittedJournal($journal)];
         }
+        $store = $this->store->loadStoreRecord();
+        if ($store === null || !in_array($this->store->keyCheck(), $store['keys'], true)) {
+            throw new \RuntimeException("noneDB: the registered key is not registered for the store in {$this->dbDir}", \noneDB::KEY_NOT_REGISTERED);
+        }
+        if (in_array($keyCheck, $store['keys'], true)) {
+            return ['storeManifest' => $store];
+        }
+        $this->settleTransactions();
+        $target = $store;
+        $target['keys'][] = $keyCheck;
+        sort($target['keys'], SORT_STRING);
+        $target['seq'] = $store['seq'] + 1;
+        $journal = ['op' => 'register', 'id' => bin2hex(random_bytes(8)), 'state' => 'COMMITTED', 'store' => $target, 'clear' => []];
+        $this->writeJournal($journal);
+        $this->recovery->fault('register:committed', []); // @test
+        return ['storeManifest' => $this->applyCommittedJournal($journal)];
     }
 
     private function rebuildStoreRecord(array $keys, array $options)
     {
-        $this->maintenanceDepth++;
-        try {
-            return $this->store->withStoreLock(LOCK_EX, function () use ($keys, $options) {
-                $journal = $this->readJournal();
-                if ($journal !== null) {
-                    if ($journal['op'] !== 'repair-store' || $journal['state'] !== 'COMMITTED') {
-                        throw new \RuntimeException("noneDB: another maintenance ({$journal['op']}) of the store in {$this->dbDir} is unfinished", \noneDB::MAINTENANCE_IN_PROGRESS);
-                    }
-                    $store = $this->applyCommittedJournal($journal);
-                    return ['mode' => $journal['mode'], 'complete' => $journal['mode'] === 'manifest', 'storeManifest' => $store];
-                }
-                [, $copy1] = $this->store->readStoreCopy('STORE');
-                [, $copy2] = $this->store->readStoreCopy('STORE.2');
-                if ($copy1 !== null || $copy2 !== null) {
-                    throw new \RuntimeException("noneDB: a valid store record exists in {$this->dbDir}; it is repaired automatically, repairStore() is only for two invalid copies", \noneDB::FORMAT_DAMAGED);
-                }
-                // Ownership: every database directory must belong to one of the keys
-                $unattributed = [];
-                foreach (@scandir($this->dbDir) ?: [] as $entry) {
-                    if (preg_match('/^([0-9a-f]{32})\.ndb4$/', $entry, $m) !== 1 || is_link($this->dbDir . $entry)) {
-                        continue;
-                    }
-                    $format = \noneDB\Internal\Storage\StoreRecord::openRecord(@file_get_contents($this->dbDir . $entry . '/FORMAT'), 'database');
-                    $owned = false;
-                    foreach ($keys as $key) {
-                        if (is_array($format) && is_string($format['name'] ?? null) && \noneDB\Internal\Storage\StoreRecord::locatorOf($format['name'], $key) === $m[1]) {
-                            $owned = true;
-                            break;
-                        }
-                    }
-                    if (!$owned) {
-                        $unattributed[] = $entry;
-                    }
-                }
-                if (!empty($unattributed)) {
-                    throw new \RuntimeException("noneDB: these databases belong to none of the given keys: " . implode(', ', $unattributed) . "; give every key of the store", \noneDB::FORMAT_DAMAGED);
-                }
-                $keyChecks = array_map([\noneDB\Internal\Storage\StoreRecord::class, 'keyCheckOf'], $keys);
-                if (isset($options['manifest'])) {
-                    // A path (store.json, a saved STORE copy) or the storeManifest array of a maintenance result;
-                    // either way its checksum must verify
-                    $source = $options['manifest'];
-                    $raw = is_array($source) ? json_encode($source, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION) . "\n"
-                        : (is_string($source) ? @file_get_contents($source) : false);
-                    $manifest = \noneDB\Internal\Storage\StoreRecord::openRecord($raw, 'store');
-                    if ($manifest === null || ($manifest['storageFormat'] ?? null) !== \noneDB::STORAGE_FORMAT || !is_array($manifest['keys'] ?? null)
-                        || !is_int($manifest['seq'] ?? null) || !is_string($manifest['storeId'] ?? null)) {
-                        throw new \RuntimeException('noneDB: the store manifest' . (is_string($source) ? " {$source}" : '') . ' is not a valid store record', \noneDB::FORMAT_DAMAGED);
-                    }
-                    $mode = 'manifest';
-                    $store = $manifest;
-                    $store['keys'] = array_values(array_unique(array_merge($manifest['keys'], $keyChecks)));
-                    $store['seq'] = (int)$manifest['seq'] + 1;
-                } elseif (!empty($options['confirmManualRebuild'])) {
-                    $mode = 'manual';
-                    $store = ['magic' => 'NONEDB4', 'kind' => 'store', 'storageFormat' => \noneDB::STORAGE_FORMAT, 'storeId' => \noneDB\Internal\Storage\StoreRecord::uuid4(),
-                        'seq' => 1, 'keys' => array_values(array_unique($keyChecks))];
-                } else {
-                    throw new \RuntimeException("noneDB: without a verified store manifest the record can only be rebuilt by hand: pass ['confirmManualRebuild' => true] (keys without databases that were registered are not restored)", \noneDB::FORMAT_DAMAGED);
-                }
-                sort($store['keys'], SORT_STRING);
-                unset($store['checksum']);
-                $journal = ['op' => 'repair-store', 'id' => bin2hex(random_bytes(8)), 'state' => 'COMMITTED', 'mode' => $mode, 'store' => $store, 'clear' => []];
-                $this->writeJournal($journal);
-                $this->recovery->fault('repair:committed', []); // @test
-                $store = $this->applyCommittedJournal($journal);
-                $this->store->logStoreEvent(['action' => $mode === 'manual' ? 'manual-store-rebuild' : 'store-restored-from-manifest', 'keys' => count($store['keys'])]);
-                return ['mode' => $mode, 'complete' => $mode === 'manifest', 'storeManifest' => $store];
-            }, true);
-        } finally {
-            $this->maintenanceDepth--;
+        $journal = $this->readJournal();
+        if ($journal !== null) {
+            if ($journal['op'] !== 'repair-store' || $journal['state'] !== 'COMMITTED') {
+                throw new \RuntimeException("noneDB: another maintenance ({$journal['op']}) of the store in {$this->dbDir} is unfinished", \noneDB::MAINTENANCE_IN_PROGRESS);
+            }
+            $store = $this->applyCommittedJournal($journal);
+            return ['mode' => $journal['mode'], 'complete' => $journal['mode'] === 'manifest', 'storeManifest' => $store];
         }
+        [, $copy1] = $this->store->readStoreCopy('STORE');
+        [, $copy2] = $this->store->readStoreCopy('STORE.2');
+        if ($copy1 !== null || $copy2 !== null) {
+            throw new \RuntimeException("noneDB: a valid store record exists in {$this->dbDir}; it is repaired automatically, repairStore() is only for two invalid copies", \noneDB::FORMAT_DAMAGED);
+        }
+        // Ownership: every database directory must belong to one of the keys
+        $unattributed = [];
+        foreach (@scandir($this->dbDir) ?: [] as $entry) {
+            if (preg_match('/^([0-9a-f]{32})\.ndb4$/', $entry, $m) !== 1 || is_link($this->dbDir . $entry)) {
+                continue;
+            }
+            $format = \noneDB\Internal\Storage\StoreRecord::openRecord(@file_get_contents($this->dbDir . $entry . '/FORMAT'), 'database');
+            $owned = false;
+            foreach ($keys as $key) {
+                if (is_array($format) && is_string($format['name'] ?? null) && \noneDB\Internal\Storage\StoreRecord::locatorOf($format['name'], $key) === $m[1]) {
+                    $owned = true;
+                    break;
+                }
+            }
+            if (!$owned) {
+                $unattributed[] = $entry;
+            }
+        }
+        if (!empty($unattributed)) {
+            throw new \RuntimeException("noneDB: these databases belong to none of the given keys: " . implode(', ', $unattributed) . "; give every key of the store", \noneDB::FORMAT_DAMAGED);
+        }
+        $keyChecks = array_map([\noneDB\Internal\Storage\StoreRecord::class, 'keyCheckOf'], $keys);
+        if (isset($options['manifest'])) {
+            // A path (store.json, a saved STORE copy) or the storeManifest array of a maintenance result;
+            // either way its checksum must verify
+            $source = $options['manifest'];
+            $raw = is_array($source) ? json_encode($source, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION) . "\n"
+                : (is_string($source) ? @file_get_contents($source) : false);
+            $manifest = \noneDB\Internal\Storage\StoreRecord::openRecord($raw, 'store');
+            if ($manifest === null || ($manifest['storageFormat'] ?? null) !== \noneDB::STORAGE_FORMAT || !is_array($manifest['keys'] ?? null)
+                || !is_int($manifest['seq'] ?? null) || !is_string($manifest['storeId'] ?? null)) {
+                throw new \RuntimeException('noneDB: the store manifest' . (is_string($source) ? " {$source}" : '') . ' is not a valid store record', \noneDB::FORMAT_DAMAGED);
+            }
+            $mode = 'manifest';
+            $store = $manifest;
+            $store['keys'] = array_values(array_unique(array_merge($manifest['keys'], $keyChecks)));
+            $store['seq'] = (int)$manifest['seq'] + 1;
+        } elseif (!empty($options['confirmManualRebuild'])) {
+            $mode = 'manual';
+            $store = ['magic' => 'NONEDB4', 'kind' => 'store', 'storageFormat' => \noneDB::STORAGE_FORMAT, 'storeId' => \noneDB\Internal\Storage\StoreRecord::uuid4(),
+                'seq' => 1, 'keys' => array_values(array_unique($keyChecks))];
+        } else {
+            throw new \RuntimeException("noneDB: without a verified store manifest the record can only be rebuilt by hand: pass ['confirmManualRebuild' => true] (keys without databases that were registered are not restored)", \noneDB::FORMAT_DAMAGED);
+        }
+        sort($store['keys'], SORT_STRING);
+        unset($store['checksum']);
+        $journal = ['op' => 'repair-store', 'id' => bin2hex(random_bytes(8)), 'state' => 'COMMITTED', 'mode' => $mode, 'store' => $store, 'clear' => []];
+        $this->writeJournal($journal);
+        $this->recovery->fault('repair:committed', []); // @test
+        $store = $this->applyCommittedJournal($journal);
+        $this->store->logStoreEvent(['action' => $mode === 'manual' ? 'manual-store-rebuild' : 'store-restored-from-manifest', 'keys' => count($store['keys'])]);
+        return ['mode' => $mode, 'complete' => $mode === 'manifest', 'storeManifest' => $store];
     }
 }

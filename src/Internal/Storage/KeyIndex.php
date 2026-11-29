@@ -90,11 +90,6 @@ final class KeyIndex
         return isset($index['p'][$key]) || ($index['kb'] !== '' && !isset($index['x'][$key]) && self::baseGet($index, $key) !== null);
     }
 
-    public static function count(array $index): int
-    {
-        return $index['live'];
-    }
-
     /**
      * Point a key at a line; true when the key had a record before (its old line becomes garbage)
      */
@@ -166,34 +161,23 @@ final class KeyIndex
                 }
             }
             unset($p, $l);
-            $index['live'] -= $removed;
-            return $removed;
-        }
-        foreach ($keys as $key) {
-            if (self::remove($index, (int)$key)) {
-                $removed++;
+        } else {
+            foreach ($keys as $key) {
+                $key = (int)$key;
+                if (isset($index['p'][$key])) {
+                    unset($index['p'][$key], $index['l'][$key]);
+                    if (self::baseGet($index, $key) !== null) {
+                        $index['x'][$key] = true;
+                    }
+                    $removed++;
+                } elseif (!isset($index['x'][$key]) && self::baseGet($index, $key) !== null) {
+                    $index['x'][$key] = true;
+                    $removed++;
+                }
             }
         }
+        $index['live'] -= $removed;
         return $removed;
-    }
-
-    /** Delete a key; true when it had a record */
-    public static function remove(array &$index, int $key): bool
-    {
-        if (isset($index['p'][$key])) {
-            unset($index['p'][$key], $index['l'][$key]);
-            if (self::baseGet($index, $key) !== null) {
-                $index['x'][$key] = true;
-            }
-            $index['live']--;
-            return true;
-        }
-        if (isset($index['x'][$key]) || self::baseGet($index, $key) === null) {
-            return false;
-        }
-        $index['x'][$key] = true;
-        $index['live']--;
-        return true;
     }
 
     /** The highest live key (-1: none) */
@@ -214,9 +198,6 @@ final class KeyIndex
     {
         if ($index['kb'] === '') {
             return array_keys($index['p']);
-        }
-        if (empty($index['p']) && empty($index['x'])) {
-            return self::baseKeys($index);
         }
         // The body's keys, the removed ones out, the delta's in (no array per key)
         $live = self::bodyArrays($index)[1];
@@ -337,14 +318,6 @@ final class KeyIndex
 
     // ------------------------------------------------------------------ the body
 
-    /** Live entries of the body: key => [offset, length], ascending */
-
-    /** Live keys of the body, ascending */
-    private static function baseKeys(array $index): array
-    {
-        return array_keys(self::bodyArrays($index)[1]);
-    }
-
     /**
      * Encode the live keys of an index as a checkpoint body for a segment whose first key is $base:
      * [layout, slots, body, highest key, live keys]
@@ -394,19 +367,7 @@ final class KeyIndex
     /** Every live key as [key => offset], [key => length], ascending by key (no pair per key) */
     private static function allArrays(array $index): array
     {
-        if ($index['kb'] === '') {
-            $p = $index['p'];
-            $l = $index['l'];
-        } else {
-            [$p, $l] = self::bodyArrays($index);
-            foreach ($index['x'] as $key => $unused) {
-                unset($p[$key], $l[$key]);
-            }
-            foreach ($index['p'] as $key => $offset) {
-                $p[$key] = $offset;
-                $l[$key] = $index['l'][$key];
-            }
-        }
+        ['p' => $p, 'l' => $l] = self::materialize($index);
         // Sorted only when not ascending already (sorting copies arrays the index shares), both by key
         $previous = PHP_INT_MIN;
         foreach ($p as $key => $unused) {
@@ -454,7 +415,7 @@ final class KeyIndex
      */
     public static function decodeFile($raw): ?array
     {
-        if (!is_string($raw) || strlen($raw) < self::HEADER) {
+        if (!is_string($raw)) {
             return null;
         }
         $header = self::headerOf(substr($raw, 0, self::HEADER));

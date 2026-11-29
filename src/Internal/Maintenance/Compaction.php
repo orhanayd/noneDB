@@ -99,7 +99,7 @@ final class Compaction
     private function compactionDue(array $index)
     {
         $garbage = (int)$index['d'];
-        return $garbage > 0 && $garbage > (\noneDB\Internal\Storage\KeyIndex::count($index) + $garbage) * $this->autoCompactThreshold;
+        return $garbage > 0 && $garbage > ($index['live'] + $garbage) * $this->autoCompactThreshold;
     }
 
     /**
@@ -114,26 +114,26 @@ final class Compaction
     {
         return $this->locks->withLock($dbname, true, function () use ($dbname, $shardId) {
             $started = microtime(true);
-            $this->scope->refuseUncommittedFile($this->segments->segDataPath($dbname, $shardId), 'compaction');
-            $this->recovery->removeStaleTemp($this->segments->segDataPath($dbname, $shardId)); // {seg}.jsonl[.kix].tmp{8 hex}
+            $path = $this->segments->segDataPath($dbname, $shardId);
+            $this->scope->refuseUncommittedFile($path, 'compaction');
+            $this->recovery->removeStaleTemp($path); // {seg}.jsonl[.kix].tmp{8 hex}
             $plan = null;
             for ($attempt = 0; $plan === null; $attempt++) {
                 if ($attempt > 1) {
                     throw new \RuntimeException("noneDB: data file of database '{$dbname}' is corrupt and could not be repaired");
                 }
                 // A record the index points at must verify; if not, rebuild the index once and plan again
-                $index = $attempt === 0 ? $this->checkpoints->writableSegmentIndex($dbname, $shardId) : $this->checkpoints->repairSegmentIndex($dbname, $shardId, true);
+                $index = $attempt === 0 ? $this->checkpoints->writableSegmentIndex($dbname, $shardId) : $this->checkpoints->repairSegmentIndex($dbname, $shardId);
                 if ($index === null) {
                     return ['compacted' => 0, 'freed' => 0];
                 }
                 $plan = $this->planCompaction($dbname, $shardId, $index);
             }
-            $path = $this->segments->segDataPath($dbname, $shardId);
             $live = $plan['live'];
             unset($plan['live']); // held once: each record's bytes are released once they are in the buffer
             ksort($live, SORT_NUMERIC);
 
-            $newIndex = $this->checkpoints->newJsonlIndex();
+            $newIndex = \noneDB\Internal\Storage\KeyIndex::emptyIndex();
             $newIndex['created'] = $index['created'] ?? time();
             $newIndex['n'] = $index['n'];
             $buffer = '';
@@ -169,10 +169,11 @@ final class Compaction
 
             // The checkpoint goes first: it must never be taken for the new data file
             $this->locks->bumpEpoch($dbname);
-            $this->io->fsUnlink(\noneDB\Internal\Storage\Checkpoints::ckptPath($path));
+            $kix = \noneDB\Internal\Storage\Checkpoints::ckptPath($path);
+            $this->io->fsUnlink($kix);
             $this->recovery->fault('compact:replace', ['db' => $dbname, 'shard' => $shardId]); // @test
             try {
-                $replaced = $this->io->writeFileAtomic($path, $buffer, true);
+                $replaced = $this->io->writeFileAtomic($path, $buffer, 'replace');
             } catch (\RuntimeException $e) {
                 throw new \RuntimeException("noneDB: compaction of database '{$dbname}' failed while writing data: " . $e->getMessage(), $e->getCode(), $e);
             }
@@ -182,8 +183,8 @@ final class Compaction
             $this->recovery->fault('compact:replaced', ['db' => $dbname, 'shard' => $shardId]); // @test
             $newIndex['s'] = strlen($buffer);
             $newIndex['e'] = bin2hex(random_bytes(4));
-            $this->indexCache[\noneDB\Internal\Storage\Checkpoints::ckptPath($path)] = $newIndex;
-            $this->verifiedIndexes[\noneDB\Internal\Storage\Checkpoints::ckptPath($path)] = true;
+            $this->indexCache[$kix] = $newIndex;
+            $this->verifiedIndexes[$kix] = true;
             $this->checkpoints->writeCheckpoint($dbname, $shardId, $newIndex);
             foreach ($events as $event) {
                 $this->recoveryLog->logRecoveryEvent($dbname, $event);

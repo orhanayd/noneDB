@@ -91,7 +91,7 @@ final class StoreRecord
      */
     public function keyCheck()
     {
-        return substr(hash_hmac('sha256', 'nonedb4/key', (string)$this->config->getSecretKey()), 0, 32);
+        return self::keyCheckOf($this->config->getSecretKey());
     }
 
     public static function keyCheckOf($key)
@@ -329,11 +329,11 @@ final class StoreRecord
         }
         $created = !is_file($dir . 'STORE.LOCK');
         $fp = @fopen($dir . 'STORE.LOCK', 'c+be');
-        if ($fp !== false && $created) {
-            $this->io->setPermissions($dir . 'STORE.LOCK');
-        }
         if ($fp === false) {
             throw new \RuntimeException("noneDB: cannot open the store lock in {$dir}", \noneDB::LOCK_FAILED);
+        }
+        if ($created) {
+            $this->io->setPermissions($dir . 'STORE.LOCK');
         }
         try {
             if ($nonBlocking) {

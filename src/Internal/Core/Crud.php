@@ -9,7 +9,7 @@ use noneDB\Internal\Query\Matcher;
 use noneDB\Internal\Query\UpdateOps;
 use noneDB\Internal\Storage\Segments;
 
-use function array_is_list, array_key_exists, array_key_last, array_keys, array_replace, array_values, count, in_array, is_array, is_callable, is_int,
+use function array_is_list, array_key_exists, array_key_first, array_key_last, array_replace, array_values, count, in_array, is_array, is_callable, is_int,
 is_string;
 
 use const JSON_PRESERVE_ZERO_FRACTION;
@@ -143,8 +143,8 @@ final class Crud
         if (empty($data)) {
             return [[], "insert data must not be empty", null];
         }
-        $keys = array_keys($data);
-        $looksLikeList = is_int($keys[0]) && is_array($data[$keys[0]]);
+        $first = array_key_first($data);
+        $looksLikeList = is_int($first) && is_array($data[$first]);
         if (!$looksLikeList) {
             return $this->validItems([$data], $keep); // one record: its encoding takes care of the floats itself
         }
@@ -167,7 +167,7 @@ final class Crud
             if (array_key_exists('key', $item)) {
                 return [[], "You cannot set key name to key", null];
             }
-            $json = $this->io->encodeJson($item, false, JSON_PRESERVE_ZERO_FRACTION);
+            $json = $this->io->encodeJson($item, JSON_PRESERVE_ZERO_FRACTION);
             if ($json === false) {
                 return [[], "insert data cannot be encoded as JSON (invalid UTF-8, NAN/INF or unsupported value)", null];
             }

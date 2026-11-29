@@ -122,8 +122,7 @@ final class Recovery
             // A write may have died between its data and its counters
             $this->shardMeta->recountMeta($dbname);
         }
-        unset($this->lockRegistry[$path]['flags']['j']);
-        $this->locks->saveLockState($path);
+        $this->locks->closePendingIndexes($path);
     }
 
     /**

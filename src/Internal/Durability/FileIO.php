@@ -9,7 +9,7 @@ file_put_contents, fopen, fseek, ftell, ftruncate, fwrite, ini_get, ini_set, is_
 json_encode, json_last_error_msg, mkdir, random_bytes, rmdir, rtrim, strlen,
 microtime, substr, touch, unlink;
 
-use const JSON_PRESERVE_ZERO_FRACTION, JSON_PRETTY_PRINT, JSON_THROW_ON_ERROR,
+use const JSON_PRESERVE_ZERO_FRACTION, JSON_THROW_ON_ERROR,
 JSON_UNESCAPED_SLASHES, JSON_UNESCAPED_UNICODE, SEEK_END;
 
 /**
@@ -103,25 +103,22 @@ final class FileIO
      * Encode JSON, returning false instead of producing invalid output
      * @return string|false
      */
-    public function encodeJson($data, $prettyPrint = false, $extraFlags = 0)
+    public function encodeJson($data, $extraFlags = 0)
     {
-        $flags = JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | $extraFlags;
-        if ($prettyPrint) {
-            $flags |= JSON_PRETTY_PRINT;
-        }
+        $flags = JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR | $extraFlags;
         // json_encode() writes floats with serialize_precision digits: anything but -1 (the default,
         // shortest exact form) would store rounded values (0.30000000000000004 as 0.3 at 10).
         // Loops encoding many records run inside withExactFloats(): no ini_get()/finally per record.
         if ($this->exactFloats || ini_get('serialize_precision') === '-1') {
             try {
-                return json_encode($data, $flags | JSON_THROW_ON_ERROR);
+                return json_encode($data, $flags);
             } catch (\JsonException $e) {
                 return false;
             }
         }
         return $this->withExactFloats(function () use ($data, $flags) {
             try {
-                return json_encode($data, $flags | JSON_THROW_ON_ERROR);
+                return json_encode($data, $flags);
             } catch (\JsonException $e) {
                 return false;
             }
@@ -155,7 +152,7 @@ final class FileIO
     public function encodeRecord(array $record)
     {
         // Keep floats floats: 2.0 / -0.0 are stored as 2.0 / -0.0, not as the ints 2 / 0
-        $json = $this->encodeJson($record, false, JSON_PRESERVE_ZERO_FRACTION);
+        $json = $this->encodeJson($record, JSON_PRESERVE_ZERO_FRACTION);
         if ($json === false) {
             throw new \InvalidArgumentException('noneDB: record cannot be encoded as JSON (invalid UTF-8, NAN/INF or unsupported value): ' . json_last_error_msg());
         }
@@ -167,11 +164,11 @@ final class FileIO
      * Readers see either the old or the new content, never a partial file.
      * @param string|iterable $content The bytes, or a sequence of chunks (a large derived file written as it is
      *                                 made); a chunk that can't be made throws, and the temp file is removed
-     * @param string|bool $mode What the file is (docs/DURABILITY.md §3):
-     *   'derived' (false): checkpoints and indexes, rebuilt from the data if lost: never synced
+     * @param string $mode What the file is (docs/DURABILITY.md §3):
+     *   'derived': checkpoints and indexes, rebuilt from the data if lost: never synced
      *   'durable': records of the database (FORMAT, CURRENT, metadata, shards.json, indexes.json): synced in
      *              durable mode: temp file, rename (the commit point), directory
-     *   'replace' (true): a data file replaced (compaction, the switch to shards): synced in both modes; a failed
+     *   'replace': a data file replaced (compaction, the switch to shards): synced in both modes; a failed
      *              directory sync after the rename only counts in durable mode
      * @return bool False when the file could not be written (nothing changed)
      * @throws \RuntimeException DURABILITY_FAILED (a sync before the rename failed, nothing changed),
@@ -180,7 +177,6 @@ final class FileIO
     public function writeFileAtomic($path, $content, $mode = 'derived', $note = true)
     {
         $started = microtime(true);
-        $mode = $mode === true ? 'replace' : ($mode === false ? 'derived' : $mode);
         if ($mode === 'replace') {
             $this->scope->refuseUncommittedFile($path, 'replacement');
         }
@@ -516,19 +512,16 @@ final class FileIO
     }
 
     /**
-     * Encode and write a JSON file atomically. Nothing is touched when encoding fails.
+     * Encode and write a JSON record of the database ('durable', docs/DURABILITY.md §3) atomically. Nothing is
+     * touched when encoding fails.
      *
      * @param string $path File path
      * @param mixed $data Data to write (will be JSON encoded)
-     * @param bool $prettyPrint Use JSON_PRETTY_PRINT
      * @return bool Success
      */
-    public function atomicWrite($path, $data, $prettyPrint = false, $mode = 'derived')
+    public function atomicWrite($path, $data)
     {
-        $json = $this->encodeJson($data, $prettyPrint);
-        if ($json === false) {
-            return false;
-        }
-        return $this->writeFileAtomic($path, $json, $mode);
+        $json = $this->encodeJson($data);
+        return $json !== false && $this->writeFileAtomic($path, $json, 'durable');
     }
 }

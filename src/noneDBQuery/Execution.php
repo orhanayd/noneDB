@@ -46,8 +46,6 @@ trait noneDBQuery_Execution
                 case 'withinPolygon':
                     $rows = $this->db->withinPolygon($this->dbname, $filter['field'], $filter['polygon']);
                     break;
-                default:
-                    $rows = [];
             }
             $keyed = [];
             foreach ($rows as $row) {
@@ -95,7 +93,7 @@ trait noneDBQuery_Execution
         }
         $and = $node === null ? [] : [$node];
         foreach ($this->whereInFilters as $filter) {
-            $and[] = \noneDB\Internal\Query\Planner::inPlan($filter['field'], $filter['raw'] ?? []);
+            $and[] = \noneDB\Internal\Query\Planner::inPlan($filter['field'], $filter['raw']);
         }
         foreach ($this->betweenFilters as $between) {
             $and[] = ['range', $between['field'], '$gte', $between['min']];
@@ -469,10 +467,9 @@ trait noneDBQuery_Execution
     {
         $groups = [];
         // Exact identity (as distinct()): json_encode() followed serialize_precision and split -0.0 from 0.0
-        $valueKey = $this->kernel()->values->valueKeyFunction();
         foreach ($records as $record) {
             $value = \noneDB\Internal\Query\Values::fieldValue($record, $this->groupByField);
-            $groupKey = $valueKey($value);
+            $groupKey = \noneDB\Internal\Query\Values::valueKey($value);
             if (!isset($groups[$groupKey])) {
                 $groups[$groupKey] = ['_group' => $value, '_items' => [], '_count' => 0];
             }
@@ -508,14 +505,13 @@ trait noneDBQuery_Execution
         // array_multisort with the same comparison as <=>. The original position is the last column,
         // so records that compare equal keep their order (a stable sort on every PHP version).
         $records = array_values($records);
-        $sortKey = $this->kernel()->values->sortKeyFunction();
         $columns = [];
         foreach ($this->sortKeys as $sk) {
             $kinds = [];
             $values = [];
             $field = $sk['field'];
             foreach ($records as $record) {
-                [$kinds[], $values[]] = $sortKey(is_array($record) ? ($record[$field] ?? \noneDB\Internal\Query\Values::fieldValue($record, $field)) : null);
+                [$kinds[], $values[]] = \noneDB\Internal\Query\Values::sortKey($record[$field] ?? \noneDB\Internal\Query\Values::fieldValue($record, $field));
             }
             $order = $sk['order'] === 'desc' ? SORT_DESC : SORT_ASC;
             array_push($columns, $kinds, $order, SORT_REGULAR, $values, $order, SORT_REGULAR);
@@ -796,16 +792,6 @@ trait noneDBQuery_Execution
             }
         }
         return $keys;
-    }
-
-    /**
-     * Run a write under the database's exclusive lock, so selecting and writing are one atomic step
-     * ($op: the operation, for getDurability())
-     */
-    private function withWriteLock(callable $fn, string $op)
-    {
-        $dbname = $this->kernel()->layout->normalizeDbName($this->dbname);
-        return $this->kernel()->locks->withLock($dbname, true, $fn, $op);
     }
 
     /**

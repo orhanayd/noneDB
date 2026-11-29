@@ -4,7 +4,7 @@
 
 namespace noneDB\Internal\Index;
 
-use function array_pop, array_values, count, crc32, intdiv, is_array, is_int, is_string, json_decode,
+use function array_pop, array_values, count, crc32, intdiv, is_array, is_int, json_decode,
 json_encode, ord, pack, strcmp, strcspn, strlen, strpos, strrpos, substr, unpack;
 
 use const JSON_UNESCAPED_LINE_TERMINATORS, JSON_UNESCAPED_SLASHES, JSON_UNESCAPED_UNICODE;
@@ -29,14 +29,8 @@ final class PagedFile
             $starts[] = strlen($data);
             $data .= $entry;
         }
-        $data .= (empty($starts) ? '' : pack('V*', ...$starts)) . pack('v', count($starts));
+        $data .= pack('V*', ...$starts) . pack('v', count($starts));
         return $data . pack('V', crc32($data));
-    }
-
-    /** True when $entry still fits a directory page of $count entries and $bytes bytes (table and crc included) */
-    private static function fits(int $bytes, int $count, string $entry): bool
-    {
-        return $bytes + strlen($entry) + 4 * ($count + 1) + 2 + 4 <= self::PAGE;
     }
 
     /**
@@ -106,8 +100,9 @@ final class PagedFile
             $first = '';
             foreach ($level as [$id, $offset, $length]) {
                 $entry = pack('V', strlen($id)) . $id . pack('V2', $offset, $length);
-                // At least two entries per directory page (long ids): each level has fewer pages
-                if (count($current) >= 2 && !self::fits($bytes, count($current), $entry)) {
+                // At least two entries per directory page (long ids): each level has fewer pages. A page full when
+                // the entry doesn't fit it with its table (a u32 more, the u16 count) and the crc
+                if (count($current) >= 2 && $bytes + strlen($entry) + 4 * (count($current) + 1) + 6 > self::PAGE) {
                     $page = self::seal($current);
                     $next[] = [$first, strlen($body), strlen($page)];
                     $body .= $page;
@@ -137,20 +132,12 @@ final class PagedFile
     }
 
     /** A page without its crc (entries and table), or null when the crc doesn't match */
-    public static function open($bytes): ?string
+    public static function open(string $bytes): ?string
     {
-        if (!is_string($bytes) || strlen($bytes) < 6) {
+        if (strlen($bytes) < 6) {
             return null;
         }
         return crc32($bytes) === \noneDB\Internal\Storage\KeyIndex::CRC_RESIDUE ? substr($bytes, 0, -4) : null;
-    }
-
-    /** Where a page's table starts (= the bytes of its entries), or null when the count doesn't fit the page */
-    private static function tableAt(string $page): ?int
-    {
-        $len = strlen($page);
-        $at = $len - 2 - 4 * (ord($page[$len - 2]) | (ord($page[$len - 1]) << 8));
-        return $at < 0 ? null : $at;
     }
 
     /** The child of a decoded directory page that can hold $id (the last whose first id is <= $id): [offset, length]; [] when none */
@@ -171,20 +158,13 @@ final class PagedFile
         return $found < 0 ? [] : [$children[$found][1], $children[$found][2]];
     }
 
-    /** True when a page's table names exactly the starts of the entries a walk found ($starts) */
-    private static function checkedStarts(string $page, array $starts, int $table): bool
-    {
-        if (count($starts) !== intdiv(strlen($page) - 2 - $table, 4)) {
-            return false;
-        }
-        return $starts === [] || array_values(unpack('V' . count($starts), $page, $table)) === $starts;
-    }
-
     /** A directory page: [[first id, offset, length], ...]; null when its table doesn't name its entries */
     public static function directory(string $page): ?array
     {
-        $table = self::tableAt($page);
-        if ($table === null) {
+        // Where its table starts (= the bytes of its entries); none when the count doesn't fit the page
+        $len = strlen($page);
+        $table = $len - 2 - 4 * (ord($page[$len - 2]) | (ord($page[$len - 1]) << 8));
+        if ($table < 0) {
             return null;
         }
         $children = [];
@@ -198,7 +178,9 @@ final class PagedFile
             $children[] = [substr($page, $o + 4, $n), $child[1], $child[2]];
             $o += 12 + $n;
         }
-        return self::checkedStarts($page, $starts, $table) ? $children : null;
+        // The table names exactly the starts of the entries the walk found
+        return count($starts) === intdiv($len - 2 - $table, 4)
+            && ($starts === [] || array_values(unpack('V' . count($starts), $page, $table)) === $starts) ? $children : null;
     }
 
     /**
@@ -271,7 +253,7 @@ final class PagedFile
      * Every data page of a body, in order, from its directory: [[offset, length], ...]; null when a page's
      * crc or table doesn't match or the pages don't cover the data bytes
      */
-    public static function dataPages(string $body, array $pg): ?array
+    public static function dataPages(string $body, $pg): ?array
     {
         if (!self::validTree($pg)) {
             return null;

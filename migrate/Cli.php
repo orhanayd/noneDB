@@ -63,7 +63,7 @@ TXT;
         $modes = count(array_intersect_key($o, array_flip(['dry-run', 'abort', 'restore', 'cleanup'])));
         if ($modes > 1 || (isset($o['flushing']) && !in_array($o['flushing'], ['import', 'skip'], true))
             || (isset($o['shard-size']) && !preg_match('/^[1-9]\d*$/', $o['shard-size']))
-            || ($modes === 0 && (!isset($o['backup-dir']) || !isset($o['confirm-stopped'])))
+            || ($modes === 0 && !isset($o['backup-dir'], $o['confirm-stopped']))
             || ((isset($o['restore']) || isset($o['cleanup'])) && !isset($o['backup-dir']))) {
             return null;
         }
@@ -121,7 +121,6 @@ TXT;
         if (isset($o['dry-run'])) {
             return ['report' => Migration::check($dir, $source, $target, $options)];
         }
-        $real = realpath($dir);
         $backup = rtrim($o['backup-dir'], '/') . '/';
         if ($real === false || strncmp(self::absolute($backup), self::comparable($real) . '/', strlen($real) + 1) === 0) {
             throw new Stop('FAILED', '--backup-dir must be outside --dir');
@@ -148,15 +147,11 @@ TXT;
 
     private static function output(bool $json, array $result): void
     {
-        if ($json) {
-            echo json_encode($result, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE), "\n";
-            return;
-        }
-        if (isset($result['message'])) {
+        if (!$json && isset($result['message'])) {
             fwrite(STDERR, "noneDB-migrate: {$result['result']}: {$result['message']}\n");
             return;
         }
-        if (isset($result['report'])) {
+        if (!$json && isset($result['report'])) {
             $report = $result['report'];
             echo "noneDB-migrate: {$report['dir']}\n";
             foreach ($report['databases'] as $name => $db) {

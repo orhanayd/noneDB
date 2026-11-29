@@ -59,16 +59,12 @@ final class Files
         if ($fp === false) {
             throw new Stop('FAILED', "cannot create $tmp");
         }
-        try {
-            if (fwrite($fp, $bytes) !== strlen($bytes) || !fflush($fp) || !self::syncHandle($fp)) {
-                throw new Stop('FAILED', "cannot write $tmp");
-            }
-        } catch (Stop $e) {
-            fclose($fp);
-            @unlink($tmp);
-            throw $e;
-        }
+        $ok = fwrite($fp, $bytes) === strlen($bytes) && fflush($fp) && @fsync($fp);
         fclose($fp);
+        if (!$ok) {
+            @unlink($tmp);
+            throw new Stop('FAILED', "cannot write $tmp");
+        }
         @chmod($tmp, $mode);
         if (!@rename($tmp, $path)) {
             @unlink($tmp);
@@ -96,27 +92,19 @@ final class Files
 
 
 
-    public static function writeNew(string $path, string $bytes, int $mode = self::FILE_MODE): void
+    public static function writeNew(string $path, string $bytes): void
     {
         $fp = @fopen($path, 'xb');
         if ($fp !== false) {
-            @chmod($path, $mode);
+            @chmod($path, self::FILE_MODE);
         }
-        if ($fp === false || fwrite($fp, $bytes) !== strlen($bytes) || !fflush($fp) || !self::syncHandle($fp)) {
+        if ($fp === false || fwrite($fp, $bytes) !== strlen($bytes) || !fflush($fp) || !@fsync($fp)) {
             if ($fp !== false) {
                 fclose($fp);
             }
             throw new Stop('FAILED', "cannot write $path");
         }
         fclose($fp);
-    }
-
-
-
-
-    public static function syncHandle($fp): bool
-    {
-        return @fsync($fp);
     }
 
 
@@ -160,14 +148,32 @@ final class Files
 
 
 
-    public static function openLock(string $path)
+
+
+    public static function lockAll(array $paths, bool $dirName): array
     {
-        $created = !is_file($path);
-        $fp = @fopen($path, 'c+b');
-        if ($fp !== false && $created) {
-            @chmod($path, self::FILE_MODE);
+        $locks = [];
+        foreach ($paths as $path) {
+            $created = !is_file($path);
+            $fp = @fopen($path, 'c+b');
+            if ($fp !== false && $created) {
+                @chmod($path, self::FILE_MODE);
+            }
+            $busy = $fp !== false && !flock($fp, LOCK_EX | LOCK_NB);
+            if ($fp === false || $busy) {
+                if ($fp !== false) {
+                    fclose($fp);
+                }
+                foreach ($locks as $held) {
+                    flock($held, LOCK_UN);
+                    fclose($held);
+                }
+                throw $busy ? new Stop('MAINTENANCE_BUSY', ($dirName ? basename(dirname($path)) . '/' : '') . basename($path) . ' is locked by another process; nothing was changed')
+                    : new Stop('FAILED', "cannot open $path (permissions of the directory?); nothing was changed");
+            }
+            $locks[$path] = $fp;
         }
-        return $fp;
+        return $locks;
     }
 
 
@@ -200,10 +206,10 @@ final class Files
     }
 
 
-    public static function head(string $path, int $length): string
+    public static function head(string $path): string
     {
         $fp = self::lockedHandle($path);
-        return (string)($fp === null ? @file_get_contents($path, false, null, 0, $length) : fread($fp, $length));
+        return (string)($fp === null ? @file_get_contents($path, false, null, 0, 128) : fread($fp, 128));
     }
 
 
@@ -225,14 +231,10 @@ final class Files
         $ok = true;
         while ($ok && !feof($in)) {
             $chunk = fread($in, 1048576);
-            if ($chunk === false) {
-                $ok = false;
-                break;
-            }
-            hash_update($hash, $chunk);
-            $ok = fwrite($out, $chunk) === strlen($chunk);
+            $ok = $chunk !== false && fwrite($out, $chunk) === strlen($chunk);
+            hash_update($hash, (string)$chunk);
         }
-        $ok = $ok && fflush($out) && self::syncHandle($out);
+        $ok = $ok && fflush($out) && @fsync($out);
         if ($held === null) {
             fclose($in);
         }
@@ -292,20 +294,17 @@ final class Discovery
 
 
 
-
     public static function scan(string $dir, string $key): array
     {
-        $out = ['databases' => [], 'leftovers' => [], 'keyFiles' => [], 'sharedFiles' => [], 'otherKeys' => [], 'foreign' => [], 'store' => []];
+        $out = ['databases' => [], 'leftovers' => [], 'keyFiles' => [], 'sharedFiles' => [], 'otherKeys' => [], 'foreign' => []];
         $named = [];
         $hashOnly = [];
         $fingerprint = substr(hash_hmac('sha256', 'nonedb-key-fingerprint-v1', $key), 0, 16);
         foreach (scandir($dir) ?: [] as $entry) {
-            if ($entry === '.' || $entry === '..') {
+            if ($entry === '.' || $entry === '..' || preg_match(self::STORE_ENTRY, $entry)) {
                 continue;
             }
-            if (preg_match(self::STORE_ENTRY, $entry)) {
-                $out['store'][] = $entry;
-            } elseif (preg_match('/^([0-9a-f]{20})-([^_.]*)(?:_s\d+)?\.nonedb/', $entry, $m)) {
+            if (preg_match('/^([0-9a-f]{20})-([^_.]*)(?:_s\d+)?\.nonedb/', $entry, $m)) {
                 $named[$m[2]][$m[1]][] = $entry;
             } elseif (preg_match('/^([0-9a-f]{20})(?:_s\d+)?\.nonedb\./', $entry, $m)) {
                 $hashOnly[$m[1]][] = $entry;
@@ -347,7 +346,7 @@ final class Discovery
         }
         ksort($out['databases'], SORT_STRING);
         ksort($out['leftovers'], SORT_STRING);
-        foreach (['keyFiles', 'sharedFiles', 'otherKeys', 'foreign', 'store'] as $list) {
+        foreach (['keyFiles', 'sharedFiles', 'otherKeys', 'foreign'] as $list) {
             sort($out[$list]);
         }
         return $out;
@@ -418,8 +417,6 @@ final class Source
 
     private $base;
 
-    private $hash;
-
     private $options;
 
     private $epoch = false;
@@ -451,9 +448,8 @@ final class Source
         $source->dir = rtrim($dir, '/') . '/';
         $source->name = $name;
         $source->files = $files;
-        $source->hash = Discovery::hashOf($name, $key);
-        $source->base = $source->hash . '-' . $name;
-        $source->options = $options + ['rebuildFromData' => false, 'flushing' => null, 'shardSize' => 10000];
+        $source->base = Discovery::hashOf($name, $key) . '-' . $name;
+        $source->options = $options;
         try {
             $source->readAll();
         } catch (Stop $e) {
@@ -471,7 +467,7 @@ final class Source
         $lock = $this->path('.nonedb.lock');
         if (is_file($lock)) {
             $this->locked = true;
-            $this->epoch = preg_match('/^\d+:[0-9a-f]{8}(?: |$)/', \noneDB\Migrate\Files::head($lock, 128)) === 1;
+            $this->epoch = preg_match('/^\d+:[0-9a-f]{8}(?: |$)/', \noneDB\Migrate\Files::head($lock)) === 1;
         }
         if (is_file($this->path('.nonedb.meta'))) {
             $this->readSharded();
@@ -482,7 +478,7 @@ final class Source
             throw new Stop('AMBIGUOUS_SOURCE', 'shard files without a meta: an interrupted drop or a lost meta');
         } else {
             $this->shardSize = (int)$this->options['shardSize'];
-            $this->segments['main'] = ['kind' => 'EMPTY', 'path' => null, 'jidx' => null, 'slots' => 0, 'count' => 0];
+            $this->segments['main'] = ['kind' => 'EMPTY', 'count' => 0];
         }
         foreach ($this->segments as $id => $segment) {
             $this->kinds[$id] = $segment['kind'];
@@ -555,7 +551,7 @@ final class Source
     {
         $base = $id === 'main' ? 0 : $id * $this->shardSize;
         if (!is_file($path) || filesize($path) === 0) {
-            $segment = ['kind' => 'EMPTY', 'path' => null, 'live' => [], 'slots' => 0];
+            $segment = ['kind' => 'EMPTY', 'live' => [], 'slots' => 0];
             $index = is_file($jidxPath) ? json_decode((string)file_get_contents($jidxPath), true) : null;
             if (is_array($index) && is_int($index['n'] ?? null)) {
                 $segment['slots'] = $index['n'];
@@ -662,7 +658,7 @@ final class Source
         }
         ksort($records);
         $this->raiseNextKey($base + $slots);
-        return ['kind' => 'W', 'path' => null, 'records' => $records, 'slots' => $slots];
+        return ['kind' => 'W', 'records' => $records, 'slots' => $slots];
     }
 
 
@@ -676,7 +672,7 @@ final class Source
         $end = $size;
         if ($kind === 'J32') {
             $s = $index['s'];
-            if (!is_int($s) || $s < 0 || $s > $size || ($s > 0 && $this->byteAt($fp, $s - 1) !== "\n")) {
+            if (!is_int($s) || $s < 0 || $s > $size || ($s > 0 && stream_get_contents($fp, 1, $s - 1) !== "\n")) {
                 fclose($fp);
                 throw new Stop('AMBIGUOUS_SOURCE', basename($path) . ': its key index covers bytes the data file does not have'
                     . ' (--rebuild-from-data replays the data file)');
@@ -694,31 +690,28 @@ final class Source
                 $this->noteNotCarried('a key index entry of length 0', 1);
                 continue;
             }
-            if ($this->quiet) {
-                $live[$k] = $where;
-                continue;
-            }
-            fseek($fp, $where[0]);
-            $line = (string)fread($fp, $where[1]);
-            $record = strlen($line) === $where[1] && $where[0] + $where[1] <= $end ? json_decode($line, true) : null;
-            if (!is_array($record) || ($record['key'] ?? null) !== $k) {
-                fclose($fp);
-                throw new Stop('AMBIGUOUS_SOURCE', basename($path) . ": the key index points key $k at bytes that are not its record"
-                    . ' (--rebuild-from-data replays the data file)');
+            if (!$this->quiet) {
+                fseek($fp, $where[0]);
+                $line = (string)fread($fp, $where[1]);
+                $record = strlen($line) === $where[1] && $where[0] + $where[1] <= $end ? json_decode($line, true) : null;
+                if (!is_array($record) || ($record['key'] ?? null) !== $k) {
+                    fclose($fp);
+                    throw new Stop('AMBIGUOUS_SOURCE', basename($path) . ": the key index points key $k at bytes that are not its record"
+                        . ' (--rebuild-from-data replays the data file)');
+                }
             }
             $live[$k] = $where;
         }
         fclose($fp);
         ksort($live);
-        if ($this->quiet) {
-            return ['path' => $path, 'live' => $live, 'slots' => 0];
+        if (!$this->quiet) {
+            $scan = $this->scanLines($path, $kind === 'J32' ? $end : null);
+            $this->noteNotCarried('lines that are not live (deleted or superseded records, tombstones)', $scan['before'] - count($live));
+            if ($scan['after'] > 0) {
+                $this->noteNotCarried('complete lines after the key index (3.2 never showed them)', $scan['after']);
+            }
         }
-        $scan = $this->scanLines($path, $kind === 'J32' ? $end : null);
-        $this->noteNotCarried('lines that are not live (deleted or superseded records, tombstones)', $scan['before'] - count($live));
-        if ($scan['after'] > 0) {
-            $this->noteNotCarried('complete lines after the key index (3.2 never showed them)', $scan['after']);
-        }
-        return ['path' => $path, 'live' => $live, 'slots' => 0];
+        return ['live' => $live, 'slots' => 0];
     }
 
 
@@ -762,7 +755,7 @@ final class Source
         }
         fclose($fp);
         ksort($live);
-        return ['path' => $path, 'live' => $live, 'slots' => $slots];
+        return ['live' => $live, 'slots' => $slots];
     }
 
 
@@ -821,12 +814,6 @@ final class Source
         return $counts;
     }
 
-    private function byteAt($fp, int $offset): string
-    {
-        fseek($fp, $offset);
-        return (string)fread($fp, 1);
-    }
-
 
 
     private function readBuffers(): void
@@ -842,13 +829,12 @@ final class Source
             if ($records === []) {
                 continue;
             }
-            $shard = ($m[1] ?? '') === '' ? null : (int)$m[1];
             if (($m[2] ?? '') === '') {
-                $current[$shard ?? 'main'] = $records;
+                $current[($m[1] ?? '') === '' ? 'main' : (int)$m[1]] = $records;
             } elseif (($m[3] ?? '') === '') {
                 $plain[] = [$file, $records];
             } else {
-                $flushingK[(int)$m[3]] = [$file, $records];
+                $flushingK[(int)$m[3]] = $records;
             }
         }
 
@@ -866,7 +852,7 @@ final class Source
         }
 
         ksort($flushingK);
-        foreach ($flushingK as $k => [$file, $records]) {
+        foreach ($flushingK as $k => $records) {
             foreach ($records as $record) {
                 if (!$this->isLive($k)) {
                     $this->addBuffered($k, $record);
@@ -923,7 +909,6 @@ final class Source
 
     private function addBuffered(int $key, array $record): void
     {
-        unset($record['key']);
         $id = $this->layout === 'single' ? 'main' : intdiv($key, $this->shardSize);
         $this->bufferedRecords[$id][$key] = $record;
         $this->buffered++;
@@ -953,8 +938,8 @@ final class Source
         } else {
             foreach ($this->files as $file) {
                 if (preg_match('/\.nonedb\.(fidx|gfidx|fx|gfx)\./', $file)) {
-                    $field = $this->headerField($this->dir . $file);
-                    if ($field !== null && !in_array($field, $this->fields, true)) {
+                    $field = $this->header($this->dir . $file)['field'] ?? null;
+                    if (is_string($field) && !in_array($field, $this->fields, true)) {
                         $this->fields[] = $field;
                     }
                 } elseif (preg_match('/\.nonedb\.(sidx|gsidx|rx|grx)\./', $file)) {
@@ -968,12 +953,6 @@ final class Source
         }
         sort($this->fields, SORT_STRING);
         ksort($this->spatial, SORT_STRING);
-    }
-
-    private function headerField(string $path): ?string
-    {
-        $header = $this->header($path);
-        return is_string($header['field'] ?? null) ? $header['field'] : null;
     }
 
 
@@ -1030,16 +1009,9 @@ final class Source
 
     public function segmentIds(): array
     {
-        $ids = [];
-        foreach ($this->segments as $id => $segment) {
-            if ($segment['count'] > 0) {
-                $ids[$id] = true;
-            }
-        }
-        foreach ($this->bufferedRecords as $id => $records) {
-            $ids[$id] = true;
-        }
-        $ids = array_keys($ids);
+        $ids = array_keys(array_filter($this->segments, function ($segment) {
+            return $segment['count'] > 0;
+        }) + $this->bufferedRecords);
         sort($ids);
         return $ids;
     }
@@ -1147,7 +1119,7 @@ final class Writer
                 $tombstones = 1;
             }
             self::put($fp, $chunk, $path);
-            if (!fflush($fp) || !Files::syncHandle($fp)) {
+            if (!fflush($fp) || !@fsync($fp)) {
                 fclose($fp);
                 throw new Stop('FAILED', "cannot sync $path");
             }
@@ -1164,7 +1136,7 @@ final class Writer
             }
             Files::writeNew(substr($path, 0, -strlen('.jsonl')) . '.kix', KeyIndex::encodeFile($header, $body));
             if ($sharded) {
-                $shards[] = ['id' => $id, 'count' => count($index['p']), 'deleted' => 0];
+                $shards[] = ['id' => $id, 'count' => $live, 'deleted' => 0];
             }
         }
         Files::syncDir($generation . 'segments');
@@ -1260,7 +1232,7 @@ final class Verifier
         if ($db->count($name) !== $source->count) {
             throw new Stop('FAILED', "$name: count() is " . $db->count($name) . ", {$source->count} records were migrated");
         }
-        $next = ($db->getShardInfo($name) ?: [])['nextKey'] ?? null;
+        $next = $db->getShardInfo($name)['nextKey'] ?? null;
         if ($next !== $source->nextKey) {
             throw new Stop('FAILED', "$name: the next key is " . var_export($next, true) . ", expected {$source->nextKey}");
         }
@@ -1483,7 +1455,7 @@ final class Migration
         $this->dir = rtrim($dir, '/') . '/';
         $this->sourceKey = $sourceKey;
         $this->targetKey = $targetKey;
-        $this->options = $options + ['db' => null, 'rebuildFromData' => false, 'flushing' => null, 'shardSize' => 10000, 'verify' => false];
+        $this->options = $options;
     }
 
 
@@ -1614,10 +1586,7 @@ final class Migration
             }
         }
 
-        $files = [];
-        foreach ($targets as $name => $source) {
-            $files[$name] = $source->files;
-        }
+        $files = array_column($targets, 'files', 'name');
         $report['completesKey'] = count($targets) === count($scan['databases']) && $report['result'] === 'READY';
         if ($report['completesKey']) {
             $own = array_merge($scan['keyFiles'], ...array_values($scan['leftovers']));
@@ -1634,8 +1603,7 @@ final class Migration
                 $report['bytes'] += filesize($this->dir . $file);
             }
         }
-        $store = $this->readStore();
-        $report['store'] = $store === null ? 'none' : 'valid';
+        $report['store'] = $this->readStore() === null ? 'none' : 'valid';
         return ['report' => $report, 'targets' => $targets, 'files' => $files];
     }
 
@@ -1691,11 +1659,10 @@ final class Migration
             $this->verifyFingerprints($journal);
             if ($state === 'DISCOVERED') {
                 $journal = $this->backup($journal);
-                $state = 'BACKED_UP';
             } elseif ($state !== 'PUBLISHING') {
                 Backup::verify($journal['backup']);
             }
-            if ($state === 'BACKED_UP' || $state === 'STAGING' || $state === 'VERIFIED') {
+            if ($state !== 'PUBLISHING') {
                 $journal = $this->stage($journal);
             }
             $journal = $this->publish($journal);
@@ -1707,7 +1674,9 @@ final class Migration
     private function backup(array $journal): array
     {
         $store = $this->readStore();
-        Backup::create(rtrim($this->dir, '/'), $journal['backup'], self::names($journal['files']), ['run' => $journal['id'],
+        $names = array_keys(self::prints($journal['files']));
+        sort($names);
+        Backup::create(rtrim($this->dir, '/'), $journal['backup'], $names, ['run' => $journal['id'],
             'dir' => realpath($this->dir), 'created' => time(), 'sourceKeyCheck' => $journal['sourceKeyCheck'],
             'databases' => $journal['targets'], 'store' => $store]);
         $journal['state'] = 'BACKED_UP';
@@ -1830,6 +1799,7 @@ final class Migration
         }
         $retained = $this->dir . '.nonedb-retained/' . $journal['id'];
         Files::makeDir($retained . '/files');
+        $entries = [];
         foreach (self::prints($journal['files']) as $file => $fingerprint) {
             if (is_file($this->dir . $file)) {
                 $this->unlock($this->dir . $file);
@@ -1839,13 +1809,10 @@ final class Migration
             } elseif (!is_file("$retained/files/$file")) {
                 throw new Stop('FAILED', "$file is neither in the directory nor retained: the run's state contradicts its files");
             }
+            $entries[] = ['name' => $file, 'size' => $fingerprint[0], 'sha256' => $fingerprint[3]];
         }
         Files::syncDir("$retained/files");
         Files::syncDir(rtrim($this->dir, '/'));
-        $entries = [];
-        foreach (self::prints($journal['files']) as $file => $fingerprint) {
-            $entries[] = ['name' => $file, 'size' => $fingerprint[0], 'sha256' => $fingerprint[3]];
-        }
         Files::writeAtomic("$retained/manifest.json", StoreRecord::sealRecord(['magic' => 'NONEDB4', 'kind' => 'migration-retained',
             'run' => $journal['id'], 'backup' => $journal['backup'], 'files' => $entries]));
         foreach ($journal['published'] as $locator) {
@@ -1855,7 +1822,7 @@ final class Migration
         }
         Files::removeTree($this->staging());
 
-        Journal::close(rtrim($this->dir, '/'), $journal['backup'] . '/journal.done.json');
+        Journal::close($this->dir, $journal['backup'] . '/journal.done.json');
         return $journal;
     }
 
@@ -1932,22 +1899,8 @@ final class Migration
                 $paths[] = $path;
             }
         }
-        foreach ($paths as $path) {
-            $fp = Files::openLock($path);
-            $busy = $fp !== false && !flock($fp, LOCK_EX | LOCK_NB);
-            if ($fp === false || $busy) {
-                if ($fp !== false) {
-                    fclose($fp);
-                }
-                foreach ($this->locks as $held) {
-                    flock($held, LOCK_UN);
-                    fclose($held);
-                }
-                $this->locks = [];
-                throw $busy ? new Stop('MAINTENANCE_BUSY', basename($path) . ' is locked by another process; nothing was changed')
-                    : new Stop('FAILED', "cannot open $path (permissions of the directory?); nothing was changed");
-            }
-            $this->locks[$path] = $fp;
+        $this->locks = Files::lockAll($paths, false);
+        foreach ($this->locks as $path => $fp) {
             Files::keepLocked($path, $fp);
         }
     }
@@ -1997,13 +1950,6 @@ final class Migration
     private static function prints(array $groups): array
     {
         return array_merge(...array_values($groups));
-    }
-
-    private static function names(array $groups): array
-    {
-        $names = array_keys(self::prints($groups));
-        sort($names);
-        return $names;
     }
 
 
@@ -2066,7 +2012,7 @@ final class Migration
         $gen = preg_match('/^(\d+):/', $record, $m) ? (int)$m[1] : 1;
         $fp = @fopen($lockPath, 'c+');
         $state = str_pad(implode(' ', array_merge([$gen . ':' . bin2hex(random_bytes(4))], $flags)), 128);
-        if ($fp === false || fwrite($fp, $state) !== 128 || !fflush($fp) || !Files::syncHandle($fp)) {
+        if ($fp === false || fwrite($fp, $state) !== 128 || !fflush($fp) || !@fsync($fp)) {
             throw new Stop('FAILED', "cannot write the state record of $lockPath");
         }
         fclose($fp);
@@ -2074,7 +2020,7 @@ final class Migration
 
     private function write(array $journal): void
     {
-        Journal::write(rtrim($this->dir, '/'), $journal);
+        Journal::write($this->dir, $journal);
     }
 
 
@@ -2131,7 +2077,7 @@ final class Restore
                 throw new Stop('FAILED', "the key has a database created after the run ({$format['name']}): restoring would make it unreachable; nothing was changed");
             }
         }
-        Journal::write(rtrim($dir, '/'), ['op' => 'restore-old', 'id' => $runId, 'state' => 'RESTORING']);
+        Journal::write($dir, ['op' => 'restore-old', 'id' => $runId, 'state' => 'RESTORING']);
         Files::makeDir("$runDir/v4", 0700);
         foreach ($done['published'] as $locator) {
             if (isset($locks[$dir . $locator . '/LOCK'])) {
@@ -2162,7 +2108,7 @@ final class Restore
         if (is_dir($dir . '.nonedb-retained/' . $runId)) {
             Files::removeTree($dir . '.nonedb-retained/' . $runId);
         }
-        Journal::close(rtrim($dir, '/'), "$runDir/restore.done.json");
+        Journal::close($dir, "$runDir/restore.done.json");
         if (!is_file($dir . 'STORE') && !is_file($dir . 'STORE.2')) {
 
             foreach ($done['created'] as $file) {
@@ -2214,29 +2160,13 @@ final class Restore
 
     private static function lock(string $dir, array $published): array
     {
-        $locks = [];
         $paths = [$dir . 'STORE.LOCK'];
         foreach ($published as $locator) {
             if (is_file($dir . $locator . '/LOCK')) {
                 $paths[] = $dir . $locator . '/LOCK';
             }
         }
-        foreach ($paths as $path) {
-            $fp = Files::openLock($path);
-            $busy = $fp !== false && !flock($fp, LOCK_EX | LOCK_NB);
-            if ($fp === false || $busy) {
-                if ($fp !== false) {
-                    fclose($fp);
-                }
-                foreach ($locks as $held) {
-                    fclose($held);
-                }
-                throw $busy ? new Stop('MAINTENANCE_BUSY', basename(dirname($path)) . '/' . basename($path) . ' is locked by another process; nothing was changed')
-                    : new Stop('FAILED', "cannot open $path (permissions of the directory?); nothing was changed");
-            }
-            $locks[$path] = $fp;
-        }
-        return $locks;
+        return Files::lockAll($paths, true);
     }
 
 
@@ -2325,7 +2255,7 @@ TXT;
         $modes = count(array_intersect_key($o, array_flip(['dry-run', 'abort', 'restore', 'cleanup'])));
         if ($modes > 1 || (isset($o['flushing']) && !in_array($o['flushing'], ['import', 'skip'], true))
             || (isset($o['shard-size']) && !preg_match('/^[1-9]\d*$/', $o['shard-size']))
-            || ($modes === 0 && (!isset($o['backup-dir']) || !isset($o['confirm-stopped'])))
+            || ($modes === 0 && !isset($o['backup-dir'], $o['confirm-stopped']))
             || ((isset($o['restore']) || isset($o['cleanup'])) && !isset($o['backup-dir']))) {
             return null;
         }
@@ -2383,7 +2313,6 @@ TXT;
         if (isset($o['dry-run'])) {
             return ['report' => Migration::check($dir, $source, $target, $options)];
         }
-        $real = realpath($dir);
         $backup = rtrim($o['backup-dir'], '/') . '/';
         if ($real === false || strncmp(self::absolute($backup), self::comparable($real) . '/', strlen($real) + 1) === 0) {
             throw new Stop('FAILED', '--backup-dir must be outside --dir');
@@ -2410,15 +2339,11 @@ TXT;
 
     private static function output(bool $json, array $result): void
     {
-        if ($json) {
-            echo json_encode($result, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE), "\n";
-            return;
-        }
-        if (isset($result['message'])) {
+        if (!$json && isset($result['message'])) {
             fwrite(STDERR, "noneDB-migrate: {$result['result']}: {$result['message']}\n");
             return;
         }
-        if (isset($result['report'])) {
+        if (!$json && isset($result['report'])) {
             $report = $result['report'];
             echo "noneDB-migrate: {$report['dir']}\n";
             foreach ($report['databases'] as $name => $db) {

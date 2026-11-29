@@ -26,14 +26,15 @@ final class Snapshot
     private $checkpoints;
     private $layout;
     private $locks;
-    private $recovery;
+    private $recovery; // @test
     private $segments;
 
     public function __construct(\noneDB\Internal\Core\Kernel $k)
     {
         $this->k = $k;
         $this->rt = $k->rt;
-        unset($this->cache, $this->checkpoints, $this->layout, $this->locks, $this->recovery, $this->segments);
+        unset($this->cache, $this->checkpoints, $this->layout, $this->locks, $this->segments);
+        unset($this->recovery); // @test
     }
 
     /**
@@ -66,7 +67,7 @@ final class Snapshot
         $this->checkpoints = null;
         $this->layout = null;
         $this->locks = null;
-        $this->recovery = null;
+        $this->recovery = null; // @test
         $this->segments = null;
         $this->k = null;
         $this->rt = null;

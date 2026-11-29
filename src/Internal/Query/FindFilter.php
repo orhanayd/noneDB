@@ -16,8 +16,6 @@ final class FindFilter
 {
     /** @var \noneDB\Internal\Core\Kernel */
     private $k;
-    /** @var \noneDB\Internal\Cache\Runtime */
-    private $rt;
 
     private $cache;
     private $checkpoints;
@@ -30,7 +28,6 @@ final class FindFilter
     public function __construct(\noneDB\Internal\Core\Kernel $k)
     {
         $this->k = $k;
-        $this->rt = $k->rt;
         unset($this->cache, $this->checkpoints, $this->fieldIndex, $this->globalFieldIndex, $this->planner, $this->records, $this->segments);
     }
 
@@ -63,7 +60,6 @@ final class FindFilter
         $this->records = null;
         $this->segments = null;
         $this->k = null;
-        $this->rt = null;
     }
 
 

@@ -29,16 +29,12 @@ final class Files
         if ($fp === false) {
             throw new Stop('FAILED', "cannot create $tmp");
         }
-        try {
-            if (fwrite($fp, $bytes) !== strlen($bytes) || !fflush($fp) || !self::syncHandle($fp)) {
-                throw new Stop('FAILED', "cannot write $tmp");
-            }
-        } catch (Stop $e) {
-            fclose($fp);
-            @unlink($tmp);
-            throw $e;
-        }
+        $ok = fwrite($fp, $bytes) === strlen($bytes) && fflush($fp) && @fsync($fp);
         fclose($fp);
+        if (!$ok) {
+            @unlink($tmp);
+            throw new Stop('FAILED', "cannot write $tmp");
+        }
         @chmod($tmp, $mode);
         self::renaming($path); // @test
         if (!@rename($tmp, $path)) {
@@ -76,30 +72,22 @@ final class Files
     // @test-end
 
     /**
-     * Create a file that must not exist yet and write it (synced), for files written once; $mode set on it
+     * Create a file that must not exist yet and write it (synced), for files written once; FILE_MODE set on it
      * @throws Stop
      */
-    public static function writeNew(string $path, string $bytes, int $mode = self::FILE_MODE): void
+    public static function writeNew(string $path, string $bytes): void
     {
         $fp = @fopen($path, 'xb');
         if ($fp !== false) {
-            @chmod($path, $mode);
+            @chmod($path, self::FILE_MODE);
         }
-        if ($fp === false || fwrite($fp, $bytes) !== strlen($bytes) || !fflush($fp) || !self::syncHandle($fp)) {
+        if ($fp === false || fwrite($fp, $bytes) !== strlen($bytes) || !fflush($fp) || !@fsync($fp)) {
             if ($fp !== false) {
                 fclose($fp);
             }
             throw new Stop('FAILED', "cannot write $path");
         }
         fclose($fp);
-    }
-
-    /**
-     * fsync of a handle: true when done; plain files only
-     */
-    public static function syncHandle($fp): bool
-    {
-        return @fsync($fp);
     }
 
     /**
@@ -140,17 +128,35 @@ final class Files
     }
 
     /**
-     * Open a lock file, created if missing (with FILE_MODE)
-     * @return resource|false
+     * Lock files, each created if missing (with FILE_MODE) and locked exclusively, non-blocking; on a failure every
+     * lock taken is given back. $dirName: the message names the file with its directory
+     * @return resource[] path => handle
+     * @throws Stop MAINTENANCE_BUSY or FAILED, nothing written
      */
-    public static function openLock(string $path)
+    public static function lockAll(array $paths, bool $dirName): array
     {
-        $created = !is_file($path);
-        $fp = @fopen($path, 'c+b');
-        if ($fp !== false && $created) {
-            @chmod($path, self::FILE_MODE);
+        $locks = [];
+        foreach ($paths as $path) {
+            $created = !is_file($path);
+            $fp = @fopen($path, 'c+b');
+            if ($fp !== false && $created) {
+                @chmod($path, self::FILE_MODE);
+            }
+            $busy = $fp !== false && !flock($fp, LOCK_EX | LOCK_NB);
+            if ($fp === false || $busy) {
+                if ($fp !== false) {
+                    fclose($fp);
+                }
+                foreach ($locks as $held) {
+                    flock($held, LOCK_UN);
+                    fclose($held);
+                }
+                throw $busy ? new Stop('MAINTENANCE_BUSY', ($dirName ? basename(dirname($path)) . '/' : '') . basename($path) . ' is locked by another process; nothing was changed')
+                    : new Stop('FAILED', "cannot open $path (permissions of the directory?); nothing was changed");
+            }
+            $locks[$path] = $fp;
         }
-        return $fp;
+        return $locks;
     }
 
     /** The run has this file locked: from now on it is read through this handle */
@@ -182,11 +188,11 @@ final class Files
         return hash_final($hash);
     }
 
-    /** The first bytes of a file, '' when it can't be read */
-    public static function head(string $path, int $length): string
+    /** The first 128 bytes of a file, '' when it can't be read */
+    public static function head(string $path): string
     {
         $fp = self::lockedHandle($path);
-        return (string)($fp === null ? @file_get_contents($path, false, null, 0, $length) : fread($fp, $length));
+        return (string)($fp === null ? @file_get_contents($path, false, null, 0, 128) : fread($fp, 128));
     }
 
     /**
@@ -208,14 +214,10 @@ final class Files
         $ok = true;
         while ($ok && !feof($in)) {
             $chunk = fread($in, 1048576);
-            if ($chunk === false) {
-                $ok = false;
-                break;
-            }
-            hash_update($hash, $chunk);
-            $ok = fwrite($out, $chunk) === strlen($chunk);
+            $ok = $chunk !== false && fwrite($out, $chunk) === strlen($chunk);
+            hash_update($hash, (string)$chunk);
         }
-        $ok = $ok && fflush($out) && self::syncHandle($out);
+        $ok = $ok && fflush($out) && @fsync($out);
         if ($held === null) {
             fclose($in);
         }

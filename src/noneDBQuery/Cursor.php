@@ -35,7 +35,7 @@ trait noneDBQuery_Cursor
             return;
         }
         $top = $kernel->locks->withReadLock($dbname, function () use ($kernel, $dbname) {
-            $info = $kernel->segments->dbExists($dbname) ? $kernel->shardInfo->getShardInfoUnlocked($dbname) : false;
+            $info = $kernel->shardInfo->getShardInfoUnlocked($dbname);
             return $info === false ? -1 : $info['nextKey'] - 1;
         });
         // Windows of keys: each one costs its width, so the whole cursor costs the keys once

@@ -73,7 +73,7 @@ final class Writer
                 $tombstones = 1;
             }
             self::put($fp, $chunk, $path);
-            if (!fflush($fp) || !Files::syncHandle($fp)) {
+            if (!fflush($fp) || !@fsync($fp)) {
                 fclose($fp);
                 throw new Stop('FAILED', "cannot sync $path");
             }
@@ -90,7 +90,7 @@ final class Writer
             }
             Files::writeNew(substr($path, 0, -strlen('.jsonl')) . '.kix', KeyIndex::encodeFile($header, $body));
             if ($sharded) {
-                $shards[] = ['id' => $id, 'count' => count($index['p']), 'deleted' => 0];
+                $shards[] = ['id' => $id, 'count' => $live, 'deleted' => 0];
             }
         }
         Files::syncDir($generation . 'segments');

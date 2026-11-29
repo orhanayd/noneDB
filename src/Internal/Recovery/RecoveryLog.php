@@ -144,7 +144,7 @@ final class RecoveryLog
     public function getRecoveryLog($dbname, $limit = 100)
     {
         $dbname = $this->layout->normalizeDbName($dbname);
-        $read = function () use ($dbname, $limit) {
+        return $this->locks->withLock($dbname, false, function () use ($dbname, $limit) {
             // What readers of this process found and no write session logged yet: "persisted" => false
             $pending = [];
             foreach ($this->pendingRecoveryEvents[$this->locks->getLockPath($dbname)] ?? [] as $event) {
@@ -152,7 +152,6 @@ final class RecoveryLog
             }
             $limit = max(0, (int)$limit);
             return $limit === 0 ? [] : array_slice(array_merge($this->getRecoveryLogEntries($dbname), $pending), -$limit);
-        };
-        return $this->locks->withLock($dbname, false, $read);
+        });
     }
 }

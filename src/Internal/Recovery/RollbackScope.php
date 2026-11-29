@@ -26,7 +26,7 @@ final class RollbackScope
     private $checkpoints;
     private $io;
     private $locks;
-    private $recovery;
+    private $recovery; // @test
     private $recoveryLog;
     private $segments;
     private $shardMeta;
@@ -37,7 +37,8 @@ final class RollbackScope
     {
         $this->k = $k;
         $this->rt = $k->rt;
-        unset($this->cache, $this->checkpoints, $this->io, $this->locks, $this->recovery, $this->recoveryLog, $this->segments, $this->shardMeta, $this->sync, $this->txnJournal);
+        unset($this->cache, $this->checkpoints, $this->io, $this->locks, $this->recoveryLog, $this->segments, $this->shardMeta, $this->sync, $this->txnJournal);
+        unset($this->recovery); // @test
     }
 
     /**
@@ -72,7 +73,7 @@ final class RollbackScope
         $this->checkpoints = null;
         $this->io = null;
         $this->locks = null;
-        $this->recovery = null;
+        $this->recovery = null; // @test
         $this->recoveryLog = null;
         $this->segments = null;
         $this->shardMeta = null;
@@ -525,14 +526,14 @@ final class RollbackScope
 
     /**
      * Work after the write's commit, always (unlike runIndependent(), which runs it in place while the scope has
-     * no appends), once per $job, after the jobs runIndependent() deferred: the purge of expired records. Its
+     * no appends), once, after the jobs runIndependent() deferred: the purge of expired records. Its
      * failure is logged and fails nothing the write did. Caller holds the exclusive lock, inside a write.
      */
-    public function deferAfterCommit($dbname, $job, callable $work)
+    public function deferAfterCommit($dbname, callable $work)
     {
         $path = $this->locks->getLockPath($dbname);
-        if (isset($this->lockRegistry[$path]['scope']) && !isset($this->lockRegistry[$path]['scope']['after'][$job])) {
-            $this->lockRegistry[$path]['scope']['after'][$job] = $work;
+        if (isset($this->lockRegistry[$path]['scope']) && !isset($this->lockRegistry[$path]['scope']['after']['ttl'])) {
+            $this->lockRegistry[$path]['scope']['after']['ttl'] = $work;
         }
     }
 

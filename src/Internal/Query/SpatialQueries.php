@@ -17,8 +17,6 @@ final class SpatialQueries
 {
     /** @var \noneDB\Internal\Core\Kernel */
     private $k;
-    /** @var \noneDB\Internal\Cache\Runtime */
-    private $rt;
 
     private $indexedCandidates;
     private $spatialIndexEnabled;
@@ -36,7 +34,6 @@ final class SpatialQueries
     public function __construct(\noneDB\Internal\Core\Kernel $k)
     {
         $this->k = $k;
-        $this->rt = $k->rt;
         unset($this->cache, $this->fieldIndex, $this->geoJson, $this->geometry, $this->layout, $this->locks, $this->queryMethods, $this->records, $this->rtree, $this->segments);
     }
 
@@ -75,7 +72,6 @@ final class SpatialQueries
         $this->rtree = null;
         $this->segments = null;
         $this->k = null;
-        $this->rt = null;
     }
 
     // ==========================================
@@ -108,7 +104,7 @@ final class SpatialQueries
                 $keys = null; // null: every record of the segment
                 // Shard skip: only with an entry that fits the shard, misses the boxes, and no newer geometry of
                 // the shard in them. A missing entry (or global file) means unknown: searched.
-                if ($indexed && $global !== null && $this->rtree->globalSpatialSkips($dbname, $field, $segment, $global, $boxes)) {
+                if ($global !== null && $this->rtree->globalSpatialSkips($dbname, $field, $segment, $global, $boxes)) {
                     continue;
                 }
                 if ($indexed) {
@@ -404,45 +400,40 @@ final class SpatialQueries
     {
         $dbname = $this->layout->normalizeDbName($dbname);
         return $this->locks->withReadLock($dbname, function () use ($dbname, $field, $minLon, $minLat, $maxLon, $maxLat) {
-            return $this->withinBBoxUnlocked($dbname, $field, $minLon, $minLat, $maxLon, $maxLat);
-        });
-    }
-
-    private function withinBBoxUnlocked(string $dbname, string $field, float $minLon, float $minLat, float $maxLon, float $maxLat): array
-    {
-        if (is_nan($minLon) || is_nan($minLat) || is_nan($maxLon) || is_nan($maxLat)) {
-            return [];
-        }
-        // Infinite edges reach the edge of the map
-        $minLon = max(-180.0, min(180.0, $minLon));
-        $maxLon = max(-180.0, min(180.0, $maxLon));
-        $minLat = max(-90.0, min(90.0, $minLat));
-        $maxLat = max(-90.0, min(90.0, $maxLat));
-        if ($minLat > $maxLat) {
-            [$minLat, $maxLat] = [$maxLat, $minLat];
-        }
-        $boxes = $minLon <= $maxLon
-            ? [[$minLon, $minLat, $maxLon, $maxLat]]
-            : [[$minLon, $minLat, 180.0, $maxLat], [-180.0, $minLat, $maxLon, $maxLat]];
-
-        $results = [];
-        foreach ($this->spatialCandidates($dbname, $field, $boxes) as $record) {
-            $geometry = $record[$field] ?? null;
-            if (!isset($this->indexedCandidates[$record['key']]) && (!is_array($geometry) || !$this->geoJson->validateGeoJSON($geometry)['valid'])) {
-                continue; // a candidate of an R-tree has a valid geometry: checked when it was indexed
+            if (is_nan($minLon) || is_nan($minLat) || is_nan($maxLon) || is_nan($maxLat)) {
+                return [];
             }
-            $recordMBR = $this->geometry->calculateMBR($geometry);
-            if ($recordMBR === null) {
-                continue;
+            // Infinite edges reach the edge of the map
+            $minLon = max(-180.0, min(180.0, $minLon));
+            $maxLon = max(-180.0, min(180.0, $maxLon));
+            $minLat = max(-90.0, min(90.0, $minLat));
+            $maxLat = max(-90.0, min(90.0, $maxLat));
+            if ($minLat > $maxLat) {
+                [$minLat, $maxLat] = [$maxLat, $minLat];
             }
-            foreach ($boxes as $box) {
-                if ($this->geometry->mbrOverlaps($recordMBR, $box)) {
-                    $results[] = $record;
-                    break;
+            $boxes = $minLon <= $maxLon
+                ? [[$minLon, $minLat, $maxLon, $maxLat]]
+                : [[$minLon, $minLat, 180.0, $maxLat], [-180.0, $minLat, $maxLon, $maxLat]];
+
+            $results = [];
+            foreach ($this->spatialCandidates($dbname, $field, $boxes) as $record) {
+                $geometry = $record[$field] ?? null;
+                if (!isset($this->indexedCandidates[$record['key']]) && (!is_array($geometry) || !$this->geoJson->validateGeoJSON($geometry)['valid'])) {
+                    continue; // a candidate of an R-tree has a valid geometry: checked when it was indexed
+                }
+                $recordMBR = $this->geometry->calculateMBR($geometry);
+                if ($recordMBR === null) {
+                    continue;
+                }
+                foreach ($boxes as $box) {
+                    if ($this->geometry->mbrOverlaps($recordMBR, $box)) {
+                        $results[] = $record;
+                        break;
+                    }
                 }
             }
-        }
-        return $results;
+            return $results;
+        });
     }
 
     /**
@@ -458,7 +449,7 @@ final class SpatialQueries
     public function nearest(string $dbname, string $field, float $lon, float $lat, int $k, array $options = []): array
     {
         \noneDB\Internal\Config\Configuration::checkNames($options, ['maxDistance', 'includeDistance'], 'option', ' of nearest()');
-        if (array_key_exists('maxDistance', $options) && $options['maxDistance'] !== null && !is_int($options['maxDistance']) && !is_float($options['maxDistance'])) {
+        if (isset($options['maxDistance']) && !is_int($options['maxDistance']) && !is_float($options['maxDistance'])) {
             throw new \InvalidArgumentException("noneDB: 'maxDistance' must be a number of meters or null");
         }
         if (array_key_exists('includeDistance', $options)) {
@@ -466,7 +457,69 @@ final class SpatialQueries
         }
         $dbname = $this->layout->normalizeDbName($dbname);
         return $this->locks->withReadLock($dbname, function () use ($dbname, $field, $lon, $lat, $k, $options) {
-            return $this->nearestUnlocked($dbname, $field, $lon, $lat, $k, $options);
+            $maxDistance = isset($options['maxDistance']) ? (float)$options['maxDistance'] : null; // an int or a float (checked above)
+            $includeDistance = $options['includeDistance'] ?? true;
+            // NaN matches nothing (and NaN radii made the expanding search below loop forever)
+            if ($k <= 0 || !is_finite($lon) || !is_finite($lat) || ($maxDistance !== null && is_nan($maxDistance)) || !$this->segments->dbExists($dbname)) {
+                return [];
+            }
+
+            $indexed = $this->spatialIndexEnabled && in_array($field, $this->fieldIndex->getIndexManifest($dbname)['spatial'], true);
+            // Half the earth's circumference covers everything (also an infinite maxDistance)
+            $limit = min($maxDistance ?? self::EARTH_HALF_CIRCUMFERENCE, self::EARTH_HALF_CIRCUMFERENCE);
+            $results = [];
+
+            if ($indexed && $k < $this->queryMethods->countFast($dbname)) {
+                // Expanding search: nothing outside radius r is closer than r. Results are ordered by the
+                // rounded distance, so only records rounded below round(r) are certainly in final order
+                // (a record just outside r can round to the same value and has to win a key tie).
+                $radius = 1000.0;
+                while (true) {
+                    $radius = min($radius, $limit);
+                    $found = $this->withinDistanceUnlocked($dbname, $field, $lon, $lat, $radius, ['includeDistance' => true]);
+                    if ($radius >= $limit || (count($found) >= $k && $found[$k - 1]['_distance'] < round($radius, 2))) {
+                        $results = $found;
+                        break;
+                    }
+                    $radius *= 4;
+                }
+            } else {
+                // Every record by its distance; only the best k are kept (pruned as they come)
+                $order = function ($a, $b) {
+                    return $a['_distance'] <=> $b['_distance'] ?: $a['key'] <=> $b['key'];
+                };
+                $prune = max(4 * $k, 1024);
+                foreach ($this->segments->listSegments($dbname) as $segment) {
+                    foreach ($this->records->eachSegmentBatch($dbname, $segment) as $batch) {
+                        foreach ($batch as $record) {
+                            $geometry = $record[$field] ?? null;
+                            if (!is_array($geometry) || !$this->geoJson->validateGeoJSON($geometry)['valid']) {
+                                continue;
+                            }
+                            $distance = $this->distanceToGeometry($lon, $lat, $geometry);
+                            if (is_finite($distance) && ($maxDistance === null || $distance <= $maxDistance)) {
+                                $record['_distance'] = round($distance, 2);
+                                $results[] = $record;
+                                if (count($results) > $prune) {
+                                    usort($results, $order);
+                                    $results = array_slice($results, 0, $k);
+                                }
+                            }
+                        }
+                    }
+                    $this->cache->evictBetweenSegments();
+                }
+                usort($results, $order);
+            }
+
+            $results = array_slice($results, 0, $k);
+            if (!$includeDistance) {
+                foreach ($results as &$r) {
+                    unset($r['_distance']);
+                }
+                unset($r);
+            }
+            return $results;
         });
     }
 
@@ -482,73 +535,6 @@ final class SpatialQueries
         });
     }
 
-    private function nearestUnlocked(string $dbname, string $field, float $lon, float $lat, int $k, array $options = []): array
-    {
-        $maxDistance = isset($options['maxDistance']) ? (float)$options['maxDistance'] : null; // an int or a float (nearest())
-        $includeDistance = $options['includeDistance'] ?? true;
-        // NaN matches nothing (and NaN radii made the expanding search below loop forever)
-        if ($k <= 0 || !is_finite($lon) || !is_finite($lat) || ($maxDistance !== null && is_nan($maxDistance)) || !$this->segments->dbExists($dbname)) {
-            return [];
-        }
-
-        $indexed = $this->spatialIndexEnabled && in_array($field, $this->fieldIndex->getIndexManifest($dbname)['spatial'], true);
-        // Half the earth's circumference covers everything (also an infinite maxDistance)
-        $limit = min($maxDistance ?? self::EARTH_HALF_CIRCUMFERENCE, self::EARTH_HALF_CIRCUMFERENCE);
-        $results = [];
-
-        if ($indexed && $k < $this->queryMethods->countFast($dbname)) {
-            // Expanding search: nothing outside radius r is closer than r. Results are ordered by the
-            // rounded distance, so only records rounded below round(r) are certainly in final order
-            // (a record just outside r can round to the same value and has to win a key tie).
-            $radius = 1000.0;
-            while (true) {
-                $radius = min($radius, $limit);
-                $found = $this->withinDistanceUnlocked($dbname, $field, $lon, $lat, $radius, ['includeDistance' => true]);
-                if ($radius >= $limit || (count($found) >= $k && $found[$k - 1]['_distance'] < round($radius, 2))) {
-                    $results = $found;
-                    break;
-                }
-                $radius *= 4;
-            }
-        } else {
-            // Every record by its distance; only the best k are kept (pruned as they come)
-            $order = function ($a, $b) {
-                return $a['_distance'] <=> $b['_distance'] ?: $a['key'] <=> $b['key'];
-            };
-            $prune = max(4 * $k, 1024);
-            foreach ($this->segments->listSegments($dbname) as $segment) {
-                foreach ($this->records->eachSegmentBatch($dbname, $segment) as $batch) {
-                    foreach ($batch as $record) {
-                        $geometry = $record[$field] ?? null;
-                        if (!is_array($geometry) || !$this->geoJson->validateGeoJSON($geometry)['valid']) {
-                            continue;
-                        }
-                        $distance = $this->distanceToGeometry($lon, $lat, $geometry);
-                        if (is_finite($distance) && ($maxDistance === null || $distance <= $maxDistance)) {
-                            $record['_distance'] = round($distance, 2);
-                            $results[] = $record;
-                            if (count($results) > $prune) {
-                                usort($results, $order);
-                                $results = array_slice($results, 0, $k);
-                            }
-                        }
-                    }
-                }
-                $this->cache->evictBetweenSegments();
-            }
-            usort($results, $order);
-        }
-
-        $results = array_slice($results, 0, $k);
-        if (!$includeDistance) {
-            foreach ($results as &$r) {
-                unset($r['_distance']);
-            }
-            unset($r);
-        }
-        return $results;
-    }
-
     /**
      * Find records whose geometry lies within a Polygon or MultiPolygon (holes excluded)
      * @param string $dbname Database name
@@ -560,46 +546,37 @@ final class SpatialQueries
     {
         $dbname = $this->layout->normalizeDbName($dbname);
         return $this->locks->withReadLock($dbname, function () use ($dbname, $field, $polygon) {
-            return $this->withinPolygonUnlocked($dbname, $field, $polygon);
-        });
-    }
+            $validation = $this->geoJson->validateGeoJSON($polygon);
+            if (!$validation['valid'] || !in_array($validation['type'], ['Polygon', 'MultiPolygon'], true)) {
+                return [];
+            }
+            $polygons = $validation['type'] === 'Polygon' ? [$polygon['coordinates']] : $polygon['coordinates'];
+            $boxes = [];
+            $parts = []; // one point inside each hole of the query: a record polygon that contains one covers part of the hole
+            foreach ($polygons as $coords) {
+                $boxes[] = $this->geometry->mbrFromPoints($coords[0]);
+                $holePoints = [];
+                for ($h = 1; $h < count($coords); $h++) {
+                    $point = $this->pointInsideRing($coords[$h]);
+                    if ($point !== null) {
+                        $holePoints[] = $point;
+                    }
+                }
+                $parts[] = ['coords' => $coords, 'holePoints' => $holePoints];
+            }
 
-    private function withinPolygonUnlocked(string $dbname, string $field, array $polygon): array
-    {
-        $validation = $this->geoJson->validateGeoJSON($polygon);
-        if (!$validation['valid'] || !in_array($validation['type'], ['Polygon', 'MultiPolygon'], true)) {
-            return [];
-        }
-        $polygons = $validation['type'] === 'Polygon' ? [$polygon['coordinates']] : $polygon['coordinates'];
-        $boxes = [];
-        foreach ($polygons as $coords) {
-            $boxes[] = $this->geometry->mbrFromPoints($coords[0]);
-        }
-
-        // One point inside each hole of the query: a record polygon that contains one covers part of the hole
-        $parts = [];
-        foreach ($polygons as $coords) {
-            $holePoints = [];
-            for ($h = 1; $h < count($coords); $h++) {
-                $point = $this->pointInsideRing($coords[$h]);
-                if ($point !== null) {
-                    $holePoints[] = $point;
+            $results = [];
+            foreach ($this->spatialCandidates($dbname, $field, $boxes) as $record) {
+                $geometry = $record[$field] ?? null;
+                if (!isset($this->indexedCandidates[$record['key']]) && (!is_array($geometry) || !$this->geoJson->validateGeoJSON($geometry)['valid'])) {
+                    continue; // a candidate of an R-tree has a valid geometry: checked when it was indexed
+                }
+                if ($this->geometryWithinParts($geometry, $parts)) {
+                    $results[] = $record;
                 }
             }
-            $parts[] = ['coords' => $coords, 'holePoints' => $holePoints];
-        }
-
-        $results = [];
-        foreach ($this->spatialCandidates($dbname, $field, $boxes) as $record) {
-            $geometry = $record[$field] ?? null;
-            if (!isset($this->indexedCandidates[$record['key']]) && (!is_array($geometry) || !$this->geoJson->validateGeoJSON($geometry)['valid'])) {
-                continue; // a candidate of an R-tree has a valid geometry: checked when it was indexed
-            }
-            if ($this->geometryWithinParts($geometry, $parts)) {
-                $results[] = $record;
-            }
-        }
-        return $results;
+            return $results;
+        });
     }
 
     /**
@@ -610,20 +587,13 @@ final class SpatialQueries
     private function geometryWithinParts(array $geometry, array $parts): bool
     {
         $type = $geometry['type'] ?? '';
-        $coords = $geometry['coordinates'] ?? [];
         $components = null;
-        if ($type === 'MultiPoint') {
-            $components = array_map(function ($p) {
-                return ['type' => 'Point', 'coordinates' => $p];
-            }, $coords);
-        } elseif ($type === 'MultiLineString') {
-            $components = array_map(function ($l) {
-                return ['type' => 'LineString', 'coordinates' => $l];
-            }, $coords);
-        } elseif ($type === 'MultiPolygon') {
-            $components = array_map(function ($p) {
-                return ['type' => 'Polygon', 'coordinates' => $p];
-            }, $coords);
+        $part = ['MultiPoint' => 'Point', 'MultiLineString' => 'LineString', 'MultiPolygon' => 'Polygon'][$type] ?? null;
+        if ($part !== null) {
+            $components = [];
+            foreach ($geometry['coordinates'] ?? [] as $c) {
+                $components[] = ['type' => $part, 'coordinates' => $c];
+            }
         } elseif ($type === 'GeometryCollection') {
             // Members without a position don't count; a collection without any position is never within
             $components = array_values(array_filter($geometry['geometries'] ?? [], function ($g) {
@@ -721,11 +691,11 @@ final class SpatialQueries
      */
     private function pointInPolygonClosed(float $lon, float $lat, array $polygonCoords): bool
     {
-        if (!$this->geoJson->pointOnRing($lon, $lat, $polygonCoords[0]) && !$this->geometry->pointInRing($lon, $lat, $polygonCoords[0])) {
+        if (!$this->geometry->pointOnRing($lon, $lat, $polygonCoords[0]) && !$this->geometry->pointInRing($lon, $lat, $polygonCoords[0])) {
             return false;
         }
         for ($i = 1; $i < count($polygonCoords); $i++) {
-            if ($this->geometry->pointInRing($lon, $lat, $polygonCoords[$i]) && !$this->geoJson->pointOnRing($lon, $lat, $polygonCoords[$i])) {
+            if ($this->geometry->pointInRing($lon, $lat, $polygonCoords[$i]) && !$this->geometry->pointOnRing($lon, $lat, $polygonCoords[$i])) {
                 return false;
             }
         }

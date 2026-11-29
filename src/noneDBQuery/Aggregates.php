@@ -48,12 +48,10 @@ trait noneDBQuery_Aggregates
     public function min(string $field)
     {
         $min = null;
-        $found = false;
-        $this->eachResult(function (array $record) use ($field, &$min, &$found) {
+        $this->eachResult(function (array $record) use ($field, &$min) {
             $value = \noneDB\Internal\Query\Values::fieldValue($record, $field);
-            if ($value !== null && (!$found || \noneDB\Internal\Query\Values::compareSortValues($value, $min) < 0)) {
+            if ($value !== null && ($min === null || \noneDB\Internal\Query\Values::compareSortValues($value, $min) < 0)) {
                 $min = $value;
-                $found = true;
             }
         });
         return $min;
@@ -67,12 +65,10 @@ trait noneDBQuery_Aggregates
     public function max(string $field)
     {
         $max = null;
-        $found = false;
-        $this->eachResult(function (array $record) use ($field, &$max, &$found) {
+        $this->eachResult(function (array $record) use ($field, &$max) {
             $value = \noneDB\Internal\Query\Values::fieldValue($record, $field);
-            if ($value !== null && (!$found || \noneDB\Internal\Query\Values::compareSortValues($value, $max) > 0)) {
+            if ($value !== null && ($max === null || \noneDB\Internal\Query\Values::compareSortValues($value, $max) > 0)) {
                 $max = $value;
-                $found = true;
             }
         });
         return $max;

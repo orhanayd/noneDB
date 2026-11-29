@@ -21,7 +21,6 @@ final class RTree
     private $rt;
 
     private $globalSpatialIndexCache;
-    private $rtreeNodeSize;
     private $spatialIndexCache;
     private $cacheGrew;
     private $cacheTick;
@@ -59,7 +58,6 @@ final class RTree
         $k = $this->k;
         $rt = $this->rt;
         $this->globalSpatialIndexCache = &$k->globalSpatialIndexCache;
-        $this->rtreeNodeSize = &$k->rtreeNodeSize;
         $this->spatialIndexCache = &$k->spatialIndexCache;
         $this->cacheGrew = &$rt->cacheGrew;
         $this->cacheTick = &$rt->cacheTick;
@@ -165,25 +163,21 @@ final class RTree
     }
 
     /**
-     * Bulk load (sort-tile-recursive): leaves 3/4 full, ties broken by key (the same tree on every PHP). The entries
-     * come as columns, sorted with array_multisort(): no array per entry until the leaves are made
+     * Bulk load (sort-tile-recursive) into a tree made by newRTree(): leaves 3/4 full, ties broken by key (the same
+     * tree on every PHP). The entries come as columns, sorted with array_multisort(): no array per entry until the
+     * leaves are made
      * @param int[] $ids keys (the leaves), then node ids (the levels above)
      * @param int[] $minX, $minY, $maxX, $maxY their boxes, in the same order
      */
     private function rtreeBulkLoad(array &$tree, array $ids, array $minX, array $minY, array $maxX, array $maxY): void
     {
+        if (empty($ids)) {
+            return; // the empty root leaf of newRTree() stays
+        }
         $capacity = max(2, intdiv($tree['ns'] * 3, 4));
         $tree['nodes'] = [];
         $tree['next'] = 0;
         $tree['cnt'] = count($ids);
-        $tree['leafOf'] = null;
-        $tree['parent'] = null;
-        if (empty($ids)) {
-            $tree['nodes'][0] = [0, null, []];
-            $tree['root'] = 0;
-            $tree['next'] = 1;
-            return;
-        }
         for ($level = 0; ; $level++) {
             $count = count($ids);
             $perSlice = (int)ceil(sqrt((int)ceil($count / $capacity))) * $capacity;
@@ -416,13 +410,12 @@ final class RTree
 
     /**
      * Remove a key; emptied nodes go, boxes shrink up the tree, a root with one child is replaced by it
-     * @return bool True when the key was indexed
      */
-    private function rtreeRemove(array &$tree, int $key): bool
+    private function rtreeRemove(array &$tree, int $key): void
     {
         $this->rtreeMaps($tree);
         if (!isset($tree['leafOf'][$key])) {
-            return false;
+            return;
         }
         $id = $tree['leafOf'][$key];
         unset($tree['leafOf'][$key]);
@@ -484,7 +477,6 @@ final class RTree
             $tree['root'] = $child;
             unset($tree['parent'][$child]);
         }
-        return true;
     }
 
     /**
@@ -531,26 +523,25 @@ final class RTree
      */
     private function rtreeApply(array &$tree, int $key, ?array $record): void
     {
-        $geometry = $record === null ? null : ($record[$tree['field']] ?? null);
+        $geometry = $record[$tree['field']] ?? null;
         $box = is_array($geometry) && $this->geoJson->validateGeoJSON($geometry)['valid'] ? $this->quantizedMBR($geometry) : null;
-        if ($box === null) {
-            if ($key <= $tree['mk']) {
-                $this->rtreeRemove($tree, $key);
-            } elseif ($key > $tree['mk']) {
-                $tree['mk'] = $key;
-            }
-            return;
+        if ($box !== null) {
+            $this->rtreeInsert($tree, $key, $box);
+        } elseif ($key <= $tree['mk']) {
+            $this->rtreeRemove($tree, $key);
+        } else {
+            $tree['mk'] = $key;
         }
-        $this->rtreeInsert($tree, $key, $box);
     }
 
     /**
-     * Build a segment's R-tree from its data (covers the key index's bytes)
+     * Build a segment's R-tree from its data (covers the key index's bytes); $nodeSize is the one of the index's
+     * options (none, or one below 4: the default)
      */
-    public function buildSegmentSpatialIndex(string $dbname, string $field, ?int $shardId, array $options = []): array
+    public function buildSegmentSpatialIndex(string $dbname, string $field, ?int $shardId, $nodeSize = null): array
     {
         $key = $this->secondary->keyIndexWithEpoch($dbname, $shardId);
-        $nodeSize = isset($options['nodeSize']) && (int)$options['nodeSize'] >= 4 ? (int)$options['nodeSize'] : $this->rtreeNodeSize;
+        $nodeSize = (int)$nodeSize >= 4 ? (int)$nodeSize : 32; // entries per node
         $tree = $this->newRTree($field, $nodeSize);
         $columns = [[], [], [], [], []]; // keys, then their boxes' minX, minY, maxX, maxY
         foreach ($this->records->eachSegmentBatch($dbname, $shardId) as $batch) {
@@ -637,15 +628,15 @@ final class RTree
     /**
      * Write an R-tree checkpoint
      */
-    public function writeSpatialIndex(string $dbname, string $field, array &$tree, ?int $shardId = null): bool
+    public function writeSpatialIndex(string $dbname, string $field, array &$tree, ?int $shardId = null): void
     {
         if ($tree['e'] === null) {
-            return false;
+            return;
         }
         $path = $this->getSpatialIndexPath($dbname, $field, $shardId);
         $crc = $this->checkpoints->segmentCrc($this->segments->segDataPath($dbname, $shardId), (int)$tree['s']);
         if ($crc === null) {
-            return false;
+            return;
         }
         // One line of nodes (a leaf: its number of entries), then the entries of the leaves in that order
         $nodes = [];
@@ -659,7 +650,7 @@ final class RTree
         }
         $body = $this->io->encodeJson($nodes);
         if ($body === false) {
-            return false;
+            return;
         }
         $body .= "\n" . $entries;
         $rootBox = $tree['nodes'][$tree['root']][1];
@@ -670,7 +661,6 @@ final class RTree
         $tree['bytes'] = strlen($body);
         $this->spatialIndexCache[$path] = $tree;
         $this->cacheGrew = true;
-        return true;
     }
 
     /**
@@ -823,8 +813,8 @@ final class RTree
     public function writeGlobalSpatialIndex(string $dbname, string $field, array $global): void
     {
         $path = $this->getGlobalSpatialIndexPath($dbname, $field);
-        $lock = $this->lockRegistry[$this->locks->getLockPath($dbname)] ?? null;
-        $global['le'] = $lock === null ? null : $this->locks->registryEpoch($this->locks->getLockPath($dbname));
+        $lockPath = $this->locks->getLockPath($dbname);
+        $global['le'] = isset($this->lockRegistry[$lockPath]) ? $this->locks->registryEpoch($lockPath) : null;
         $sh = [];
         foreach ($global['sh'] as $shardId => $entry) {
             $sh[(string)$shardId] = $entry;
@@ -832,7 +822,7 @@ final class RTree
         $this->secondary->writeSecondaryFile($dbname, $path, ['kind' => 'grx', 'v' => 1, 'field' => $field, 'q' => self::RTREE_SCALE,
             'le' => $global['le'], 'lv' => self::STAMP, 'sh' => empty($sh) ? new \stdClass() : $sh], '');
         $this->globalSpatialIndexCache[$path] = $global;
-        unset($this->lockRegistry[$this->locks->getLockPath($dbname)]['globals'][$path]);
+        unset($this->lockRegistry[$lockPath]['globals'][$path]);
     }
 
     /**
@@ -881,8 +871,7 @@ final class RTree
         return $this->locks->withLock($dbname, true, function () use ($dbname, $field, $shardId) {
             $tree = $this->readSpatialIndex($dbname, $field, $shardId);
             if ($tree === null) {
-                $nodeSize = $this->fieldIndex->getIndexManifest($dbname)['spatialOptions'][$field]['nodeSize'] ?? null;
-                $tree = $this->buildSegmentSpatialIndex($dbname, $field, $shardId, $nodeSize ? ['nodeSize' => $nodeSize] : []);
+                $tree = $this->buildSegmentSpatialIndex($dbname, $field, $shardId, $this->fieldIndex->getIndexManifest($dbname)['spatialOptions'][$field]['nodeSize'] ?? null);
                 $this->writeSpatialIndex($dbname, $field, $tree, $shardId);
                 if ($shardId !== null) {
                     $this->updateGlobalSpatialShard($dbname, $field, $shardId, $tree);
@@ -893,14 +882,12 @@ final class RTree
     }
 
     /**
-     * Keys of a segment whose geometry box may overlap the query boxes (float [minLon, minLat, maxLon,
-     * maxLat], or a list of them); every caller checks the exact geometry
+     * Keys of a segment whose geometry box may overlap one of the query boxes (a list of float [minLon, minLat,
+     * maxLon, maxLat]); every caller checks the exact geometry
      */
-    public function rtreeSearchMBR(string $dbname, string $field, array $searchMBR, ?int $shardId = null): array
+    public function rtreeSearchMBR(string $dbname, string $field, array $boxes, ?int $shardId): array
     {
-        $tree = $this->ensureSegmentSpatialIndex($dbname, $field, $shardId);
-        $boxes = is_array($searchMBR[0] ?? null) ? $searchMBR : [$searchMBR];
-        return $this->rtreeSearch($tree, array_map([$this, 'quantizeBox'], $boxes));
+        return $this->rtreeSearch($this->ensureSegmentSpatialIndex($dbname, $field, $shardId), array_map([$this, 'quantizeBox'], $boxes));
     }
 
     /**
@@ -910,22 +897,12 @@ final class RTree
     {
         $manifest = $this->fieldIndex->getIndexManifest($dbname);
         $nodeSize = $nodeSize ?? $manifest['spatialOptions'][$field]['nodeSize'] ?? null;
-        $options = $nodeSize ? ['nodeSize' => $nodeSize] : [];
-        $segments = $this->segments->listSegments($dbname);
-        if (!in_array(null, $segments, true)) {
-            $segments[] = null; // leftovers of the non-sharded database
-        }
-        foreach ($segments as $segment) {
-            $path = $this->getSpatialIndexPath($dbname, $field, $segment);
-            $this->io->fsUnlink($path);
-            unset($this->spatialIndexCache[$path]);
-        }
-        $this->dropGlobalSpatialIndex($dbname, $field);
+        $this->removeSpatialIndexFiles($dbname, $field);
         $indexed = 0;
         $sharded = $this->segments->isSharded($dbname);
         $global = ['le' => null, 'sh' => []]; // written once at the end (once per shard was O(shards²))
         foreach ($this->segments->listSegments($dbname) as $segment) {
-            $tree = $this->buildSegmentSpatialIndex($dbname, $field, $segment, $options);
+            $tree = $this->buildSegmentSpatialIndex($dbname, $field, $segment, $nodeSize);
             $this->writeSpatialIndex($dbname, $field, $tree, $segment);
             $indexed += $tree['cnt'];
             if ($sharded && ($entry = $this->globalSpatialEntry($dbname, $segment, $tree)) !== null) {
@@ -950,6 +927,20 @@ final class RTree
             $this->io->fsUnlink($file);
             unset($this->spatialIndexCache[$file]);
         }
+    }
+
+    /**
+     * Remove a field's spatial index files (every segment's, a non-sharded leftover, the global index) and what this
+     * process holds of them
+     */
+    public function removeSpatialIndexFiles(string $dbname, string $field): void
+    {
+        foreach (array_merge([null], $this->segments->isSharded($dbname) ? $this->segments->listSegments($dbname) : []) as $segment) {
+            $path = $this->getSpatialIndexPath($dbname, $field, $segment);
+            $this->io->fsUnlink($path);
+            unset($this->spatialIndexCache[$path]);
+        }
+        $this->dropGlobalSpatialIndex($dbname, $field);
     }
 
     /**
@@ -1001,20 +992,13 @@ final class RTree
      * @param int|null $shardId Shard ID
      * @return bool
      */
-    public function hasSpatialIndex(string $dbname, string $field, ?int $shardId = null): bool
+    public function hasSpatialIndex(string $dbname, string $field, ?int $shardId): bool
     {
         $dbname = $this->layout->normalizeDbName($dbname);
         return $this->locks->withReadLock($dbname, function () use ($dbname, $field, $shardId) {
-            return $this->hasSpatialIndexUnlocked($dbname, $field, $shardId);
+            return $this->segments->dbExists($dbname) && in_array($field, $this->fieldIndex->getIndexManifest($dbname)['spatial'], true)
+                && ($shardId === null || in_array($shardId, $this->segments->listSegments($dbname), true));
         });
-    }
-
-    private function hasSpatialIndexUnlocked(string $dbname, string $field, ?int $shardId = null): bool
-    {
-        if (!$this->segments->dbExists($dbname) || !in_array($field, $this->fieldIndex->getIndexManifest($dbname)['spatial'], true)) {
-            return false;
-        }
-        return $shardId === null || in_array($shardId, $this->segments->listSegments($dbname), true);
     }
     // ==========================================
     // SPATIAL INDEX - R-TREE ENGINE

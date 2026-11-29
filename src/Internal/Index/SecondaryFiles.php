@@ -452,8 +452,7 @@ final class SecondaryFiles
      */
     public function freshGlobalEntries($dbname, array $global)
     {
-        $lockPath = $this->locks->getLockPath($dbname);
-        if ($global['le'] !== null && isset($this->lockRegistry[$lockPath]) && $global['le'] === $this->locks->registryEpoch($lockPath)) {
+        if ($global['le'] !== null && $global['le'] === $this->locks->registryEpoch($this->locks->getLockPath($dbname))) {
             return $global;
         }
         foreach ($global['sh'] as $shardId => $entry) {
@@ -505,17 +504,7 @@ final class SecondaryFiles
             return false; // a write session: checkpointSegmentSecondaries() at its end
         }
         try {
-            if ($kind === 'fx') {
-                $this->fieldIndex->writeFieldIndex($dbname, $field, $index, $shardId);
-                if ($shardId !== null) {
-                    $this->globalFieldIndex->updateGlobalFieldShard($dbname, $field, $shardId, $index);
-                }
-            } else {
-                $this->rtree->writeSpatialIndex($dbname, $field, $index, $shardId);
-                if ($shardId !== null) {
-                    $this->rtree->updateGlobalSpatialShard($dbname, $field, $shardId, $index);
-                }
-            }
+            $this->checkpointSecondary($dbname, $shardId, $kind, $field, $index);
         } catch (\Throwable $e) {
             if ($e->getCode() === \noneDB::LOCK_FAILED) {
                 throw $e;
@@ -523,6 +512,24 @@ final class SecondaryFiles
             // never needed for correctness: the next load replays the lines again
         }
         return false;
+    }
+
+    /**
+     * Write a checkpoint of a segment's field index (fx) or R-tree (rx), and its shard's entry in the global index
+     */
+    private function checkpointSecondary($dbname, $shardId, $kind, $field, array $index): void
+    {
+        if ($kind === 'fx') {
+            $this->fieldIndex->writeFieldIndex($dbname, $field, $index, $shardId);
+            if ($shardId !== null) {
+                $this->globalFieldIndex->updateGlobalFieldShard($dbname, $field, $shardId, $index);
+            }
+        } else {
+            $this->rtree->writeSpatialIndex($dbname, $field, $index, $shardId);
+            if ($shardId !== null) {
+                $this->rtree->updateGlobalSpatialShard($dbname, $field, $shardId, $index);
+            }
+        }
     }
 
     /**
@@ -553,26 +560,14 @@ final class SecondaryFiles
                 if ($cached === null || $cached['e'] !== $key['e']) {
                     continue; // not used here (or of another epoch): the reader that uses it checkpoints it
                 }
-                $covered = (int)$cached['ck'];
-                $bytes = (int)$cached['bytes'];
-                if (!$this->secondaryTailIsLong($covered, (int)$key['s'], $bytes)) {
+                if (!$this->secondaryTailIsLong((int)$cached['ck'], (int)$key['s'], (int)$cached['bytes'])) {
                     continue;
                 }
                 try {
-                    if ($kind === 'fx') {
-                        $index = $this->fieldIndex->ensureSegmentFieldIndex($dbname, $shardId, $field);
-                        if ($index !== null) {
-                            $this->fieldIndex->writeFieldIndex($dbname, $field, $index, $shardId);
-                            if ($shardId !== null) {
-                                $this->globalFieldIndex->updateGlobalFieldShard($dbname, $field, $shardId, $index);
-                            }
-                        }
-                    } else {
-                        $index = $this->rtree->ensureSegmentSpatialIndex($dbname, $field, $shardId);
-                        $this->rtree->writeSpatialIndex($dbname, $field, $index, $shardId);
-                        if ($shardId !== null) {
-                            $this->rtree->updateGlobalSpatialShard($dbname, $field, $shardId, $index);
-                        }
+                    $index = $kind === 'fx' ? $this->fieldIndex->ensureSegmentFieldIndex($dbname, $shardId, $field)
+                        : $this->rtree->ensureSegmentSpatialIndex($dbname, $field, $shardId);
+                    if ($index !== null) {
+                        $this->checkpointSecondary($dbname, $shardId, $kind, $field, $index);
                     }
                 } catch (\Throwable $e) {
                     if ($e->getCode() === \noneDB::LOCK_FAILED) {

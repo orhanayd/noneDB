@@ -11,8 +11,6 @@ final class Aggregation
 {
     /** @var \noneDB\Internal\Core\Kernel */
     private $k;
-    /** @var \noneDB\Internal\Cache\Runtime */
-    private $rt;
 
     private $layout;
     private $locks;
@@ -21,7 +19,6 @@ final class Aggregation
     public function __construct(\noneDB\Internal\Core\Kernel $k)
     {
         $this->k = $k;
-        $this->rt = $k->rt;
         unset($this->layout, $this->locks, $this->planner);
     }
 
@@ -50,7 +47,6 @@ final class Aggregation
         $this->locks = null;
         $this->planner = null;
         $this->k = null;
-        $this->rt = null;
     }
 
     // ==========================================
@@ -66,29 +62,25 @@ final class Aggregation
      */
     public function sum($dbname, $field, $filter = 0)
     {
-        $dbname = $this->layout->normalizeDbName($dbname);
-        return $this->locks->withReadLock($dbname, function () use ($dbname, $field, $filter) {
-            return $this->sumUnlocked($dbname, $field, $filter);
-        });
-    }
-
-    private function sumUnlocked($dbname, $field, $filter = 0)
-    {
         return $this->total($dbname, $field, $filter)->sum();
     }
 
     /**
-     * The numbers of a field in the records matching the filter (Accumulator: ints exact, floats compensated)
+     * The numbers of a field in the records matching the filter (Accumulator: ints exact, floats compensated),
+     * read under the database's shared lock
      */
     private function total($dbname, $field, $filter)
     {
-        $total = new Accumulator();
-        $this->planner->eachMatch($dbname, $filter, function (array $records) use ($field, $total) {
-            foreach ($records as $record) {
-                $total->add(Values::fieldValue($record, $field));
-            }
-        }, true);
-        return $total;
+        $dbname = $this->layout->normalizeDbName($dbname);
+        return $this->locks->withReadLock($dbname, function () use ($dbname, $field, $filter) {
+            $total = new Accumulator();
+            $this->planner->eachMatch($dbname, $filter, function (array $records) use ($field, $total) {
+                foreach ($records as $record) {
+                    $total->add(Values::fieldValue($record, $field));
+                }
+            }, true);
+            return $total;
+        });
     }
 
     /**
@@ -99,14 +91,6 @@ final class Aggregation
      * @return float
      */
     public function avg($dbname, $field, $filter = 0)
-    {
-        $dbname = $this->layout->normalizeDbName($dbname);
-        return $this->locks->withReadLock($dbname, function () use ($dbname, $field, $filter) {
-            return $this->avgUnlocked($dbname, $field, $filter);
-        });
-    }
-
-    private function avgUnlocked($dbname, $field, $filter = 0)
     {
         return $this->total($dbname, $field, $filter)->avg();
     }
@@ -120,25 +104,7 @@ final class Aggregation
      */
     public function min($dbname, $field, $filter = 0)
     {
-        $dbname = $this->layout->normalizeDbName($dbname);
-        return $this->locks->withReadLock($dbname, function () use ($dbname, $field, $filter) {
-            return $this->minUnlocked($dbname, $field, $filter);
-        });
-    }
-
-    private function minUnlocked($dbname, $field, $filter = 0)
-    {
-        // The order of sort() (and of the query builder's min()); loose < depended on the insertion order
-        $min = null;
-        $this->planner->eachMatch($dbname, $filter, function (array $records) use ($field, &$min) {
-            foreach ($records as $record) {
-                $value = Values::fieldValue($record, $field);
-                if ($value !== null && ($min === null || Values::compareSortValues($value, $min) < 0)) {
-                    $min = $value;
-                }
-            }
-        }, true);
-        return $min;
+        return $this->extreme($dbname, $field, $filter, -1);
     }
 
     /**
@@ -150,23 +116,29 @@ final class Aggregation
      */
     public function max($dbname, $field, $filter = 0)
     {
-        $dbname = $this->layout->normalizeDbName($dbname);
-        return $this->locks->withReadLock($dbname, function () use ($dbname, $field, $filter) {
-            return $this->maxUnlocked($dbname, $field, $filter);
-        });
+        return $this->extreme($dbname, $field, $filter, 1);
     }
 
-    private function maxUnlocked($dbname, $field, $filter = 0)
+    /**
+     * The smallest ($sign -1) or largest ($sign 1) value of a field in the records matching the filter, under the
+     * database's shared lock
+     */
+    private function extreme($dbname, $field, $filter, int $sign)
     {
-        $max = null;
-        $this->planner->eachMatch($dbname, $filter, function (array $records) use ($field, &$max) {
-            foreach ($records as $record) {
-                $value = Values::fieldValue($record, $field);
-                if ($value !== null && ($max === null || Values::compareSortValues($value, $max) > 0)) {
-                    $max = $value;
+        $dbname = $this->layout->normalizeDbName($dbname);
+        return $this->locks->withReadLock($dbname, function () use ($dbname, $field, $filter, $sign) {
+            // The order of sort() (and of the query builder's min()/max()); loose < depended on the insertion order
+            $best = null;
+            $this->planner->eachMatch($dbname, $filter, function (array $records) use ($field, $sign, &$best) {
+                foreach ($records as $record) {
+                    $value = Values::fieldValue($record, $field);
+                    // compareSortValues() is <=>: -1, 0 or 1
+                    if ($value !== null && ($best === null || Values::compareSortValues($value, $best) === $sign)) {
+                        $best = $value;
+                    }
                 }
-            }
-        }, true);
-        return $max;
+            }, true);
+            return $best;
+        });
     }
 }

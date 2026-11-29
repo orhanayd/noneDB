@@ -14,23 +14,10 @@ use const SORT_NUMERIC;
  */
 final class GeoJson
 {
-    /** @var \noneDB\Internal\Core\Kernel */
-    private $k;
-    /** @var \noneDB\Internal\Cache\Runtime */
-    private $rt;
-
     private $geometryValidations; // @test
     private $pointEdgeTests; // @test
     private $segmentPairTests; // @test
     private $sweepBudget; // @test
-    private $geometry;
-
-    public function __construct(\noneDB\Internal\Core\Kernel $k)
-    {
-        $this->k = $k;
-        $this->rt = $k->rt;
-        unset($this->geometry);
-    }
 
     /**
      * Bind what this service uses: the instance's values and the process-wide ones by reference, the
@@ -38,18 +25,11 @@ final class GeoJson
      */
     public function bind(): void
     {
-        $this->geometryValidations = &$this->rt->geometryValidations; // @test
-        $this->pointEdgeTests = &$this->rt->pointEdgeTests; // @test
-        $this->segmentPairTests = &$this->rt->segmentPairTests; // @test
-        $this->sweepBudget = &$this->rt->sweepBudget; // @test
-    }
-
-    /**
-     * A handle to another service, bound on first use
-     */
-    public function __get(string $name)
-    {
-        return $this->$name = $this->k->$name;
+        $rt = \noneDB\Internal\Cache\Runtime::get(); // @test
+        $this->geometryValidations = &$rt->geometryValidations; // @test
+        $this->pointEdgeTests = &$rt->pointEdgeTests; // @test
+        $this->segmentPairTests = &$rt->segmentPairTests; // @test
+        $this->sweepBudget = &$rt->sweepBudget; // @test
     }
 
     /**
@@ -57,9 +37,6 @@ final class GeoJson
      */
     public function unbind(): void
     {
-        $this->geometry = null;
-        $this->k = null;
-        $this->rt = null;
     }
 
     // ==========================================
@@ -468,7 +445,7 @@ final class GeoJson
         $budget = (int)(16 * ($n + $m) * log($n + $m + 2, 2)); // @prod
         $budget = $this->sweepBudget ?? (int)(16 * ($n + $m) * log($n + $m + 2, 2)); // @test
         $out = [];
-        if ($n < 4 || ($budget > 0 && $n * $m <= $budget)) {
+        if ($n < 4 || $n * $m <= $budget) {
             foreach ($points as $point) {
                 $out[] = self::locatePointInRing((float)$point[0], (float)$point[1], $xs, $ys, $n);
             }
@@ -824,21 +801,6 @@ final class GeoJson
         $right = $t['r'][$x];
         $t['h'][$x] = ($t['h'][$left] > $t['h'][$right] ? $t['h'][$left] : $t['h'][$right]) + 1;
         $t['s'][$x] = $t['s'][$left] + $t['s'][$right] + $t['w'][$x];
-    }
-
-    /**
-     * True when a point lies on a ring's boundary
-     */
-    public function pointOnRing(float $lon, float $lat, array $ring): bool
-    {
-        $n = count($ring);
-        for ($i = 0; $i < $n - 1; $i++) {
-            if ($this->geometry->crossProductDirection($ring[$i], $ring[$i + 1], [$lon, $lat]) == 0
-                && $this->geometry->onSegment($ring[$i], $ring[$i + 1], [$lon, $lat])) {
-                return true;
-            }
-        }
-        return false;
     }
 
     /**

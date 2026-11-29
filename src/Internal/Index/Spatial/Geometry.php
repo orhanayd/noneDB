@@ -54,11 +54,7 @@ final class Geometry
                 return $this->mbrFromPoints($coords[0]);
 
             case 'MultiLineString':
-                $allPoints = [];
-                foreach ($coords as $lineString) {
-                    $allPoints = array_merge($allPoints, $lineString);
-                }
-                return $this->mbrFromPoints($allPoints);
+                return $this->mbrFromPoints(array_merge([], ...$coords));
 
             case 'MultiPolygon':
                 $allPoints = [];
@@ -171,14 +167,11 @@ final class Geometry
      *
      * @param float $lon Point longitude
      * @param float $lat Point latitude
-     * @param array $polygon GeoJSON Polygon coordinates [[[lon,lat], ...], ...]
+     * @param array $coords GeoJSON Polygon coordinates [[[lon,lat], ...], ...]
      * @return bool
      */
-    public function pointInPolygon(float $lon, float $lat, array $polygon): bool
+    public function pointInPolygon(float $lon, float $lat, array $coords): bool
     {
-        // Handle GeoJSON Polygon object or raw coordinates
-        $coords = isset($polygon['coordinates']) ? $polygon['coordinates'] : $polygon;
-
         // Check outer ring
         if (!$this->pointInRing($lon, $lat, $coords[0])) {
             return false;
@@ -209,32 +202,15 @@ final class Geometry
             $y2 = $ring[$i + 1][1];
 
             if ($y1 <= $lat) {
-                if ($y2 > $lat) {
-                    // Upward crossing
-                    if ($this->isLeftOfLine($x1, $y1, $x2, $y2, $lon, $lat) > 0) {
-                        $windingNumber++;
-                    }
+                if ($y2 > $lat && ($x2 - $x1) * ($lat - $y1) - ($lon - $x1) * ($y2 - $y1) > 0) {
+                    $windingNumber++; // upward crossing, point left of the edge
                 }
-            } else {
-                if ($y2 <= $lat) {
-                    // Downward crossing
-                    if ($this->isLeftOfLine($x1, $y1, $x2, $y2, $lon, $lat) < 0) {
-                        $windingNumber--;
-                    }
-                }
+            } elseif ($y2 <= $lat && ($x2 - $x1) * ($lat - $y1) - ($lon - $x1) * ($y2 - $y1) < 0) {
+                $windingNumber--; // downward crossing, point right of it
             }
         }
 
         return $windingNumber !== 0;
-    }
-
-    /**
-     * Determine if point is left of a line (using cross product)
-     * Returns: >0 if left, <0 if right, =0 if on line
-     */
-    private function isLeftOfLine(float $x1, float $y1, float $x2, float $y2, float $px, float $py): float
-    {
-        return (($x2 - $x1) * ($py - $y1)) - (($px - $x1) * ($y2 - $y1));
     }
 
     /**
@@ -252,5 +228,20 @@ final class Geometry
     {
         return min($p1[0], $p2[0]) <= $p[0] && $p[0] <= max($p1[0], $p2[0]) &&
                min($p1[1], $p2[1]) <= $p[1] && $p[1] <= max($p1[1], $p2[1]);
+    }
+
+    /**
+     * True when a point lies on a ring's boundary
+     */
+    public function pointOnRing(float $lon, float $lat, array $ring): bool
+    {
+        $n = count($ring);
+        for ($i = 0; $i < $n - 1; $i++) {
+            if ($this->crossProductDirection($ring[$i], $ring[$i + 1], [$lon, $lat]) == 0
+                && $this->onSegment($ring[$i], $ring[$i + 1], [$lon, $lat])) {
+                return true;
+            }
+        }
+        return false;
     }
 }

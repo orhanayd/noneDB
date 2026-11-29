@@ -345,7 +345,7 @@ final class CacheCoherence
                     "the key index of $name in memory (covers $covered bytes)",
                     $modelAt($covered),
                     $entries,
-                    Testing::callStatic('KeyIndex::count', $index),
+                    $index['live'],
                     $index['n'] ?? null,
                     $index['d'] ?? null,
                     $index['t'] ?? null,

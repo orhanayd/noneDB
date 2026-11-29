@@ -42,8 +42,6 @@ final class Source
     private $dir;
     /** @var string "{hash}-{name}" */
     private $base;
-    /** @var string "{hash}" */
-    private $hash;
     /** @var array options: rebuildFromData, flushing (null, import, skip), shardSize */
     private $options;
     /** @var bool the lock record has an epoch: 3.3-dev wrote the database */
@@ -76,9 +74,8 @@ final class Source
         $source->dir = rtrim($dir, '/') . '/';
         $source->name = $name;
         $source->files = $files;
-        $source->hash = Discovery::hashOf($name, $key);
-        $source->base = $source->hash . '-' . $name;
-        $source->options = $options + ['rebuildFromData' => false, 'flushing' => null, 'shardSize' => 10000];
+        $source->base = Discovery::hashOf($name, $key) . '-' . $name;
+        $source->options = $options;
         try {
             $source->readAll();
         } catch (Stop $e) {
@@ -96,7 +93,7 @@ final class Source
         $lock = $this->path('.nonedb.lock');
         if (is_file($lock)) {
             $this->locked = true;
-            $this->epoch = preg_match('/^\d+:[0-9a-f]{8}(?: |$)/', \noneDB\Migrate\Files::head($lock, 128)) === 1;
+            $this->epoch = preg_match('/^\d+:[0-9a-f]{8}(?: |$)/', \noneDB\Migrate\Files::head($lock)) === 1;
         }
         if (is_file($this->path('.nonedb.meta'))) {
             $this->readSharded();
@@ -107,7 +104,7 @@ final class Source
             throw new Stop('AMBIGUOUS_SOURCE', 'shard files without a meta: an interrupted drop or a lost meta');
         } else {
             $this->shardSize = (int)$this->options['shardSize'];
-            $this->segments['main'] = ['kind' => 'EMPTY', 'path' => null, 'jidx' => null, 'slots' => 0, 'count' => 0];
+            $this->segments['main'] = ['kind' => 'EMPTY', 'count' => 0];
         }
         foreach ($this->segments as $id => $segment) {
             $this->kinds[$id] = $segment['kind'];
@@ -180,7 +177,7 @@ final class Source
     {
         $base = $id === 'main' ? 0 : $id * $this->shardSize;
         if (!is_file($path) || filesize($path) === 0) {
-            $segment = ['kind' => 'EMPTY', 'path' => null, 'live' => [], 'slots' => 0];
+            $segment = ['kind' => 'EMPTY', 'live' => [], 'slots' => 0];
             $index = is_file($jidxPath) ? json_decode((string)file_get_contents($jidxPath), true) : null;
             if (is_array($index) && is_int($index['n'] ?? null)) {
                 $segment['slots'] = $index['n'];
@@ -287,7 +284,7 @@ final class Source
         }
         ksort($records);
         $this->raiseNextKey($base + $slots);
-        return ['kind' => 'W', 'path' => null, 'records' => $records, 'slots' => $slots];
+        return ['kind' => 'W', 'records' => $records, 'slots' => $slots];
     }
 
     /**
@@ -301,7 +298,7 @@ final class Source
         $end = $size;
         if ($kind === 'J32') {
             $s = $index['s'];
-            if (!is_int($s) || $s < 0 || $s > $size || ($s > 0 && $this->byteAt($fp, $s - 1) !== "\n")) {
+            if (!is_int($s) || $s < 0 || $s > $size || ($s > 0 && stream_get_contents($fp, 1, $s - 1) !== "\n")) {
                 fclose($fp);
                 throw new Stop('AMBIGUOUS_SOURCE', basename($path) . ': its key index covers bytes the data file does not have'
                     . ' (--rebuild-from-data replays the data file)');
@@ -319,31 +316,28 @@ final class Source
                 $this->noteNotCarried('a key index entry of length 0', 1);
                 continue;
             }
-            if ($this->quiet) {
-                $live[$k] = $where; // read again: checked when first read, and the files are unchanged (fingerprints)
-                continue;
-            }
-            fseek($fp, $where[0]);
-            $line = (string)fread($fp, $where[1]);
-            $record = strlen($line) === $where[1] && $where[0] + $where[1] <= $end ? json_decode($line, true) : null;
-            if (!is_array($record) || ($record['key'] ?? null) !== $k) {
-                fclose($fp);
-                throw new Stop('AMBIGUOUS_SOURCE', basename($path) . ": the key index points key $k at bytes that are not its record"
-                    . ' (--rebuild-from-data replays the data file)');
+            if (!$this->quiet) { // not when read again: checked when first read, and the files are unchanged (fingerprints)
+                fseek($fp, $where[0]);
+                $line = (string)fread($fp, $where[1]);
+                $record = strlen($line) === $where[1] && $where[0] + $where[1] <= $end ? json_decode($line, true) : null;
+                if (!is_array($record) || ($record['key'] ?? null) !== $k) {
+                    fclose($fp);
+                    throw new Stop('AMBIGUOUS_SOURCE', basename($path) . ": the key index points key $k at bytes that are not its record"
+                        . ' (--rebuild-from-data replays the data file)');
+                }
             }
             $live[$k] = $where;
         }
         fclose($fp);
         ksort($live);
-        if ($this->quiet) {
-            return ['path' => $path, 'live' => $live, 'slots' => 0];
+        if (!$this->quiet) {
+            $scan = $this->scanLines($path, $kind === 'J32' ? $end : null);
+            $this->noteNotCarried('lines that are not live (deleted or superseded records, tombstones)', $scan['before'] - count($live));
+            if ($scan['after'] > 0) {
+                $this->noteNotCarried('complete lines after the key index (3.2 never showed them)', $scan['after']);
+            }
         }
-        $scan = $this->scanLines($path, $kind === 'J32' ? $end : null);
-        $this->noteNotCarried('lines that are not live (deleted or superseded records, tombstones)', $scan['before'] - count($live));
-        if ($scan['after'] > 0) {
-            $this->noteNotCarried('complete lines after the key index (3.2 never showed them)', $scan['after']);
-        }
-        return ['path' => $path, 'live' => $live, 'slots' => 0];
+        return ['live' => $live, 'slots' => 0];
     }
 
     /**
@@ -387,7 +381,7 @@ final class Source
         }
         fclose($fp);
         ksort($live);
-        return ['path' => $path, 'live' => $live, 'slots' => $slots];
+        return ['live' => $live, 'slots' => $slots];
     }
 
     /**
@@ -446,12 +440,6 @@ final class Source
         return $counts;
     }
 
-    private function byteAt($fp, int $offset): string
-    {
-        fseek($fp, $offset);
-        return (string)fread($fp, 1);
-    }
-
     // ------------------------------------------------------------------ buffers (§4.3)
 
     private function readBuffers(): void
@@ -467,13 +455,12 @@ final class Source
             if ($records === []) {
                 continue;
             }
-            $shard = ($m[1] ?? '') === '' ? null : (int)$m[1];
             if (($m[2] ?? '') === '') {
-                $current[$shard ?? 'main'] = $records;
+                $current[($m[1] ?? '') === '' ? 'main' : (int)$m[1]] = $records;
             } elseif (($m[3] ?? '') === '') {
                 $plain[] = [$file, $records];
             } else {
-                $flushingK[(int)$m[3]] = [$file, $records];
+                $flushingK[(int)$m[3]] = $records;
             }
         }
         // 1. shard buffers of 2.3-3.1: after the shard's slots
@@ -491,7 +478,7 @@ final class Source
         }
         // 2. interrupted flushes of 3.2/3.3-dev: from K on, skipping keys already stored
         ksort($flushingK);
-        foreach ($flushingK as $k => [$file, $records]) {
+        foreach ($flushingK as $k => $records) {
             foreach ($records as $record) {
                 if (!$this->isLive($k)) {
                     $this->addBuffered($k, $record);
@@ -548,7 +535,6 @@ final class Source
 
     private function addBuffered(int $key, array $record): void
     {
-        unset($record['key']);
         $id = $this->layout === 'single' ? 'main' : intdiv($key, $this->shardSize);
         $this->bufferedRecords[$id][$key] = $record;
         $this->buffered++;
@@ -578,8 +564,8 @@ final class Source
         } else {
             foreach ($this->files as $file) {
                 if (preg_match('/\.nonedb\.(fidx|gfidx|fx|gfx)\./', $file)) {
-                    $field = $this->headerField($this->dir . $file);
-                    if ($field !== null && !in_array($field, $this->fields, true)) {
+                    $field = $this->header($this->dir . $file)['field'] ?? null;
+                    if (is_string($field) && !in_array($field, $this->fields, true)) {
                         $this->fields[] = $field;
                     }
                 } elseif (preg_match('/\.nonedb\.(sidx|gsidx|rx|grx)\./', $file)) {
@@ -593,12 +579,6 @@ final class Source
         }
         sort($this->fields, SORT_STRING);
         ksort($this->spatial, SORT_STRING);
-    }
-
-    private function headerField(string $path): ?string
-    {
-        $header = $this->header($path);
-        return is_string($header['field'] ?? null) ? $header['field'] : null;
     }
 
     /** An index file's header: its first line as JSON (3.1 files are JSON encoded twice) */
@@ -655,16 +635,9 @@ final class Source
     /** Segment ids that hold records (sharded: shard ids; single: main) */
     public function segmentIds(): array
     {
-        $ids = [];
-        foreach ($this->segments as $id => $segment) {
-            if ($segment['count'] > 0) {
-                $ids[$id] = true;
-            }
-        }
-        foreach ($this->bufferedRecords as $id => $records) {
-            $ids[$id] = true;
-        }
-        $ids = array_keys($ids);
+        $ids = array_keys(array_filter($this->segments, function ($segment) {
+            return $segment['count'] > 0;
+        }) + $this->bufferedRecords);
         sort($ids);
         return $ids;
     }

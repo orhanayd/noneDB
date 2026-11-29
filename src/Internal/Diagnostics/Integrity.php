@@ -127,13 +127,12 @@ final class Integrity
      */
     public function integrityReport($dbname)
     {
-        $check = function () use ($dbname) {
-            return $this->checkIntegrityLocked($dbname);
-        };
         $this->noWrites++;
         try {
             // A missing database is answered without a lock: nothing is created
-            return $this->locks->withLock($dbname, false, $check);
+            return $this->locks->withLock($dbname, false, function () use ($dbname) {
+                return $this->checkIntegrityLocked($dbname);
+            });
         } finally {
             $this->noWrites--;
         }
@@ -145,16 +144,15 @@ final class Integrity
             'badLines' => [], 'tornTail' => [], 'indexMismatches' => [], 'bufferedRecords' => 0, 'pendingRecovery' => false,
             'transaction' => null,
             'quarantineFiles' => [], 'recoveryLog' => [], 'rules' => ['ok' => true, 'file' => 'none', 'violations' => []]];
-        $lock = $this->lockRegistry[$this->locks->getLockPath($dbname)] ?? null;
-        if ($lock !== null && (!empty($lock['flags']['j']) || !empty($lock['flags']['c']) || !empty($lock['flags']['d'])
-            || !empty($lock['flags']['g']) || $lock['epoch'] === null)) {
-            $report['pendingRecovery'] = true; // the next writer or reader recovers (journal, creation, drop, generation)
-        }
+        $path = $this->locks->getLockPath($dbname);
+        $lock = $this->lockRegistry[$path] ?? null;
         if ($lock !== null) {
             // A transaction the lock file still names (STORAGE_FORMAT.md §4.2.1): pending (a process was killed inside
             // it: the next reader or writer undoes or completes it), or abandoned (never undone: its lines are data)
-            $report['transaction'] = $this->txnJournal->state($this->locks->getLockPath($dbname));
-            $report['pendingRecovery'] = $report['pendingRecovery'] || ($report['transaction']['state'] ?? null) === 'pending';
+            $report['transaction'] = $this->txnJournal->state($path);
+            // the next writer or reader recovers (journal, creation, drop, generation, a pending transaction)
+            $report['pendingRecovery'] = !empty($lock['flags']['j']) || !empty($lock['flags']['c']) || !empty($lock['flags']['d'])
+                || !empty($lock['flags']['g']) || $lock['epoch'] === null || ($report['transaction']['state'] ?? null) === 'pending';
         }
         if (!$this->layout->dbPresent($dbname)) {
             $report['ok'] = !$report['pendingRecovery'] && $report['transaction'] === null;
@@ -180,7 +178,7 @@ final class Integrity
                 return (int)substr($f, strlen($segPrefix));
             },
             $this->segments->listFilesWithPrefix($segPrefix, '/^\d+\.jsonl$/')
-        ) : (is_file($this->segments->getDataPath($dbname)) ? [null] : []);
+        ) : (is_file($this->segments->segDataPath($dbname, null)) ? [null] : []);
         sort($segments);
         $report['exists'] = !empty($segments) || $sharded;
         $size = $meta !== null ? (int)$meta['shardSize'] : $this->segments->shardSizeOf($dbname);
@@ -210,7 +208,6 @@ final class Integrity
         }
         $liveTotal = 0;
         $maxKey = -1;
-        $byShard = [];
 
         $done = false; // a segment was checked: the cache may drop what it loaded before the next one
         foreach ($segments as $shardId) {
@@ -254,7 +251,6 @@ final class Integrity
             }
             ksort($livePos, SORT_NUMERIC);
             $liveTotal += count($livePos);
-            $byShard[$shardId === null ? 'main' : $shardId] = count($livePos);
 
             // Key index: its checkpoint fits the data file, and with the complete lines after it
             // gives the same records at the same places. A missing one is rebuilt from the data on the next
@@ -420,15 +416,11 @@ final class Integrity
         }
         $report['quarantineFiles'] = array_map('basename', $this->segments->listFilesWithPrefix($this->layout->dbHome($dbname) . 'recovery/q.', '/\.bin$/'));
         $report['recoveryLog'] = array_slice($this->recoveryLog->getRecoveryLogEntries($dbname), -20);
-        $report['ok'] = empty($report['badLines']) && empty($report['tornTail']) && empty($report['indexMismatches']) && !$report['pendingRecovery'];
-        if ($report['transaction'] !== null) {
-            $report['ok'] = false; // pending, or abandoned: what it wrote is in the database without its commit
-        }
+        // A transaction (pending, or abandoned: what it wrote is in the database without its commit), rules that can't be
+        // read or a record that breaks one: not in order, however sound the data is
         $report['rules'] = $this->rules->integrityReport($dbname);
-        if (!$report['rules']['ok']) {
-            // Rules that can't be read, or a record that breaks one: not in order, however sound the data is
-            $report['ok'] = false;
-        }
+        $report['ok'] = empty($report['badLines']) && empty($report['tornTail']) && empty($report['indexMismatches']) && !$report['pendingRecovery']
+            && $report['transaction'] === null && $report['rules']['ok'];
         return $report;
     }
 
@@ -437,7 +429,7 @@ final class Integrity
      */
     private function deriveOrReadManifest($dbname)
     {
-        $path = $this->fieldIndex->getIndexManifestPath($dbname);
+        $path = $this->layout->genPath($dbname, 'indexes.json');
         $content = is_file($path) ? @file_get_contents($path) : false;
         $manifest = $content === false ? [] : json_decode($content, true);
         if (!is_array($manifest) || ($content !== false && ($manifest['kind'] ?? null) !== 'indexes')) {

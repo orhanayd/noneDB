@@ -240,7 +240,7 @@ final class RecordIO
         if ($index === null) {
             return [];
         }
-        if (($keys === null ? KeyIndex::count($index) : count($keys)) <= self::BATCH) {
+        if (($keys === null ? $index['live'] : count($keys)) <= self::BATCH) {
             $records = $this->readSegmentRecords($dbname, $shardId, $keys, $index);
             return empty($records) ? [] : [$records];
         }
@@ -275,11 +275,11 @@ final class RecordIO
      * @param array|null $index The segment's key index the caller just read (null: read here)
      * @return array [key => record] sorted by key
      */
-    public function readSegmentRecords($dbname, $shardId, $keys = null, $index = null)
+    public function readSegmentRecords($dbname, $shardId, $keys, $index = null)
     {
         $this->segmentReads++; // @test
         for ($attempt = 0; $attempt < 2; $attempt++) {
-            $index = $attempt > 0 ? $this->checkpoints->repairSegmentIndex($dbname, $shardId, true)
+            $index = $attempt > 0 ? $this->checkpoints->repairSegmentIndex($dbname, $shardId)
                 : ($index ?? ($keys === null ? $this->checkpoints->decodedIndex($dbname, $shardId) : $this->checkpoints->readJsonlIndex($dbname, $shardId)));
             if ($index === null) {
                 return [];
@@ -431,7 +431,7 @@ final class RecordIO
         $this->locks->markIndexesPending($dbname, $shardId);
         $buffer = implode("\n", $lines) . "\n";
         $dataPath = $this->segments->segDataPath($dbname, $shardId);
-        $offset = $this->io->appendToFile($dataPath, $buffer, $dbname, $index['s'] ?? null, $shardId);
+        $offset = $this->io->appendToFile($dataPath, $buffer, $dbname, $index['s'], $shardId);
         if ($offset === false) {
             $this->failedAppend($dbname, $shardId);
         }
@@ -453,7 +453,7 @@ final class RecordIO
         foreach ($keys as $key) {
             $buffer .= '{"__nonedb_deleted":' . (int)$key . "}\n";
         }
-        $offset = $this->io->appendToFile($this->segments->segDataPath($dbname, $shardId), $buffer, $dbname, $index['s'] ?? null, $shardId);
+        $offset = $this->io->appendToFile($this->segments->segDataPath($dbname, $shardId), $buffer, $dbname, $index['s'], $shardId);
         if ($offset === false) {
             $this->failedAppend($dbname, $shardId);
         }
@@ -482,22 +482,20 @@ final class RecordIO
      * Create an empty segment (data file + index)
      * @param string $dbname
      * @param int|null $shardId
-     * @return bool
      */
-    public function createJsonlDatabase($dbname, $shardId = null)
+    public function createJsonlDatabase($dbname, $shardId)
     {
         $path = $this->segments->segDataPath($dbname, $shardId);
         clearstatcache(true, $path);
         if (!file_exists($path) && !$this->io->fsTouch($path)) {
             throw new \RuntimeException("noneDB: cannot create data file of database '{$dbname}'");
         }
-        $index = $this->checkpoints->newJsonlIndex();
+        $index = KeyIndex::emptyIndex();
         $index['e'] = bin2hex(random_bytes(4));
         $this->indexCache[\noneDB\Internal\Storage\Checkpoints::ckptPath($path)] = $index;
         $this->verifiedIndexes[\noneDB\Internal\Storage\Checkpoints::ckptPath($path)] = true;
         // No checkpoint yet (ck -1): the session writes one when it ends, with the first records (until then
         // the new segment replays from 0, which is the same index)
         $this->lockRegistry[$this->locks->getLockPath($dbname)]['touched'][$shardId === null ? 'main' : $shardId] = $shardId;
-        return true;
     }
 }

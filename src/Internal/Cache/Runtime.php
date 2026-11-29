@@ -17,23 +17,10 @@ final class Runtime
     }
 
 
-    // Configuration file name
-    public $configFile = '.nonedb';
     public $configLoaded = false;
     public $configData = null;
     public $configFilePath = null;    // Path of the loaded config file (null = none / dev mode)
     public $configFileDir = null;     // Directory relative dbDir paths in the file resolve against
-
-    // Placeholder keys shipped in the docs/templates; never accepted as a real secret
-    public $placeholderKeys = [
-        'CHANGE_THIS_TO_A_SECURE_RANDOM_STRING',
-        'YOUR_SECURE_RANDOM_STRING',
-        'YOUR_SECURE_RANDOM_STRING_HERE',
-        'GENERATE_UNIQUE_64_CHAR_STRING',
-        'your_secure_key',
-        'your_key',
-        'nonedb_123', // a default key that was published: as public as the examples
-    ];
 
     // secretKey values live outside the object so print_r/var_export/serialize can't leak them
     public $secretKeys = [];

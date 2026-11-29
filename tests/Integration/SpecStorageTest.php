@@ -918,7 +918,7 @@ class SpecStorageTest extends RegressionTestCase
         $this->assertSame([0, 1], array_column($db->find('bi', 0), 'key'));
     }
 
-    /** @test buffered records are flushed when the script ends normally (bufferAutoFlushOnShutdown) */
+    /** @test buffered records are flushed when the script ends normally (the flush registered at shutdown) */
     public function bufferedRecordsAreFlushedWhenTheProcessEnds(): void
     {
         $out = $this->runChild('$db = ' . $this->childDb(['bufferEnabled' => true, 'shardingEnabled' => false]) . ';

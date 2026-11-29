@@ -13,8 +13,6 @@ final class Writer
 {
     /** @var \noneDB\Internal\Core\Kernel */
     private $k;
-    /** @var \noneDB\Internal\Cache\Runtime */
-    private $rt;
 
     private $autoCreateDB;
     private $shardingEnabled;
@@ -33,7 +31,6 @@ final class Writer
     public function __construct(\noneDB\Internal\Core\Kernel $k)
     {
         $this->k = $k;
-        $this->rt = $k->rt;
         unset($this->checkpoints, $this->compaction, $this->db, $this->findFilter, $this->layoutSwitch, $this->records, $this->rules, $this->scope, $this->segments, $this->shardMeta, $this->shardRouter);
     }
 
@@ -73,7 +70,6 @@ final class Writer
         $this->shardMeta = null;
         $this->shardRouter = null;
         $this->k = null;
-        $this->rt = null;
     }
 
     // ==========================================

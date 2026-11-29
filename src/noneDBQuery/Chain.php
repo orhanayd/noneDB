@@ -33,7 +33,7 @@ trait noneDBQuery_Chain
      */
     public function like(string $field, string $pattern): self
     {
-        $this->likeFilters[] = ['field' => $field, 'pattern' => $pattern, 'like' => \noneDB\Internal\Query\Matcher::likeSpec($pattern)];
+        $this->likeFilters[] = ['field' => $field, 'like' => \noneDB\Internal\Query\Matcher::likeSpec($pattern)];
         return $this;
     }
 
@@ -127,7 +127,8 @@ trait noneDBQuery_Chain
      */
     public function whereIn(string $field, array $values): self
     {
-        $this->whereInFilters[] = ['field' => $field, 'values' => \noneDB\Internal\Query\Matcher::membership(array_values($values)), 'raw' => array_values($values)];
+        $values = array_values($values);
+        $this->whereInFilters[] = ['field' => $field, 'values' => \noneDB\Internal\Query\Matcher::membership($values), 'raw' => $values];
         return $this;
     }
 
@@ -170,7 +171,7 @@ trait noneDBQuery_Chain
      */
     public function notLike(string $field, string $pattern): self
     {
-        $this->notLikeFilters[] = ['field' => $field, 'pattern' => $pattern, 'like' => \noneDB\Internal\Query\Matcher::likeSpec($pattern)];
+        $this->notLikeFilters[] = ['field' => $field, 'like' => \noneDB\Internal\Query\Matcher::likeSpec($pattern)];
         return $this;
     }
 

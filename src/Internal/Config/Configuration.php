@@ -23,6 +23,17 @@ final class Configuration
         'lockRetryDelay', 'writerPriority', 'bufferEnabled', 'fieldIndexEnabled', 'spatialIndexEnabled', 'durability', 'cacheMemoryLimit', 'filePermissions',
         'directoryPermissions'];
 
+    /** Placeholder keys shipped in the docs/templates; never accepted as a real secret */
+    public const PLACEHOLDER_KEYS = [
+        'CHANGE_THIS_TO_A_SECURE_RANDOM_STRING',
+        'YOUR_SECURE_RANDOM_STRING',
+        'YOUR_SECURE_RANDOM_STRING_HERE',
+        'GENERATE_UNIQUE_64_CHAR_STRING',
+        'your_secure_key',
+        'your_key',
+        'nonedb_123', // a default key that was published: as public as the examples
+    ];
+
     /** @var \noneDB\Internal\Core\Kernel */
     private $k;
     /** @var \noneDB\Internal\Cache\Runtime */
@@ -38,7 +49,6 @@ final class Configuration
     private $durable;
     private $filePermissions;
     private $autoCompactThreshold;
-    private $keyFingerprint;
     private $lockRetryDelay;
     private $lockTimeout;
     private $shardSize;
@@ -51,7 +61,6 @@ final class Configuration
     private $configFilePath;
     private $configLoaded;
     private $devModeNoticeShown;
-    private $placeholderKeys;
     private $secretKeys;
     private $shutdownCleanupRegistered;
 
@@ -79,7 +88,6 @@ final class Configuration
         $this->durable = &$k->durable;
         $this->filePermissions = &$k->filePermissions;
         $this->autoCompactThreshold = &$k->autoCompactThreshold;
-        $this->keyFingerprint = &$k->keyFingerprint;
         $this->lockRetryDelay = &$k->lockRetryDelay;
         $this->lockTimeout = &$k->lockTimeout;
         $this->shardSize = &$k->shardSize;
@@ -92,7 +100,6 @@ final class Configuration
         $this->configFilePath = &$rt->configFilePath;
         $this->configLoaded = &$rt->configLoaded;
         $this->devModeNoticeShown = &$rt->devModeNoticeShown;
-        $this->placeholderKeys = &$rt->placeholderKeys;
         $this->secretKeys = &$rt->secretKeys;
         $this->shutdownCleanupRegistered = &$rt->shutdownCleanupRegistered;
     }
@@ -134,23 +141,24 @@ final class Configuration
      */
     private static function releaseInterruptedSessions()
     {
+        $rt = \noneDB\Internal\Cache\Runtime::get();
         // (a transaction holds no database lock while it still waits for its first one, or for the store's)
-        if (empty(\noneDB\Internal\Cache\Runtime::get()->lockRegistry) && \noneDB\Internal\Cache\Runtime::get()->txn === null) {
+        if (empty($rt->lockRegistry) && $rt->txn === null) {
             return;
         }
-        foreach (\noneDB\Internal\Cache\Runtime::get()->lockRegistry as $entry) {
+        foreach ($rt->lockRegistry as $entry) {
             @flock($entry['fp'], LOCK_UN);
             @fclose($entry['fp']);
         }
-        \noneDB\Internal\Cache\Runtime::get()->lockRegistry = [];
+        $rt->lockRegistry = [];
         // A transaction it was inside is over, as for a killed process: what it wrote is undone by the next session
         // of each database (the journal in its lock file), also one of this very shutdown (a buffer that is flushed)
-        \noneDB\Internal\Cache\Runtime::get()->txn = null;
-        foreach (\noneDB\Internal\Cache\Runtime::get()->storeLocks as $held) {
+        $rt->txn = null;
+        foreach ($rt->storeLocks as $held) {
             @flock($held['fp'], LOCK_UN);
             @fclose($held['fp']);
         }
-        \noneDB\Internal\Cache\Runtime::get()->storeLocks = [];
+        $rt->storeLocks = [];
         \noneDB\Internal\Cache\CacheManager::clearStaticCache();
     }
 
@@ -196,7 +204,6 @@ final class Configuration
     {
         $this->secretKeys[spl_object_id($this->k)] = $key;
         $this->cloneSourceId = spl_object_id($this->k);
-        $this->keyFingerprint = null;
     }
 
     /**
@@ -220,10 +227,6 @@ final class Configuration
 
         // Load (and cache) the file config once per process
         if (!$this->configLoaded) {
-            $this->configData = null;
-            $this->configFilePath = null;
-            $this->configFileDir = null;
-
             $configPath = self::findConfigFile();
             if ($configPath !== null) {
                 $content = @file_get_contents($configPath);
@@ -263,7 +266,7 @@ final class Configuration
             return;
         }
 
-        if (self::isDevModeEnabled()) {
+        if (self::isDevMode()) {
             $this->devMode = true;
             $projectRoot = self::projectRoot();
             if ($this->dbDir === null) {
@@ -289,10 +292,9 @@ final class Configuration
     }
 
     /**
-     * Candidate config file locations, in priority order
-     * @return array
+     * The first config file of the candidate locations, in priority order
      */
-    private static function configSearchPaths(): array
+    private static function findConfigFile(): ?string
     {
         $dirs = [self::scriptDir(), __DIR__];
         $root = self::projectRoot();
@@ -303,16 +305,8 @@ final class Configuration
         if ($cwd !== false) {
             $dirs[] = $cwd;
         }
-        $paths = [];
         foreach (array_unique($dirs) as $dir) {
-            $paths[] = rtrim($dir, '/\\') . '/' . \noneDB\Internal\Cache\Runtime::get()->configFile;
-        }
-        return $paths;
-    }
-
-    private static function findConfigFile(): ?string
-    {
-        foreach (self::configSearchPaths() as $path) {
+            $path = rtrim($dir, '/\\') . '/.nonedb';
             if (is_file($path)) {
                 return $path;
             }
@@ -326,23 +320,15 @@ final class Configuration
     private static function scriptDir(): string
     {
         $script = $_SERVER['SCRIPT_FILENAME'] ?? '';
-        $dir = null;
         if ($script !== '') {
             $real = realpath($script);
-            if ($real !== false) {
-                $dir = dirname($real);
-            } else {
-                $realDir = realpath(dirname($script));
-                if ($realDir !== false) {
-                    $dir = $realDir;
-                }
+            $dir = $real !== false ? dirname($real) : realpath(dirname($script));
+            if ($dir !== false) {
+                return $dir;
             }
         }
-        if ($dir === null) {
-            $cwd = getcwd();
-            $dir = $cwd !== false ? $cwd : __DIR__;
-        }
-        return $dir;
+        $cwd = getcwd();
+        return $cwd !== false ? $cwd : __DIR__;
     }
 
     /**
@@ -356,13 +342,6 @@ final class Configuration
             return substr(__DIR__, 0, $pos);
         }
         return __DIR__;
-    }
-
-    private static function isDevModeEnabled(): bool
-    {
-        return getenv('NONEDB_DEV_MODE') === 'true'
-            || getenv('NONEDB_DEV_MODE') === '1'
-            || (defined('NONEDB_DEV_MODE') && NONEDB_DEV_MODE === true);
     }
 
     private static function isAbsolutePath(string $path): bool
@@ -674,7 +653,7 @@ final class Configuration
                 . "(generate one with: php -r \"echo bin2hex(random_bytes(32));\")."
             );
         }
-        if (in_array($key, $this->placeholderKeys, true)) {
+        if (in_array($key, self::PLACEHOLDER_KEYS, true)) {
             throw new \InvalidArgumentException(
                 "noneDB: 'secretKey' is a publicly known key (an example placeholder or a published default key). "
                 . "Replace it with a random secret (php -r \"echo bin2hex(random_bytes(32));\"); databases written with it "
@@ -711,10 +690,11 @@ final class Configuration
      */
     public static function clearConfigCache(): void
     {
-        \noneDB\Internal\Cache\Runtime::get()->configLoaded = false;
-        \noneDB\Internal\Cache\Runtime::get()->configData = null;
-        \noneDB\Internal\Cache\Runtime::get()->configFilePath = null;
-        \noneDB\Internal\Cache\Runtime::get()->configFileDir = null;
+        $rt = \noneDB\Internal\Cache\Runtime::get();
+        $rt->configLoaded = false;
+        $rt->configData = null;
+        $rt->configFilePath = null;
+        $rt->configFileDir = null;
     }
 
     /**
@@ -723,7 +703,9 @@ final class Configuration
      */
     public static function isDevMode(): bool
     {
-        return self::isDevModeEnabled();
+        return getenv('NONEDB_DEV_MODE') === 'true'
+            || getenv('NONEDB_DEV_MODE') === '1'
+            || (defined('NONEDB_DEV_MODE') && NONEDB_DEV_MODE === true);
     }
 
     /**

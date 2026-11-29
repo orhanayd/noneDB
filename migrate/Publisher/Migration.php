@@ -35,7 +35,7 @@ final class Migration
         $this->dir = rtrim($dir, '/') . '/';
         $this->sourceKey = $sourceKey;
         $this->targetKey = $targetKey;
-        $this->options = $options + ['db' => null, 'rebuildFromData' => false, 'flushing' => null, 'shardSize' => 10000, 'verify' => false];
+        $this->options = $options;
     }
 
     /**
@@ -167,10 +167,7 @@ final class Migration
             }
         }
         // The files the run moves, by database ('': leftovers and files of the directory)
-        $files = [];
-        foreach ($targets as $name => $source) {
-            $files[$name] = $source->files;
-        }
+        $files = array_column($targets, 'files', 'name');
         $report['completesKey'] = count($targets) === count($scan['databases']) && $report['result'] === 'READY';
         if ($report['completesKey']) {
             $own = array_merge($scan['keyFiles'], ...array_values($scan['leftovers']));
@@ -187,8 +184,7 @@ final class Migration
                 $report['bytes'] += filesize($this->dir . $file);
             }
         }
-        $store = $this->readStore();
-        $report['store'] = $store === null ? 'none' : 'valid';
+        $report['store'] = $this->readStore() === null ? 'none' : 'valid';
         return ['report' => $report, 'targets' => $targets, 'files' => $files];
     }
 
@@ -245,11 +241,10 @@ final class Migration
             $this->verifyFingerprints($journal);
             if ($state === 'DISCOVERED') {
                 $journal = $this->backup($journal);
-                $state = 'BACKED_UP';
             } elseif ($state !== 'PUBLISHING') {
                 Backup::verify($journal['backup']);
             }
-            if ($state === 'BACKED_UP' || $state === 'STAGING' || $state === 'VERIFIED') {
+            if ($state !== 'PUBLISHING') {
                 $journal = $this->stage($journal);
             }
             $journal = $this->publish($journal);
@@ -261,7 +256,9 @@ final class Migration
     private function backup(array $journal): array
     {
         $store = $this->readStore();
-        Backup::create(rtrim($this->dir, '/'), $journal['backup'], self::names($journal['files']), ['run' => $journal['id'],
+        $names = array_keys(self::prints($journal['files']));
+        sort($names);
+        Backup::create(rtrim($this->dir, '/'), $journal['backup'], $names, ['run' => $journal['id'],
             'dir' => realpath($this->dir), 'created' => time(), 'sourceKeyCheck' => $journal['sourceKeyCheck'],
             'databases' => $journal['targets'], 'store' => $store]);
         $journal['state'] = 'BACKED_UP';
@@ -386,6 +383,7 @@ final class Migration
         }
         $retained = $this->dir . '.nonedb-retained/' . $journal['id'];
         Files::makeDir($retained . '/files');
+        $entries = [];
         foreach (self::prints($journal['files']) as $file => $fingerprint) {
             if (is_file($this->dir . $file)) {
                 $this->unlock($this->dir . $file);
@@ -395,13 +393,10 @@ final class Migration
             } elseif (!is_file("$retained/files/$file")) {
                 throw new Stop('FAILED', "$file is neither in the directory nor retained: the run's state contradicts its files");
             }
+            $entries[] = ['name' => $file, 'size' => $fingerprint[0], 'sha256' => $fingerprint[3]];
         }
         Files::syncDir("$retained/files");
         Files::syncDir(rtrim($this->dir, '/'));
-        $entries = [];
-        foreach (self::prints($journal['files']) as $file => $fingerprint) {
-            $entries[] = ['name' => $file, 'size' => $fingerprint[0], 'sha256' => $fingerprint[3]];
-        }
         Files::writeAtomic("$retained/manifest.json", StoreRecord::sealRecord(['magic' => 'NONEDB4', 'kind' => 'migration-retained',
             'run' => $journal['id'], 'backup' => $journal['backup'], 'files' => $entries]));
         self::point('applied:retained'); // @test
@@ -413,7 +408,7 @@ final class Migration
         self::point('applied:unmarked'); // @test
         Files::removeTree($this->staging());
         // Closed before the final check: the engine opens no store while a maintenance journal is open
-        Journal::close(rtrim($this->dir, '/'), $journal['backup'] . '/journal.done.json');
+        Journal::close($this->dir, $journal['backup'] . '/journal.done.json');
         self::point('closed'); // @test
         return $journal;
     }
@@ -492,22 +487,8 @@ final class Migration
                 $paths[] = $path;
             }
         }
-        foreach ($paths as $path) {
-            $fp = Files::openLock($path);
-            $busy = $fp !== false && !flock($fp, LOCK_EX | LOCK_NB);
-            if ($fp === false || $busy) {
-                if ($fp !== false) {
-                    fclose($fp);
-                }
-                foreach ($this->locks as $held) {
-                    flock($held, LOCK_UN);
-                    fclose($held);
-                }
-                $this->locks = [];
-                throw $busy ? new Stop('MAINTENANCE_BUSY', basename($path) . ' is locked by another process; nothing was changed')
-                    : new Stop('FAILED', "cannot open $path (permissions of the directory?); nothing was changed");
-            }
-            $this->locks[$path] = $fp;
+        $this->locks = Files::lockAll($paths, false);
+        foreach ($this->locks as $path => $fp) {
             Files::keepLocked($path, $fp);
         }
     }
@@ -557,13 +538,6 @@ final class Migration
     private static function prints(array $groups): array
     {
         return array_merge(...array_values($groups));
-    }
-
-    private static function names(array $groups): array
-    {
-        $names = array_keys(self::prints($groups));
-        sort($names);
-        return $names;
     }
 
     /**
@@ -626,7 +600,7 @@ final class Migration
         $gen = preg_match('/^(\d+):/', $record, $m) ? (int)$m[1] : 1;
         $fp = @fopen($lockPath, 'c+');
         $state = str_pad(implode(' ', array_merge([$gen . ':' . bin2hex(random_bytes(4))], $flags)), 128);
-        if ($fp === false || fwrite($fp, $state) !== 128 || !fflush($fp) || !Files::syncHandle($fp)) {
+        if ($fp === false || fwrite($fp, $state) !== 128 || !fflush($fp) || !@fsync($fp)) {
             throw new Stop('FAILED', "cannot write the state record of $lockPath");
         }
         fclose($fp);
@@ -634,7 +608,7 @@ final class Migration
 
     private function write(array $journal): void
     {
-        Journal::write(rtrim($this->dir, '/'), $journal);
+        Journal::write($this->dir, $journal);
         self::point('state:' . $journal['state']); // @test
     }
 

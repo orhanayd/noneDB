@@ -4,7 +4,7 @@
 
 namespace noneDB\Internal\Index\Spatial;
 
-use function array_diff, array_key_exists, array_merge, array_values, in_array, is_int;
+use function array_diff, array_key_exists, array_values, in_array, is_int;
 
 /**
  * @internal
@@ -13,16 +13,12 @@ final class SpatialIndexApi
 {
     /** @var \noneDB\Internal\Core\Kernel */
     private $k;
-    /** @var \noneDB\Internal\Cache\Runtime */
-    private $rt;
 
     private $autoCreateDB;
-    private $spatialIndexCache;
     private $spatialIndexEnabled;
     private $buffer;
     private $db;
     private $fieldIndex;
-    private $io;
     private $layout;
     private $locks;
     private $rtree;
@@ -31,8 +27,7 @@ final class SpatialIndexApi
     public function __construct(\noneDB\Internal\Core\Kernel $k)
     {
         $this->k = $k;
-        $this->rt = $k->rt;
-        unset($this->buffer, $this->db, $this->fieldIndex, $this->io, $this->layout, $this->locks, $this->rtree, $this->segments);
+        unset($this->buffer, $this->db, $this->fieldIndex, $this->layout, $this->locks, $this->rtree, $this->segments);
     }
 
     /**
@@ -43,7 +38,6 @@ final class SpatialIndexApi
     {
         $k = $this->k;
         $this->autoCreateDB = &$k->autoCreateDB;
-        $this->spatialIndexCache = &$k->spatialIndexCache;
         $this->spatialIndexEnabled = &$k->spatialIndexEnabled;
     }
 
@@ -63,13 +57,11 @@ final class SpatialIndexApi
         $this->buffer = null;
         $this->db = null;
         $this->fieldIndex = null;
-        $this->io = null;
         $this->layout = null;
         $this->locks = null;
         $this->rtree = null;
         $this->segments = null;
         $this->k = null;
-        $this->rt = null;
     }
 
     // ==========================================
@@ -143,13 +135,7 @@ final class SpatialIndexApi
 
     private function dropSpatialIndexUnlocked(string $dbname, string $field): array
     {
-        foreach (array_merge([null], $this->segments->isSharded($dbname) ? $this->segments->listSegments($dbname) : []) as $segment) {
-            foreach ([$this->rtree->getSpatialIndexPath($dbname, $field, $segment)] as $path) {
-                $this->io->fsUnlink($path);
-                unset($this->spatialIndexCache[$path]);
-            }
-        }
-        $this->rtree->dropGlobalSpatialIndex($dbname, $field);
+        $this->rtree->removeSpatialIndexFiles($dbname, $field);
 
         if ($this->segments->dbExists($dbname)) {
             $manifest = $this->fieldIndex->getIndexManifest($dbname);
@@ -169,13 +155,8 @@ final class SpatialIndexApi
     {
         $dbname = $this->layout->normalizeDbName($dbname);
         return $this->locks->withReadLock($dbname, function () use ($dbname) {
-            return $this->getSpatialIndexesUnlocked($dbname);
+            return $this->segments->dbExists($dbname) ? $this->fieldIndex->getIndexManifest($dbname)['spatial'] : [];
         });
-    }
-
-    private function getSpatialIndexesUnlocked(string $dbname): array
-    {
-        return $this->segments->dbExists($dbname) ? $this->fieldIndex->getIndexManifest($dbname)['spatial'] : [];
     }
 
     /**
@@ -188,22 +169,13 @@ final class SpatialIndexApi
     {
         $dbname = $this->layout->normalizeDbName($dbname);
         return $this->locks->withLock($dbname, true, function () use ($dbname, $field) {
-            return $this->rebuildSpatialIndexUnlocked($dbname, $field);
+            if (!$this->spatialIndexEnabled) {
+                // Checked before dropping anything: a drop must not succeed where the create then fails
+                return ['success' => false, 'indexed' => 0, 'error' => 'Spatial indexing is disabled'];
+            }
+            $nodeSize = $this->segments->dbExists($dbname) ? ($this->fieldIndex->getIndexManifest($dbname)['spatialOptions'][$field]['nodeSize'] ?? null) : null;
+            $this->dropSpatialIndexUnlocked($dbname, $field);
+            return $this->createSpatialIndexUnlocked($dbname, $field, $nodeSize ? ['nodeSize' => $nodeSize] : []);
         }, 'rebuildSpatialIndex');
-    }
-
-    private function rebuildSpatialIndexUnlocked(string $dbname, string $field): array
-    {
-        if (!$this->spatialIndexEnabled) {
-            // Checked before dropping anything: a drop must not succeed where the create then fails
-            return ['success' => false, 'indexed' => 0, 'error' => 'Spatial indexing is disabled'];
-        }
-        $options = [];
-        $nodeSize = $this->segments->dbExists($dbname) ? ($this->fieldIndex->getIndexManifest($dbname)['spatialOptions'][$field]['nodeSize'] ?? null) : null;
-        if ($nodeSize) {
-            $options['nodeSize'] = $nodeSize;
-        }
-        $this->dropSpatialIndexUnlocked($dbname, $field);
-        return $this->createSpatialIndexUnlocked($dbname, $field, $options);
     }
 }

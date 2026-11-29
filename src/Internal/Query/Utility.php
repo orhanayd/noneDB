@@ -13,8 +13,6 @@ final class Utility
 {
     /** @var \noneDB\Internal\Core\Kernel */
     private $k;
-    /** @var \noneDB\Internal\Cache\Runtime */
-    private $rt;
 
     private $fieldIndexEnabled;
     private $cache;
@@ -29,7 +27,6 @@ final class Utility
     public function __construct(\noneDB\Internal\Core\Kernel $k)
     {
         $this->k = $k;
-        $this->rt = $k->rt;
         unset($this->cache, $this->fieldIndex, $this->findFilter, $this->layout, $this->locks, $this->planner, $this->records, $this->segments);
     }
 
@@ -64,7 +61,6 @@ final class Utility
         $this->records = null;
         $this->segments = null;
         $this->k = null;
-        $this->rt = null;
     }
 
     // ==========================================
@@ -81,18 +77,13 @@ final class Utility
     {
         $dbname = $this->layout->normalizeDbName($dbname);
         return $this->locks->withReadLock($dbname, function () use ($dbname, $filter) {
-            return $this->firstUnlocked($dbname, $filter);
+            $first = null;
+            $this->planner->eachMatch($dbname, $filter, function (array $records) use (&$first) {
+                $first = reset($records);
+                return false;
+            });
+            return $first;
         });
-    }
-
-    private function firstUnlocked($dbname, $filter = 0)
-    {
-        $first = null;
-        $this->planner->eachMatch($dbname, $filter, function (array $records) use (&$first) {
-            $first = reset($records);
-            return false;
-        });
-        return $first;
     }
 
     /**
@@ -105,17 +96,12 @@ final class Utility
     {
         $dbname = $this->layout->normalizeDbName($dbname);
         return $this->locks->withReadLock($dbname, function () use ($dbname, $filter) {
-            return $this->lastUnlocked($dbname, $filter);
+            $last = null;
+            $this->planner->eachMatch($dbname, $filter, function (array $records) use (&$last) {
+                $last = end($records);
+            }, true);
+            return $last;
         });
-    }
-
-    private function lastUnlocked($dbname, $filter = 0)
-    {
-        $last = null;
-        $this->planner->eachMatch($dbname, $filter, function (array $records) use (&$last) {
-            $last = end($records);
-        }, true);
-        return $last;
     }
 
     /**
@@ -128,18 +114,13 @@ final class Utility
     {
         $dbname = $this->layout->normalizeDbName($dbname);
         return $this->locks->withReadLock($dbname, function () use ($dbname, $filter) {
-            return $this->existsUnlocked($dbname, $filter);
+            $found = false;
+            $this->planner->eachMatch($dbname, $filter, function () use (&$found) {
+                $found = true;
+                return false;
+            });
+            return $found;
         });
-    }
-
-    private function existsUnlocked($dbname, $filter)
-    {
-        $found = false;
-        $this->planner->eachMatch($dbname, $filter, function () use (&$found) {
-            $found = true;
-            return false;
-        });
-        return $found;
     }
 
     /**
@@ -155,38 +136,33 @@ final class Utility
     {
         $dbname = $this->layout->normalizeDbName($dbname);
         return $this->locks->withReadLock($dbname, function () use ($dbname, $field, $min, $max, $filter) {
-            return $this->betweenUnlocked($dbname, $field, $min, $max, $filter);
-        });
-    }
-
-    private function betweenUnlocked($dbname, $field, $min, $max, $filter = 0)
-    {
-        // Same comparison as query()->between(): numbers (and numeric strings) numerically, strings
-        // lexically; null, booleans, arrays and number-vs-text are never in range
-        $result = [];
-        $collect = function (array $records) use ($field, $min, $max, &$result) {
-            foreach ($records as $record) {
-                if (array_key_exists($field, $record)) {
-                    $value = $record[$field];
-                } else {
-                    $value = Values::fieldValue($record, $field, $has); // a path
-                    if (!$has) {
-                        continue;
+            // Same comparison as query()->between(): numbers (and numeric strings) numerically, strings
+            // lexically; null, booleans, arrays and number-vs-text are never in range
+            $result = [];
+            $collect = function (array $records) use ($field, $min, $max, &$result) {
+                foreach ($records as $record) {
+                    if (array_key_exists($field, $record)) {
+                        $value = $record[$field];
+                    } else {
+                        $value = Values::fieldValue($record, $field, $has); // a path
+                        if (!$has) {
+                            continue;
+                        }
+                    }
+                    $lo = Values::compareValues($value, $min);
+                    $hi = Values::compareValues($value, $max);
+                    if ($lo !== null && $hi !== null && $lo >= 0 && $hi <= 0) {
+                        $result[] = $record;
                     }
                 }
-                $lo = Values::compareValues($value, $min);
-                $hi = Values::compareValues($value, $max);
-                if ($lo !== null && $hi !== null && $lo >= 0 && $hi <= 0) {
-                    $result[] = $record;
-                }
+            };
+            // An indexed field: only the records whose value the field index puts in range are read
+            if (!$this->eachRangeCandidate($dbname, $field, ['$gte' => $min, '$lte' => $max], $filter, $collect)
+                && !$this->planner->eachMatch($dbname, $filter, $collect, true)) {
+                return false;
             }
-        };
-        // An indexed field: only the records whose value the field index puts in range are read
-        if (!$this->eachRangeCandidate($dbname, $field, ['$gte' => $min, '$lte' => $max], $filter, $collect)
-            && !$this->planner->eachMatch($dbname, $filter, $collect, true)) {
-            return false;
-        }
-        return $result;
+            return $result;
+        });
     }
 
     /**

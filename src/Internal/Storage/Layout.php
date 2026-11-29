@@ -35,7 +35,7 @@ final class Layout
     private $cache;
     private $io;
     private $locks;
-    private $recovery;
+    private $recovery; // @test
     private $recoveryLog;
     private $store;
     private $sync;
@@ -45,7 +45,8 @@ final class Layout
     {
         $this->k = $k;
         $this->rt = $k->rt;
-        unset($this->cache, $this->io, $this->locks, $this->recovery, $this->recoveryLog, $this->store, $this->sync, $this->txnJournal);
+        unset($this->cache, $this->io, $this->locks, $this->recoveryLog, $this->store, $this->sync, $this->txnJournal);
+        unset($this->recovery); // @test
     }
 
     /**
@@ -87,7 +88,7 @@ final class Layout
         $this->cache = null;
         $this->io = null;
         $this->locks = null;
-        $this->recovery = null;
+        $this->recovery = null; // @test
         $this->recoveryLog = null;
         $this->store = null;
         $this->sync = null;
@@ -258,28 +259,29 @@ final class Layout
 
     public function writeGenerationMetadata($dbname, $generation, array $identity, $layout)
     {
-        $record = ['magic' => 'NONEDB4', 'kind' => 'generation'] + $identity + ['generation' => $generation, 'layout' => $layout];
-        if (!$this->io->writeFileAtomic($this->dbHome($dbname) . 'generations/' . $generation . '/metadata', \noneDB\Internal\Storage\StoreRecord::sealRecord($record), 'durable')) {
-            throw new \RuntimeException("noneDB: cannot write the metadata of generation {$generation} of database '{$dbname}'");
-        }
+        $this->writeRecord($dbname, 'generations/' . $generation . '/metadata', ['magic' => 'NONEDB4', 'kind' => 'generation'] + $identity + ['generation' => $generation, 'layout' => $layout], "the metadata of generation {$generation}");
     }
 
     private function writeCurrentRecord($dbname, $databaseId, $generation)
     {
-        $record = ['magic' => 'NONEDB4', 'kind' => 'current', 'databaseId' => $databaseId, 'generation' => $generation];
-        if (!$this->io->writeFileAtomic($this->dbHome($dbname) . 'CURRENT', \noneDB\Internal\Storage\StoreRecord::sealRecord($record), 'durable')) {
-            throw new \RuntimeException("noneDB: cannot write CURRENT of database '{$dbname}'");
-        }
+        $this->writeRecord($dbname, 'CURRENT', ['magic' => 'NONEDB4', 'kind' => 'current', 'databaseId' => $databaseId, 'generation' => $generation], 'CURRENT');
         $this->currentGenerations[$this->locks->getLockPath($dbname)] = $generation;
     }
 
     private function writeFormatRecord($dbname, array $identity)
     {
-        $record = ['magic' => 'NONEDB4', 'kind' => 'database'] + $identity;
-        if (!$this->io->writeFileAtomic($this->dbHome($dbname) . 'FORMAT', \noneDB\Internal\Storage\StoreRecord::sealRecord($record), 'durable')) {
-            throw new \RuntimeException("noneDB: cannot write FORMAT of database '{$dbname}'");
+        $sealed = $this->writeRecord($dbname, 'FORMAT', ['magic' => 'NONEDB4', 'kind' => 'database'] + $identity, 'FORMAT');
+        $this->formatRecords[$this->locks->getLockPath($dbname)] = \noneDB\Internal\Storage\StoreRecord::openRecord($sealed, 'database');
+    }
+
+    /** Seal a record and write it to a file of the database's directory (durable); the bytes written */
+    private function writeRecord($dbname, $file, array $record, $what)
+    {
+        $sealed = \noneDB\Internal\Storage\StoreRecord::sealRecord($record);
+        if (!$this->io->writeFileAtomic($this->dbHome($dbname) . $file, $sealed, 'durable')) {
+            throw new \RuntimeException("noneDB: cannot write {$what} of database '{$dbname}'");
         }
-        $this->formatRecords[$this->locks->getLockPath($dbname)] = \noneDB\Internal\Storage\StoreRecord::openRecord(\noneDB\Internal\Storage\StoreRecord::sealRecord($record), 'database');
+        return $sealed;
     }
 
     /**

@@ -127,7 +127,7 @@ final class ShardMeta
                         $meta = $this->deriveShardMeta($dbname);
                         foreach ($meta['shards'] as $i => $shard) {
                             $index = $this->checkpoints->readJsonlIndex($dbname, (int)$shard['id']);
-                            $meta['shards'][$i]['count'] = $index === null ? 0 : \noneDB\Internal\Storage\KeyIndex::count($index);
+                            $meta['shards'][$i]['count'] = $index === null ? 0 : $index['live'];
                             $meta['totalRecords'] += $meta['shards'][$i]['count'];
                             unset($index);
                             $this->cache->evictBetweenSegments();
@@ -223,7 +223,6 @@ final class ShardMeta
      * Write shard metadata (caller holds the exclusive lock)
      * @param string $dbname
      * @param array $meta
-     * @return bool
      * @throws \RuntimeException when shards.json can't be written
      */
     public function writeMeta($dbname, $meta, $sync = false)
@@ -234,7 +233,6 @@ final class ShardMeta
             throw new \RuntimeException("noneDB: failed to write metadata of database '{$dbname}'");
         }
         $this->metaCache[$path] = $meta;
-        return true;
     }
 
     /**
@@ -262,7 +260,7 @@ final class ShardMeta
                 continue;
             }
             $index = $this->checkpoints->readJsonlIndex($dbname, (int)$shard['id']);
-            $count = $index === null ? 0 : \noneDB\Internal\Storage\KeyIndex::count($index);
+            $count = $index === null ? 0 : $index['live'];
             $meta['shards'][$i]['count'] = $count;
             $total += $count;
             if ($index !== null) {

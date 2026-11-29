@@ -20,22 +20,6 @@ final class Values
     public const TYPES = ['string', 'int', 'float', 'number', 'bool', 'null', 'array', 'object'];
 
     /**
-     * Bind what this service uses: the instance's values and the process-wide ones by reference, the
-     * other services by handle (Kernel calls it once every service exists)
-     */
-    public function bind(): void
-    {
-    }
-
-    /**
-     * Drop the handles to the kernel and the other services (the instance is gone)
-     */
-    public function unbind(): void
-    {
-    }
-
-
-    /**
      * The segments of a field name read as a path: a name with "." and no empty segment ("a.b.c"); null for a
      * name of its own ("city", "a..b", ".a")
      * @return string[]|null
@@ -113,15 +97,6 @@ final class Values
             }
         }
         return false;
-    }
-
-    /**
-     * valueKey() for the query builder
-     * @return \Closure
-     */
-    public function valueKeyFunction()
-    {
-        return \Closure::fromCallable([self::class, 'valueKey']);
     }
 
     /**
@@ -217,14 +192,6 @@ final class Values
         return [5, (string)json_encode($v)];
     }
 
-    /**
-     * sortKey() for the query builder
-     * @return \Closure
-     */
-    public function sortKeyFunction()
-    {
-        return \Closure::fromCallable([self::class, 'sortKey']);
-    }
     /**
      * True when mbstring can be used for Unicode case folding (like(), search())
      * @internal used by noneDBQuery; not part of the public API

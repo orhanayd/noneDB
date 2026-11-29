@@ -128,12 +128,6 @@ final class TxnJournal
         return self::line(substr($id, 0, 8) . " f {$segment} {$size} {$h} {$deleted}");
     }
 
-    /** The line of a derived file written while the transaction had appended to its segment */
-    public static function derivedLine(string $id, string $path): string
-    {
-        return self::line(substr($id, 0, 8) . " d {$path}");
-    }
-
     /**
      * The lines of transaction $id in the bytes after the header: ['f', segment, size, h, deleted] and ['d', path],
      * up to the first that is no line of it (an unfinished one, the empty line that ends them, a line of an
@@ -243,7 +237,7 @@ final class TxnJournal
      */
     public function noteDerived($dbname, $lock, $path): void
     {
-        $this->extend($dbname, $lock, self::derivedLine($this->lockRegistry[$lock]['scope']['journal']['id'], substr($path, strlen($this->layout->genDir($dbname)))));
+        $this->extend($dbname, $lock, self::line(substr($this->lockRegistry[$lock]['scope']['journal']['id'], 0, 8) . ' d ' . substr($path, strlen($this->layout->genDir($dbname)))));
     }
 
     /** One more line, over the empty line that ended them, with a new empty line after it (durable mode: synced) */
@@ -288,7 +282,11 @@ final class TxnJournal
             $this->recovery->fault('txn:commit', ['db' => $dbname]); // @test
         } // @test
         $this->writeEnd($lock, false);
-        $this->committed($lock);
+        // The commit point is passed: what the write appended is data, nothing of it is cut from here on
+        $this->lockRegistry[$lock]['scope']['marks'] = [];
+        $this->lockRegistry[$lock]['scope']['derived'] = [];
+        $this->lockRegistry[$lock]['scope']['counters'] = null;
+        $this->lockRegistry[$lock]['scope']['journal'] = null;
         if ($this->faultHook !== null) { // @test
             $this->recovery->fault('txn:committed', ['db' => $dbname]); // @test
         } // @test
@@ -319,15 +317,6 @@ final class TxnJournal
         foreach ($created as $dir => $unused) {
             $this->sync->requireSync(null, $dir, 'dir');
         }
-    }
-
-    /** The commit point is passed: what the write appended is data, nothing of it is cut from here on */
-    public function committed($lock): void
-    {
-        $this->lockRegistry[$lock]['scope']['marks'] = [];
-        $this->lockRegistry[$lock]['scope']['derived'] = [];
-        $this->lockRegistry[$lock]['scope']['counters'] = null;
-        $this->lockRegistry[$lock]['scope']['journal'] = null;
     }
 
     /**
@@ -985,16 +974,6 @@ final class TxnJournal
                 $this->removeMarkerIfUnused($id);
             }
         }
-    }
-
-    /**
-     * A lock file opened by its path to read what it says, without its lock (key maintenance); false when the path
-     * is no file: a directory opens too, and reading it is a PHP notice
-     * @return resource|false
-     */
-    public static function openLockFile(string $path)
-    {
-        return is_file($path) ? @fopen($path, 'rb') : false;
     }
 
     /**

@@ -107,14 +107,8 @@ final class Maintenance
     {
         $dbname = $this->layout->normalizeDbName($dbname);
         return $this->locks->withLock($dbname, true, function () use ($dbname) {
-            return $this->flushUnlocked($dbname);
+            return ['success' => true, 'flushed' => $this->buffer->flushPendingBuffers($dbname), 'error' => null];
         }, 'flush');
-    }
-
-    private function flushUnlocked($dbname)
-    {
-        $flushed = $this->buffer->flushPendingBuffers($dbname);
-        return ['success' => true, 'flushed' => $flushed, 'error' => null];
     }
 
     /**
@@ -137,8 +131,7 @@ final class Maintenance
         }
         $total = 0;
         foreach (array_keys($names) as $dbname) {
-            $result = $this->flush((string)$dbname);
-            $total += $result['flushed'];
+            $total += $this->flush((string)$dbname)['flushed'];
         }
         return ['databases' => count($names), 'flushed' => $total];
     }
@@ -151,32 +144,22 @@ final class Maintenance
     public function getBufferInfo($dbname)
     {
         $dbname = $this->layout->normalizeDbName($dbname);
-        $fn = function () use ($dbname) {
-            return $this->getBufferInfoUnlocked($dbname);
-        };
-        return $this->locks->withLock($dbname, false, $fn);
-    }
-
-    private function getBufferInfoUnlocked($dbname)
-    {
-        $info = [
-            'enabled' => $this->bufferEnabled,
-            'sizeLimit' => $this->bufferSizeLimit,
-            'countLimit' => $this->bufferCountLimit,
-            'flushInterval' => $this->bufferFlushInterval,
-            'buffers' => []
-        ];
-        $describe = function ($path) {
+        return $this->locks->withLock($dbname, false, function () use ($dbname) {
+            $path = $this->buffer->getBufferPath($dbname);
             clearstatcache(true, $path);
             $exists = file_exists($path) && filesize($path) > 0;
             return [
-                'exists' => $exists,
-                'size' => $exists ? (int)filesize($path) : 0,
-                'records' => $exists ? $this->buffer->getBufferRecordCount($path) : 0
+                'enabled' => $this->bufferEnabled,
+                'sizeLimit' => $this->bufferSizeLimit,
+                'countLimit' => $this->bufferCountLimit,
+                'flushInterval' => $this->bufferFlushInterval,
+                'buffers' => ['main' => [
+                    'exists' => $exists,
+                    'size' => $exists ? (int)filesize($path) : 0,
+                    'records' => $exists ? $this->buffer->getBufferRecordCount($path) : 0
+                ]]
             ];
-        };
-        $info['buffers']['main'] = $describe($this->buffer->getBufferPath($dbname));
-        return $info;
+        });
     }
 
     /**
@@ -235,53 +218,43 @@ final class Maintenance
         $dbname = $this->layout->normalizeDbName($dbname);
         return $this->locks->withLock($dbname, true, function () use ($dbname) {
             $this->scope->refuseInUncommittedWrite($dbname, 'compact');
-            return $this->compactUnlocked($dbname);
-        }, 'compact');
-    }
+            $this->buffer->flushPendingBuffers($dbname);
+            if (!$this->segments->dbExists($dbname)) {
+                return ['success' => false, 'freedSlots' => 0, 'status' => 'database_not_found'];
+            }
 
-    private function compactUnlocked($dbname)
-    {
-        $result = array("success" => false, "freedSlots" => 0);
-        $this->buffer->flushPendingBuffers($dbname);
-        if (!$this->segments->dbExists($dbname)) {
-            $result['status'] = 'database_not_found';
+            $sharded = $this->segments->isSharded($dbname);
+            $freed = 0;
+            if ($sharded) {
+                $meta = $this->shardMeta->getCachedMeta($dbname, true);
+                $freed = (int)($meta['deletedCount'] ?? 0);
+            }
+            $total = 0;
+            foreach ($this->segments->listSegments($dbname) as $segment) {
+                $compacted = $this->compaction->compactJsonl($dbname, $segment);
+                if (!$sharded) {
+                    $freed += $compacted['freed'];
+                }
+                $total += $compacted['compacted'];
+                $this->cache->evictBetweenSegments();
+            }
+            if ($sharded) {
+                $this->removeEmptyShards($dbname);
+                $meta = $this->shardMeta->getCachedMeta($dbname, true);
+                foreach ($meta['shards'] as $i => $shard) {
+                    $meta['shards'][$i]['deleted'] = 0;
+                }
+                $meta['deletedCount'] = 0;
+                $meta['totalRecords'] = $total;
+                $this->shardMeta->writeMeta($dbname, $meta);
+            }
+
+            $result = ['success' => true, 'freedSlots' => $freed, 'totalRecords' => $total, 'sharded' => $sharded];
+            if ($sharded) {
+                $result['newShardCount'] = count($this->segments->listSegments($dbname));
+            }
             return $result;
-        }
-
-        $sharded = $this->segments->isSharded($dbname);
-        $freed = 0;
-        if ($sharded) {
-            $meta = $this->shardMeta->getCachedMeta($dbname, true);
-            $freed = (int)($meta['deletedCount'] ?? 0);
-        }
-        $total = 0;
-        foreach ($this->segments->listSegments($dbname) as $segment) {
-            $compacted = $this->compaction->compactJsonl($dbname, $segment);
-            if (!$sharded) {
-                $freed += $compacted['freed'];
-            }
-            $total += $compacted['compacted'];
-            $this->cache->evictBetweenSegments();
-        }
-        if ($sharded) {
-            $this->removeEmptyShards($dbname);
-            $meta = $this->shardMeta->getCachedMeta($dbname, true);
-            foreach ($meta['shards'] as $i => $shard) {
-                $meta['shards'][$i]['deleted'] = 0;
-            }
-            $meta['deletedCount'] = 0;
-            $meta['totalRecords'] = $total;
-            $this->shardMeta->writeMeta($dbname, $meta);
-        }
-
-        $result['success'] = true;
-        $result['freedSlots'] = $freed;
-        $result['totalRecords'] = $total;
-        $result['sharded'] = $sharded;
-        if ($sharded) {
-            $result['newShardCount'] = count($this->segments->listSegments($dbname));
-        }
-        return $result;
+        }, 'compact');
     }
 
     /**
@@ -305,7 +278,7 @@ final class Maintenance
             $done = true;
             $shardId = (int)$shard['id'];
             $index = $this->checkpoints->readJsonlIndex($dbname, $shardId);
-            if ($shardId !== $lastShard && ($index === null || \noneDB\Internal\Storage\KeyIndex::count($index) === 0)) {
+            if ($shardId !== $lastShard && ($index === null || $index['live'] === 0)) {
                 $removed[] = $shardId;
             } else {
                 $kept[] = $shard;
@@ -321,7 +294,7 @@ final class Maintenance
         $manifest = $this->fieldIndex->getIndexManifest($dbname);
         $this->locks->bumpEpoch($dbname); // shard files go away
         foreach ($removed as $shardId) {
-            $dataPath = $this->segments->getShardPath($dbname, $shardId);
+            $dataPath = $this->segments->segDataPath($dbname, $shardId);
             foreach ($manifest['fields'] as $field) {
                 $this->fieldIndex->deleteFieldIndexFile($dbname, $field, $shardId);
             }
@@ -352,28 +325,23 @@ final class Maintenance
         $dbname = $this->layout->normalizeDbName($dbname);
         return $this->locks->withLock($dbname, true, function () use ($dbname) {
             $this->scope->refuseInUncommittedWrite($dbname, 'convertToSharded');
-            return $this->convertToShardedUnlocked($dbname);
+            if ($this->segments->isSharded($dbname)) {
+                return array("success" => true, "status" => "already_sharded");
+            }
+            $this->buffer->flushPendingBuffers($dbname);
+            if ($this->segments->isSharded($dbname)) {
+                return array("success" => true, "status" => "converted");
+            }
+            $dataPath = $this->segments->segDataPath($dbname, null);
+            clearstatcache(true, $dataPath);
+            if (!file_exists($dataPath)) {
+                return array("success" => false, "status" => "database_not_found");
+            }
+            if ($this->layoutSwitch->convertToSharded($dbname)) {
+                return array("success" => true, "status" => "converted");
+            }
+            return array("success" => false, "status" => "conversion_failed");
         }, 'convertToSharded');
-    }
-
-    private function convertToShardedUnlocked($dbname)
-    {
-        if ($this->segments->isSharded($dbname)) {
-            return array("success" => true, "status" => "already_sharded");
-        }
-        $this->buffer->flushPendingBuffers($dbname);
-        if ($this->segments->isSharded($dbname)) {
-            return array("success" => true, "status" => "converted");
-        }
-        $dataPath = $this->segments->getDataPath($dbname);
-        clearstatcache(true, $dataPath);
-        if (!file_exists($dataPath)) {
-            return array("success" => false, "status" => "database_not_found");
-        }
-        if ($this->layoutSwitch->convertToSharded($dbname)) {
-            return array("success" => true, "status" => "converted");
-        }
-        return array("success" => false, "status" => "conversion_failed");
     }
 
     /**

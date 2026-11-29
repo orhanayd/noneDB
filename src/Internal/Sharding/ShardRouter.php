@@ -14,8 +14,6 @@ final class ShardRouter
 {
     /** @var \noneDB\Internal\Core\Kernel */
     private $k;
-    /** @var \noneDB\Internal\Cache\Runtime */
-    private $rt;
 
     private $faultHook; // @test
     private $fieldIndexCache;
@@ -27,15 +25,15 @@ final class ShardRouter
     private $layout;
     private $locks;
     private $records;
-    private $recovery;
+    private $recovery; // @test
     private $segments;
     private $shardMeta;
 
     public function __construct(\noneDB\Internal\Core\Kernel $k)
     {
         $this->k = $k;
-        $this->rt = $k->rt;
-        unset($this->checkpoints, $this->io, $this->layout, $this->locks, $this->records, $this->recovery, $this->segments, $this->shardMeta);
+        unset($this->checkpoints, $this->io, $this->layout, $this->locks, $this->records, $this->segments, $this->shardMeta);
+        unset($this->recovery); // @test
     }
 
     /**
@@ -45,7 +43,7 @@ final class ShardRouter
     public function bind(): void
     {
         $k = $this->k;
-        $this->faultHook = &$this->rt->faultHook; // @test
+        $this->faultHook = &$k->rt->faultHook; // @test
         $this->fieldIndexCache = &$k->fieldIndexCache;
         $this->indexCache = &$k->indexCache;
         $this->shardFilesUpTo = &$k->shardFilesUpTo;
@@ -70,11 +68,10 @@ final class ShardRouter
         $this->layout = null;
         $this->locks = null;
         $this->records = null;
-        $this->recovery = null;
+        $this->recovery = null; // @test
         $this->segments = null;
         $this->shardMeta = null;
         $this->k = null;
-        $this->rt = null;
     }
 
 
@@ -108,7 +105,6 @@ final class ShardRouter
                 $keys[] = $key;
             }
             $nextKey = max($nextKey, (int)$endKey);
-            $items = $keyed;
         } else {
             foreach ($items as $item) {
                 $byShard[intdiv($nextKey, $size)][$nextKey] = $item;
@@ -132,10 +128,10 @@ final class ShardRouter
         }
         // Journal first: if we die after reserving, recovery recounts the meta from the shards
         foreach (array_keys($byShard) as $shardId) {
-            $this->locks->markIndexesPending($dbname, $shardId, false, true);
+            $this->locks->markIndexesPending($dbname, $shardId, true);
         }
         $meta['nextKey'] = $nextKey;
-        $meta['totalRecords'] = (int)$meta['totalRecords'] + count($items);
+        $meta['totalRecords'] = (int)$meta['totalRecords'] + count($keys);
         $this->shardMeta->writeMeta($dbname, $meta);
 
         // A failure below is undone by the rollback scope (appends of every shard cut back, counters
@@ -173,12 +169,12 @@ final class ShardRouter
         // Only data and checkpoint files: field and spatial indexes check themselves against the data
         // (segment epoch, covered bytes), so one left by an earlier shard of that number is never used
         $base = $this->layout->genDir($dbname) . 'segments/s';
-        $upTo = max(array_map('intval', $shardIds));
-        if (isset($this->shardFilesUpTo[$base]) && min(array_map('intval', $shardIds)) > $this->shardFilesUpTo[$base]) {
+        $upTo = max($shardIds);
+        if (isset($this->shardFilesUpTo[$base]) && min($shardIds) > $this->shardFilesUpTo[$base]) {
             $this->shardFilesUpTo[$base] = $upTo;
             return;
         }
-        $wanted = array_flip(array_map('intval', $shardIds));
+        $wanted = array_flip($shardIds);
         $files = [];
         foreach ($this->segments->listFilesWithPrefix($base, '/^\d+\./') as $file) {
             $shardId = (int)substr($file, strlen($base));

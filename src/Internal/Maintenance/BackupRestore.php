@@ -43,7 +43,7 @@ final class BackupRestore
     private $io;
     private $layout;
     private $locks;
-    private $recovery;
+    private $recovery; // @test
     private $recoveryLog;
     private $scope;
     private $shardInfo;
@@ -55,7 +55,8 @@ final class BackupRestore
     {
         $this->k = $k;
         $this->rt = $k->rt;
-        unset($this->buffer, $this->cache, $this->checkpoints, $this->integrity, $this->io, $this->layout, $this->locks, $this->recovery, $this->recoveryLog, $this->scope, $this->shardInfo, $this->store, $this->sync, $this->txnJournal);
+        unset($this->buffer, $this->cache, $this->checkpoints, $this->integrity, $this->io, $this->layout, $this->locks, $this->recoveryLog, $this->scope, $this->shardInfo, $this->store, $this->sync, $this->txnJournal);
+        unset($this->recovery); // @test
     }
 
     /**
@@ -88,7 +89,7 @@ final class BackupRestore
         $this->io = null;
         $this->layout = null;
         $this->locks = null;
-        $this->recovery = null;
+        $this->recovery = null; // @test
         $this->recoveryLog = null;
         $this->scope = null;
         $this->shardInfo = null;
@@ -171,20 +172,18 @@ final class BackupRestore
             throw new \RuntimeException("noneDB: the counters of database '{$dbname}' can't be read");
         }
         $sources = ['CURRENT' => $home . 'CURRENT', 'FORMAT' => $home . 'FORMAT'];
+        $buffered = 0;
         foreach ($this->filesUnder($genDir) as $file) {
             if (preg_match(self::GENERATION_FILE, $file) === 1) {
                 $sources['generations/' . $generation . '/' . $file] = $genDir . $file;
+                if (strncmp($file, 'buffer/', 7) === 0) {
+                    $buffered += count($this->buffer->readBufferRecords($genDir . $file));
+                }
             }
         }
         foreach ($this->filesUnder($home . 'recovery/') as $file) {
             if (preg_match(self::RECOVERY_FILE, 'recovery/' . $file) === 1 && preg_match('/tmp[0-9a-f]{8}$/', $file) !== 1) {
                 $sources['recovery/' . $file] = $home . 'recovery/' . $file;
-            }
-        }
-        $buffered = 0;
-        foreach ($sources as $path => $source) {
-            if (preg_match('#^generations/[0-9]+/buffer/#', $path) === 1) {
-                $buffered += count($this->buffer->readBufferRecords($source));
             }
         }
         $created = [];
@@ -211,9 +210,9 @@ final class BackupRestore
                 $entries[] = ['path' => $path, 'size' => $size, 'sha256' => $sha256];
             }
             $this->recovery->fault('backup:verified', []); // @test
-            foreach (array_unique(array_map('dirname', array_map(function ($path) use ($target) {
-                return $target . '/' . $path;
-            }, $paths))) as $directory) {
+            foreach (array_unique(array_map(function ($path) use ($target) {
+                return dirname($target . '/' . $path);
+            }, $paths)) as $directory) {
                 $this->sync->requireSync(null, $directory, 'dir');
             }
             $manifest = ['magic' => 'NONEDB4', 'kind' => 'backup', 'storageFormat' => \noneDB::STORAGE_FORMAT,

@@ -5,7 +5,7 @@
 namespace noneDB\Internal\Core;
 
 use function array_map, array_slice, bin2hex, count, file_get_contents, filesize, floatval, implode, is_array,
-is_bool, is_int, is_link, is_string, max, microtime, min, pow, preg_match, random_bytes, round, scandir, sort,
+is_bool, is_int, is_link, is_string, max, microtime, min, preg_match, random_bytes, round, scandir, sort,
 str_replace, strval;
 
 use const COUNT_RECURSIVE, SORT_STRING;
@@ -97,33 +97,28 @@ final class DatabaseOps
     {
         $dbname = $this->layout->normalizeDbName($dbname);
         return $this->locks->withLock($dbname, true, function () use ($dbname) {
-            return $this->rebuildIndexUnlocked($dbname);
+            $start = microtime(true);
+            $this->buffer->flushPendingBuffers($dbname);
+            $segments = $this->segments->listSegments($dbname);
+            if (empty($segments)) {
+                return ['success' => false, 'error' => 'Database does not exist'];
+            }
+            $total = 0;
+            foreach ($segments as $segment) {
+                $total += $this->checkpoints->rebuildSegmentIndexFromData($dbname, $segment)['live'];
+                $this->cache->evictBetweenSegments();
+            }
+            if ($this->segments->isSharded($dbname)) {
+                $this->shardMeta->recountMeta($dbname);
+            }
+            // After a manual restore the field and spatial indexes are as stale as the key index
+            $this->checkpoints->rebuildSecondaryIndexes($dbname, $segments);
+            return [
+                'success' => true,
+                'totalRecords' => $total,
+                'time' => round((microtime(true) - $start) * 1000, 2) . 'ms'
+            ];
         }, 'rebuildIndex');
-    }
-
-    private function rebuildIndexUnlocked($dbname)
-    {
-        $start = microtime(true);
-        $this->buffer->flushPendingBuffers($dbname);
-        $segments = $this->segments->listSegments($dbname);
-        if (empty($segments)) {
-            return ['success' => false, 'error' => 'Database does not exist'];
-        }
-        $total = 0;
-        foreach ($segments as $segment) {
-            $total += \noneDB\Internal\Storage\KeyIndex::count($this->checkpoints->rebuildSegmentIndexFromData($dbname, $segment));
-            $this->cache->evictBetweenSegments();
-        }
-        if ($this->segments->isSharded($dbname)) {
-            $this->shardMeta->recountMeta($dbname);
-        }
-        // After a manual restore the field and spatial indexes are as stale as the key index
-        $this->checkpoints->rebuildSecondaryIndexes($dbname, $segments);
-        return [
-            'success' => true,
-            'totalRecords' => $total,
-            'time' => round((microtime(true) - $start) * 1000, 2) . 'ms'
-        ];
     }
 
     /**
@@ -135,40 +130,35 @@ final class DatabaseOps
     {
         $dbname = $this->layout->normalizeDbName($dbname);
         return $this->locks->withReadLock($dbname, function () use ($dbname) {
-            return $this->getIndexInfoUnlocked($dbname);
-        });
-    }
-
-    private function getIndexInfoUnlocked($dbname)
-    {
-        $segments = $this->segments->listSegments($dbname);
-        if (empty($segments)) {
-            return null;
-        }
-        $total = 0;
-        $created = null;
-        $updated = null;
-        foreach ($segments as $segment) {
-            $index = $this->checkpoints->readJsonlIndex($dbname, $segment);
-            if ($index === null) {
-                continue;
+            $segments = $this->segments->listSegments($dbname);
+            if (empty($segments)) {
+                return null;
             }
-            $total += \noneDB\Internal\Storage\KeyIndex::count($index);
-            $created = $created === null ? ($index['created'] ?? null) : min($created, $index['created'] ?? $created);
-            $updated = max((int)$updated, (int)($index['updated'] ?? 0));
-            unset($index);
-            $this->cache->evictBetweenSegments();
-        }
-        $sharded = $this->segments->isSharded($dbname);
-        return [
-            'exists' => true,
-            'version' => 1, // of the key-index checkpoint (docs/STORAGE_FORMAT.md §6.4)
-            'created' => $created,
-            'updated' => $updated,
-            'totalRecords' => $total,
-            'sharded' => $sharded,
-            'path' => $sharded ? $this->shardMeta->getMetaPath($dbname) : $this->checkpoints->getJsonlIndexPath($dbname, null)
-        ];
+            $total = 0;
+            $created = null;
+            $updated = null;
+            foreach ($segments as $segment) {
+                $index = $this->checkpoints->readJsonlIndex($dbname, $segment);
+                if ($index === null) {
+                    continue;
+                }
+                $total += $index['live'];
+                $created = $created === null ? ($index['created'] ?? null) : min($created, $index['created'] ?? $created);
+                $updated = max((int)$updated, (int)($index['updated'] ?? 0));
+                unset($index);
+                $this->cache->evictBetweenSegments();
+            }
+            $sharded = $this->segments->isSharded($dbname);
+            return [
+                'exists' => true,
+                'version' => 1, // of the key-index checkpoint (docs/STORAGE_FORMAT.md §6.4)
+                'created' => $created,
+                'updated' => $updated,
+                'totalRecords' => $total,
+                'sharded' => $sharded,
+                'path' => $sharded ? $this->shardMeta->getMetaPath($dbname) : $this->checkpoints->getJsonlIndexPath($dbname, null)
+            ];
+        });
     }
 
     /**
@@ -219,11 +209,11 @@ final class DatabaseOps
             return false;
         }
         $this->layout->createDatabaseFiles($dbname);
-        $dataPath = $this->segments->getDataPath($dbname);
-        $index = $this->checkpoints->newJsonlIndex();
+        $ckpt = \noneDB\Internal\Storage\Checkpoints::ckptPath($this->segments->segDataPath($dbname, null));
+        $index = \noneDB\Internal\Storage\KeyIndex::emptyIndex();
         $index['e'] = bin2hex(random_bytes(4));
-        $this->indexCache[\noneDB\Internal\Storage\Checkpoints::ckptPath($dataPath)] = $index;
-        $this->verifiedIndexes[\noneDB\Internal\Storage\Checkpoints::ckptPath($dataPath)] = true;
+        $this->indexCache[$ckpt] = $index;
+        $this->verifiedIndexes[$ckpt] = true;
         $this->checkpoints->writeCheckpoint($dbname, null, $index);
         return true;
     }
@@ -276,12 +266,13 @@ final class DatabaseOps
                 return false;
             }
             $size = 0;
-            foreach ($this->segments->listFilesWithPrefix($this->layout->genDir($dbname) . 'segments/', '/\.jsonl$/') as $file) {
+            $dir = $this->layout->genDir($dbname) . 'segments/';
+            foreach ($this->segments->listFilesWithPrefix($dir, '/\.jsonl$/') as $file) {
                 $size += (int)@filesize($file);
             }
             $info = array("name" => $dbname, "createdTime" => $format['createdAt'], "size" => $this->fileSizeConvert($size));
             // Shard files found without a shards.json entry are kept aside (see setOrphanShardsAside)
-            $orphans = array_map('basename', $this->segments->listFilesWithPrefix($this->layout->genDir($dbname) . 'segments/', '/\.orphan\.\d+$/'));
+            $orphans = array_map('basename', $this->segments->listFilesWithPrefix($dir, '/\.orphan\.\d+$/'));
             if (!empty($orphans)) {
                 $info['orphanFiles'] = $orphans;
             }
@@ -296,22 +287,12 @@ final class DatabaseOps
     private function fileSizeConvert($bytes)
     {
         $bytes = floatval($bytes);
-        $arBytes = array(
-            0 => array("UNIT" => "TB", "VALUE" => pow(1024, 4)),
-            1 => array("UNIT" => "GB", "VALUE" => pow(1024, 3)),
-            2 => array("UNIT" => "MB", "VALUE" => pow(1024, 2)),
-            3 => array("UNIT" => "KB", "VALUE" => 1024),
-            4 => array("UNIT" => "B", "VALUE" => 1),
-        );
-        $result = "0 B";
-        foreach ($arBytes as $arItem) {
-            if ($bytes >= $arItem["VALUE"]) {
-                $result = $bytes / $arItem["VALUE"];
-                $result = str_replace(".", ",", strval(round($result, 2)))." ".$arItem["UNIT"];
-                break;
+        foreach (['TB' => 1024 ** 4, 'GB' => 1024 ** 3, 'MB' => 1024 ** 2, 'KB' => 1024, 'B' => 1] as $unit => $value) {
+            if ($bytes >= $value) {
+                return str_replace('.', ',', strval(round($bytes / $value, 2))) . ' ' . $unit;
             }
         }
-        return $result;
+        return '0 B';
     }
 
     /**
@@ -320,20 +301,10 @@ final class DatabaseOps
      */
     public function getDBs($info = false)
     {
-        // Handle three cases: false (names only), true (with metadata), string (specific db)
-        $withMetadata = false;
-        $specificDb = null;
-
-        if (is_bool($info)) {
-            $withMetadata = $info;
-        } else {
-            $specificDb = $this->layout->normalizeDbName($info); // reading information never creates the database
+        if (!is_bool($info)) {
+            return $this->getDBInfo($this->layout->normalizeDbName($info)); // reading information never creates the database
         }
-
-        // If specific database requested
-        if ($specificDb !== null) {
-            return $this->getDBInfo($specificDb);
-        }
+        $withMetadata = $info;
 
         // List all databases of this key: {locator}.ndb4 directories whose FORMAT names a database that
         // maps to that locator with this key

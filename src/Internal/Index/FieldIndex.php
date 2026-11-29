@@ -117,18 +117,13 @@ final class FieldIndex
     // shard's values as of its covered bytes (§6.5.2); a shard's newer lines are checked directly.
 
 
-    public function getIndexManifestPath($dbname)
-    {
-        return $this->layout->genPath($dbname, 'indexes.json');
-    }
-
     /**
      * Indexed fields of a database: ['fields', 'spatial', 'spatialOptions']. No file: no indexes; a file
      * that doesn't decode (zero-length after a power loss) is derived from the index files' headers.
      */
     public function getIndexManifest($dbname)
     {
-        $path = $this->getIndexManifestPath($dbname);
+        $path = $this->layout->genPath($dbname, 'indexes.json');
         if (isset($this->fieldIndexCache[$path])) {
             $this->cacheTouch[$path] = ++$this->cacheTick;
             return $this->fieldIndexCache[$path];
@@ -158,13 +153,13 @@ final class FieldIndex
             'spatial' => array_values(array_unique($manifest['spatial'] ?? [])),
         ];
         $file['spatialOptions'] = array_intersect_key($manifest['spatialOptions'] ?? [], array_flip($file['spatial']));
-        $path = $this->getIndexManifestPath($dbname);
+        $path = $this->layout->genPath($dbname, 'indexes.json');
         if (empty($file['fields']) && empty($file['spatial'])) {
             if (!$this->io->fsUnlink($path) && file_exists($path)) {
                 // still there: it would go on listing indexes whose files are gone
                 throw new \RuntimeException("noneDB: failed to remove the index list of database '{$dbname}'");
             }
-        } elseif (!$this->io->atomicWrite($path, $file, false, 'durable')) {
+        } elseif (!$this->io->atomicWrite($path, $file)) {
             throw new \RuntimeException("noneDB: failed to write index list of database '{$dbname}'");
         }
         $this->fieldIndexCache[$path] = ['fields' => $file['fields'], 'spatial' => $file['spatial'],
@@ -183,7 +178,7 @@ final class FieldIndex
         $gen = $this->layout->genDir($dbname);
         foreach (array_merge($this->segments->listFilesWithPrefix($gen . 'indexes/', '/\.fx$/'), $this->segments->listFilesWithPrefix($gen . 'spatial/', '/\.rx$/')) as $file) {
             $header = $this->secondary->readSecondaryHeader($file);
-            if (!is_array($header) || !isset($header['field']) || !is_string($header['field'])) {
+            if (!is_string($header['field'] ?? null)) {
                 continue;
             }
             if (substr($file, -3) === '.fx') {
@@ -278,7 +273,6 @@ final class FieldIndex
         $index['mk'] = $key === null ? -1 : max($index['mk'], \noneDB\Internal\Storage\KeyIndex::maxKey($key));
         $index['s'] = $key === null ? 0 : (int)$key['s'];
         $index['e'] = $key === null ? null : $key['e'];
-        $index['rev'] = null;
         return $index;
     }
 
@@ -391,8 +385,8 @@ final class FieldIndex
     {
         // The segment's key index (currentKeyIndex() inlined: this is the hot path of every lookup)
         if ($key === null) {
-            $dataPath = $this->segments->segDataPath($dbname, $shardId);
-            $key = isset($this->verifiedIndexes[\noneDB\Internal\Storage\Checkpoints::ckptPath($dataPath)]) ? ($this->indexCache[\noneDB\Internal\Storage\Checkpoints::ckptPath($dataPath)] ?? null) : null;
+            $ck = \noneDB\Internal\Storage\Checkpoints::ckptPath($this->segments->segDataPath($dbname, $shardId));
+            $key = isset($this->verifiedIndexes[$ck]) ? ($this->indexCache[$ck] ?? null) : null;
             if ($key !== null) {
                 $this->metrics['hits']++;
             } elseif (($key = $this->checkpoints->readJsonlIndex($dbname, $shardId)) === null) {
@@ -414,15 +408,13 @@ final class FieldIndex
                 }
                 return $index; // the usual case: nothing written since
             }
-            if ($index['e'] !== null && $index['e'] === $key['e'] && $index['s'] <= (int)$key['s']) {
+            if ($index['e'] !== null && $index['e'] === $key['e'] && $index['s'] < (int)$key['s']) {
                 $this->metrics['hits']++;
-                if ($index['s'] < (int)$key['s']) {
-                    unset($this->fieldIndexCache[$path], $index['due']); // sole owner while it changes
-                    $this->replayFieldIndex($dbname, $shardId, $index, (int)$key['s']);
-                    $this->fieldIndexCache[$path] = $index;
-                    if ($this->secondary->maybeSecondaryReaderCheckpoint($dbname, $shardId, 'fx', $field, $index)) {
-                        $this->fieldIndexCache[$path]['due'] = true;
-                    }
+                unset($this->fieldIndexCache[$path], $index['due']); // sole owner while it changes
+                $this->replayFieldIndex($dbname, $shardId, $index, (int)$key['s']);
+                $this->fieldIndexCache[$path] = $index;
+                if ($this->secondary->maybeSecondaryReaderCheckpoint($dbname, $shardId, 'fx', $field, $index)) {
+                    $this->fieldIndexCache[$path]['due'] = true;
                 }
                 return $this->fieldIndexCache[$path];
             }
@@ -473,12 +465,12 @@ final class FieldIndex
     public function writeFieldIndex($dbname, $field, array &$index, $shardId = null)
     {
         if ($index['e'] === null) {
-            return false;
+            return;
         }
         $path = $this->getFieldIndexPath($dbname, $field, $shardId);
         $crc = $this->checkpoints->segmentCrc($this->segments->segDataPath($dbname, $shardId), (int)$index['s']);
         if ($crc === null) {
-            return false;
+            return;
         }
         // Buckets that are still those of the file: its body (canonical, checked when it was read) is theirs
         $old = $index['file'] === null ? null : $this->secondary->readSecondaryFile($path);
@@ -506,7 +498,6 @@ final class FieldIndex
         $index['views'] = null;
         $this->fieldIndexCache[$path] = $index;
         $this->cacheGrew = true;
-        return true;
     }
 
     /**
@@ -552,21 +543,12 @@ final class FieldIndex
     }
 
     /**
-     * Get list of indexed fields for a database
-     * @return array
-     */
-    public function getIndexedFields($dbname)
-    {
-        return $this->getIndexManifest($dbname)['fields'];
-    }
-
-    /**
      * Check if a field has an index
      * @return bool
      */
     public function isFieldIndexed($dbname, $field)
     {
-        return in_array((string)$field, $this->getIndexedFields($dbname), true);
+        return in_array((string)$field, $this->getIndexManifest($dbname)['fields'], true);
     }
 
     /**
@@ -649,13 +631,17 @@ final class FieldIndex
             return null;
         }
         if ($paged['ses'] !== $this->sessionCounter) {
-            // One more operation on the pages, counted in place (the entry isn't copied); loadWholeNow() only
-            // once the operations may have paid for the load
+            // One more operation on the pages, counted in place (the entry isn't copied). Loaded whole while memory
+            // allows (plan D6: hot segments decoded within the budget) once the operations may have paid for the
+            // load (at least two, one per ENTRIES_PER_LOOKUP entries): a query that runs once, an index used now and
+            // then and a process near its cache limit keep the pages
             $entries = (int)($paged['h']['c'] ?? intdiv($paged['size'], 16));
+            $listed = (int)($paged['h']['n'] ?? 4 * $paged['size']);
             $paged = null;
             $this->fieldIndexCache[$pk]['ses'] = $this->sessionCounter;
             $uses = ++$this->fieldIndexCache[$pk]['uses'];
-            if ($uses >= 2 && $uses * self::ENTRIES_PER_LOOKUP >= $entries && $this->loadWholeNow($pk)) {
+            if ($uses >= 2 && $uses * self::ENTRIES_PER_LOOKUP >= $entries
+                && \noneDB\Internal\Cache\CacheManager::decodeFits(128 + 48 * $entries + 24 * $listed)) {
                 unset($this->fieldIndexCache[$pk]);
                 return null;
             }
@@ -753,35 +739,10 @@ final class FieldIndex
     }
 
     /**
-     * True when an .fx in repeated use should be loaded whole now, while memory allows (plan D6: hot segments
-     * decoded within the budget): once its operations have paid for the load (at least two, one per
-     * ENTRIES_PER_LOOKUP entries). A query that runs once, an index used now and then and a process near its
-     * cache limit keep the pages.
-     */
-    private function loadWholeNow($key)
-    {
-        $entry = &$this->fieldIndexCache[$key];
-        if ($entry['ses'] !== $this->sessionCounter) {
-            $entry['ses'] = $this->sessionCounter;
-            $entry['uses']++;
-        }
-        $uses = $entry['uses'];
-        $size = $entry['size'];
-        $header = $entry['h'];
-        unset($entry);
-        $entries = (int)($header['c'] ?? intdiv($size, 16));
-        if ($uses < 2 || $uses * self::ENTRIES_PER_LOOKUP < $entries) {
-            return false;
-        }
-        $held = (int)($header['n'] ?? 4 * $size);
-        return \noneDB\Internal\Cache\CacheManager::decodeFits(128 + 48 * $entries + 24 * $held);
-    }
-
-    /**
      * The header of an .fx file that fits its segment, kept with its pages in fieldIndexCache[path#pg]; null
      * when there is none
      */
-    private function openPagedIndex($dbname, $shardId, $path, $field, $key = null)
+    private function openPagedIndex($dbname, $shardId, $path, $field, $key)
     {
         $entry = $this->fieldIndexCache[$path . '#pg'] ?? null;
         if ($entry !== null) {
@@ -795,7 +756,7 @@ final class FieldIndex
             $line = fgets($fp);
             $this->cache->noteIndexRead($line === false ? 0 : strlen($line));
             $header = $line === false ? null : \noneDB\Internal\Storage\KeyIndex::openHeader($line);
-            if (!is_array($header) || ($header['kind'] ?? null) !== 'fx' || ($header['v'] ?? null) !== self::version($field) || ($header['field'] ?? null) !== (string)$field
+            if (($header['kind'] ?? null) !== 'fx' || ($header['v'] ?? null) !== self::version($field) || ($header['field'] ?? null) !== (string)$field
                 || !PagedFile::validTree($header['pg'] ?? null)
                 || !is_string($header['w'] ?? null) || ($w = strpos($line, '"w":"' . $header['w'] . '"')) === false) {
                 fclose($fp);
@@ -804,25 +765,25 @@ final class FieldIndex
             // 'id': the header up to the end of its write token, read again before each page (§6.5.1)
             // 'size': the body's bytes (the root is its last page)
             $entry = ['h' => $header, 'id' => substr($line, 0, $w + 6 + strlen($header['w'])), 'at' => strlen($line), 'pages' => [], 'dirs' => [],
-                'size' => (int)$header['pg']['root'][0] + (int)$header['pg']['root'][1], 'bytes' => 2 * strlen($line), 'uses' => 0, 'ses' => -1];
+                'size' => $header['pg']['root'][0] + $header['pg']['root'][1], 'bytes' => 2 * strlen($line), 'uses' => 0, 'ses' => -1];
             if ((fstat($fp)['size'] ?? null) !== $entry['at'] + $entry['size']) {
                 fclose($fp);
                 return null; // the root is the file's last page: a body the file doesn't hold is never asked for
             }
             // Every lookup starts at the root: read with the header, from the same file
             [$offset, $length] = $header['pg']['root'];
-            fseek($fp, $entry['at'] + (int)$offset);
-            $root = PagedFile::open((string)fread($fp, (int)$length));
-            $this->cache->noteIndexRead((int)$length, 1);
+            fseek($fp, $entry['at'] + $offset);
+            $root = PagedFile::open((string)fread($fp, $length));
+            $this->cache->noteIndexRead($length, 1);
             $children = $root === null || $header['pg']['levels'] === 0 ? null : PagedFile::directory($root);
             if ($root !== null && ($header['pg']['levels'] === 0 || $children !== null)) {
                 $this->indexStats['pagesRead']++; // @test
                 if ($children === null) {
-                    $entry['pages'][(int)$offset] = $root;
+                    $entry['pages'][$offset] = $root;
                 } else {
-                    $entry['dirs'][(int)$offset] = $children;
+                    $entry['dirs'][$offset] = $children;
                 }
-                $entry['bytes'] += 2 * (int)$length;
+                $entry['bytes'] += 2 * $length;
             }
             fclose($fp);
             $this->fieldIndexCache[$path . '#pg'] = $entry;
@@ -831,12 +792,12 @@ final class FieldIndex
         $this->cacheTouch[$path . '#pg'] = ++$this->cacheTick;
         // A segment index fits while its key index keeps the epoch it was checked against (the bytes it
         // covers can't change within an epoch): checked once, not at every lookup
-        if ($key === null || $key['e'] === null || ($entry['fit'] ?? null) !== $key['e']) {
+        if ($key['e'] === null || ($entry['fit'] ?? null) !== $key['e']) {
             if (!$this->secondary->secondaryFits($dbname, $shardId, $entry['h'], 'fx', $field)) {
                 unset($this->fieldIndexCache[$path . '#pg']);
                 return null;
             }
-            if ($key !== null && $key['e'] !== null) {
+            if ($key['e'] !== null) {
                 $this->fieldIndexCache[$path . '#pg']['fit'] = $entry['fit'] = $key['e'];
             }
         }
@@ -874,7 +835,7 @@ final class FieldIndex
         [$offset, $length] = $pg['root'];
         $fp = null; // one handle for the pages of this lookup, opened when a page isn't kept
         try {
-            for ($level = (int)$pg['levels']; $level > 0; $level--) {
+            for ($level = $pg['levels']; $level > 0; $level--) {
                 // Directory pages are kept decoded (few, reused by every lookup)
                 $children = $entry['dirs'][$offset] ?? null;
                 if ($children === null) {
@@ -975,17 +936,13 @@ final class FieldIndex
     public function decodeFieldIndexBody(array $header, $body)
     {
         $this->indexStats['bodiesDecoded']++; // @test
-        $pg = $header['pg'] ?? null;
-        if (!is_array($pg)) {
-            return null;
-        }
-        $pages = PagedFile::dataPages((string)$body, $pg);
+        $pages = PagedFile::dataPages($body, $header['pg'] ?? null);
         if ($pages === null) {
             return null;
         }
         $buckets = [];
         foreach ($pages as [$offset, $length]) {
-            $data = PagedFile::open(substr((string)$body, $offset, $length));
+            $data = PagedFile::open(substr($body, $offset, $length));
             if ($data === null || !PagedFile::fxMembersInto($data, $buckets)) {
                 return null;
             }
@@ -1004,7 +961,7 @@ final class FieldIndex
         if (!$this->fieldIndexEnabled || empty($filters)) {
             return $usable;
         }
-        $indexed = $this->getIndexedFields($dbname);
+        $indexed = $this->getIndexManifest($dbname)['fields'];
         foreach ($filters as $field => $value) {
             if ($this->isIndexableValue($value) && in_array((string)$field, $indexed, true)) {
                 $usable[$field] = $value;
@@ -1081,9 +1038,6 @@ final class FieldIndex
         }
         $buckets = null; // bucket => true
         foreach ($conditions as $op => $operand) {
-            if (!in_array($op, ['$gt', '$gte', '$lt', '$lte'], true)) {
-                return null;
-            }
             $found = $this->rangeBuckets($views, $op, $operand);
             if ($found === null) {
                 return null; // an operand nothing compares with: no help from the index
@@ -1092,9 +1046,6 @@ final class FieldIndex
             if (empty($buckets)) {
                 return [];
             }
-        }
-        if ($buckets === null) {
-            return null;
         }
         $keys = [];
         foreach (array_keys($buckets) as $bucket) {
@@ -1227,33 +1178,20 @@ final class FieldIndex
     private function rangeSlice(array $list, $op, $x, $slack)
     {
         $n = count($list);
-        $strict = $slack == 0.0 && ($op === '$gt' || $op === '$lt');
-        if ($op === '$gt' || $op === '$gte') {
-            $bound = $x - $slack;
-            $lo = 0;
-            $hi = $n;
-            while ($lo < $hi) {
-                $mid = ($lo + $hi) >> 1;
-                if ($strict ? $list[$mid] <= $bound : $list[$mid] < $bound) {
-                    $lo = $mid + 1;
-                } else {
-                    $hi = $mid;
-                }
-            }
-            return [$lo, $n - $lo];
-        }
-        $bound = $x + $slack;
+        $up = $op === '$gt' || $op === '$gte';
+        $past = $up === ($slack == 0.0 && ($op === '$gt' || $op === '$lt')); // past the values equal to the bound
+        $bound = $up ? $x - $slack : $x + $slack;
         $lo = 0;
         $hi = $n;
         while ($lo < $hi) {
             $mid = ($lo + $hi) >> 1;
-            if ($strict ? $list[$mid] < $bound : $list[$mid] <= $bound) {
+            if ($past ? $list[$mid] <= $bound : $list[$mid] < $bound) {
                 $lo = $mid + 1;
             } else {
                 $hi = $mid;
             }
         }
-        return [0, $lo];
+        return $up ? [$lo, $n - $lo] : [0, $lo];
     }
 
     /**
@@ -1265,29 +1203,18 @@ final class FieldIndex
         $n = count($list);
         $lo = 0;
         $hi = $n;
-        $strict = $op === '$gt' || $op === '$lt';
-        if ($op === '$gt' || $op === '$gte') {
-            while ($lo < $hi) {
-                $mid = ($lo + $hi) >> 1;
-                $cmp = strcmp($list[$mid], $x);
-                if ($strict ? $cmp <= 0 : $cmp < 0) {
-                    $lo = $mid + 1;
-                } else {
-                    $hi = $mid;
-                }
-            }
-            return [$lo, $n - $lo];
-        }
+        $up = $op === '$gt' || $op === '$gte';
+        $past = $up === ($op === '$gt' || $op === '$lt'); // past the strings equal to $x
         while ($lo < $hi) {
             $mid = ($lo + $hi) >> 1;
             $cmp = strcmp($list[$mid], $x);
-            if ($strict ? $cmp < 0 : $cmp <= 0) {
+            if ($past ? $cmp <= 0 : $cmp < 0) {
                 $lo = $mid + 1;
             } else {
                 $hi = $mid;
             }
         }
-        return [0, $lo];
+        return $up ? [$lo, $n - $lo] : [0, $lo];
     }
 
     /** A shard's field index for the global one: as it is, or built from the data (and written) when there is none */

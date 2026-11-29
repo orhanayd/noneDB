@@ -70,13 +70,6 @@ final class Segments
     }
 
 
-    /**
-     * Path of the main data file (single layout)
-     */
-    public function getDataPath($dbname)
-    {
-        return $this->segDataPath($dbname, null);
-    }
     // ==========================================
     // STORAGE CORE
     // ==========================================
@@ -93,11 +86,11 @@ final class Segments
 
     /**
      * Files of a directory whose path starts with $prefix (a full path: directory + start of the name) and
-     * whose remaining name matches $regex (if given), sorted. Not glob(): a path containing [ ] * ? is a
+     * whose remaining name matches $regex, sorted. Not glob(): a path containing [ ] * ? is a
      * pattern to glob() and matches nothing.
      * @return string[]
      */
-    public function listFilesWithPrefix($prefix, $regex = null)
+    public function listFilesWithPrefix($prefix, $regex)
     {
         $this->directoryListings++; // @test
         $slash = strrpos($prefix, '/');
@@ -107,19 +100,11 @@ final class Segments
         $files = [];
         foreach (@scandir($dir) ?: [] as $file) {
             if ($file !== '.' && $file !== '..' && strncmp($file, $start, $length) === 0
-                && ($regex === null || preg_match($regex, substr($file, $length)) === 1)) {
+                && preg_match($regex, substr($file, $length)) === 1) {
                 $files[] = $dir . $file;
             }
         }
         return $files;
-    }
-
-    /**
-     * Data file of a shard
-     */
-    public function getShardPath($dbname, $shardId)
-    {
-        return $this->segDataPath($dbname, (int)$shardId);
     }
 
     /**

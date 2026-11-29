@@ -431,10 +431,8 @@ final class Matcher
                     $fieldValue = (int)$fieldValue;
                 }
                 return is_int($fieldValue) && ($operand[0] === -1 ? 0 : $fieldValue % $operand[0]) === $operand[1];
-            case '$not':
+            default: // '$not': compileOperand() refused every other operator
                 return !self::matchesSpec($record, $field, $operand);
-            default:
-                throw new \InvalidArgumentException("noneDB: unknown operator '{$operator}' (supported: " . implode(', ', self::OPERATORS) . ')');
         }
     }
 

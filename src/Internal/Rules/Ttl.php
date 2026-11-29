@@ -104,7 +104,6 @@ final class Ttl
             if ($ttl === null) {
                 return ['n' => 0];
             }
-            $this->buffer->flushPendingBuffers($dbname);
             return ['n' => $this->purge($dbname, $ttl, PHP_INT_MAX)];
         }, 'purgeExpired');
     }
@@ -134,7 +133,7 @@ final class Ttl
     /** After the commit of the write that is running: a purge, when ttl.next says one is due by then */
     private function purgeAfterCommit($dbname): void
     {
-        $this->scope->deferAfterCommit($dbname, 'ttl', function () use ($dbname) {
+        $this->scope->deferAfterCommit($dbname, function () use ($dbname) {
             $ttl = $this->rules->rulesOf($dbname)['ttl'];
             $due = $this->due($dbname);
             if ($ttl !== null && ($due === false || ($due !== null && $due <= time()))) {

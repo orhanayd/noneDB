@@ -70,7 +70,7 @@ final class Sync
      * goes to the durability report.
      * @return bool|null Null when it can't be done here
      */
-    public function syncHandle($fp, $path = null)
+    public function syncHandle($fp, $path)
     {
         $meta = @stream_get_meta_data($fp);
         if (($meta['wrapper_type'] ?? '') !== 'plainfile') {
@@ -113,7 +113,7 @@ final class Sync
         $this->syncStats[$kind]++;
         if (!$ok) {
             $this->syncStats['failed']++;
-            $this->lastSyncError = ['path' => $path === null ? null : $this->relative((string)$path), 'op' => $kind, 'time' => time()];
+            $this->lastSyncError = ['path' => $this->relative((string)$path), 'op' => $kind, 'time' => time()];
         }
     }
 
@@ -180,13 +180,13 @@ final class Sync
     /**
      * The exception of a required sync that failed
      */
-    public function failure($kind, $path, $afterCommit, ?\Throwable $previous = null): \RuntimeException
+    public function failure($kind, $path, $afterCommit): \RuntimeException
     {
         $what = ($kind === 'dir' ? 'the directory ' : '') . $this->relative((string)$path);
         if ($afterCommit) {
-            return new \RuntimeException("noneDB: fsync of {$what} failed after the commit point: the outcome is unknown, read the state again (docs/DURABILITY.md §2)", \noneDB::OUTCOME_UNKNOWN, $previous);
+            return new \RuntimeException("noneDB: fsync of {$what} failed after the commit point: the outcome is unknown, read the state again (docs/DURABILITY.md §2)", \noneDB::OUTCOME_UNKNOWN);
         }
-        return new \RuntimeException("noneDB: fsync of {$what} failed; the write was rolled back (docs/DURABILITY.md §2)", \noneDB::DURABILITY_FAILED, $previous);
+        return new \RuntimeException("noneDB: fsync of {$what} failed; the write was rolled back (docs/DURABILITY.md §2)", \noneDB::DURABILITY_FAILED);
     }
 
     /**
@@ -199,7 +199,7 @@ final class Sync
         $retry = PHP_OS_FAMILY === 'Windows'; // @prod
         $retry = PHP_OS_FAMILY === 'Windows' || $fn !== null; // @test
         $started = microtime(true);
-        foreach ([0, 5, 10, 20, 40, 80, 160] as $i => $delay) {
+        foreach ([0, 5, 10, 20, 40, 80, 160] as $delay) {
             if ($delay > 0) {
                 if (!$retry || ($this->lockTimeout > 0 && microtime(true) - $started + $delay / 1000 > $this->lockTimeout)) {
                     return false;

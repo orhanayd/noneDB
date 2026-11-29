@@ -14,8 +14,6 @@ final class LayoutSwitch
 {
     /** @var \noneDB\Internal\Core\Kernel */
     private $k;
-    /** @var \noneDB\Internal\Cache\Runtime */
-    private $rt;
 
     private $buffer;
     private $checkpoints;
@@ -24,15 +22,15 @@ final class LayoutSwitch
     private $layout;
     private $locks;
     private $records;
-    private $recovery;
+    private $recovery; // @test
     private $scope;
     private $segments;
 
     public function __construct(\noneDB\Internal\Core\Kernel $k)
     {
         $this->k = $k;
-        $this->rt = $k->rt;
-        unset($this->buffer, $this->checkpoints, $this->fieldIndex, $this->io, $this->layout, $this->locks, $this->records, $this->recovery, $this->scope, $this->segments);
+        unset($this->buffer, $this->checkpoints, $this->fieldIndex, $this->io, $this->layout, $this->locks, $this->records, $this->scope, $this->segments);
+        unset($this->recovery); // @test
     }
 
     /**
@@ -63,11 +61,10 @@ final class LayoutSwitch
         $this->layout = null;
         $this->locks = null;
         $this->records = null;
-        $this->recovery = null;
+        $this->recovery = null; // @test
         $this->scope = null;
         $this->segments = null;
         $this->k = null;
-        $this->rt = null;
     }
 
 
@@ -84,7 +81,7 @@ final class LayoutSwitch
             if ($this->segments->isSharded($dbname)) {
                 return true;
             }
-            $singlePath = $this->segments->getDataPath($dbname); // (there: the caller looked, or an insert just wrote it)
+            $singlePath = $this->segments->segDataPath($dbname, null); // (there: the caller looked, or an insert just wrote it)
             $this->scope->refuseUncommittedFile($singlePath, 'The switch to shards');
             $this->buffer->flushPendingBuffers($dbname);
 
@@ -92,11 +89,11 @@ final class LayoutSwitch
             if ($index === null) {
                 return false;
             }
-            $live = \noneDB\Internal\Storage\KeyIndex::count($index);
+            $live = $index['live'];
             $maxKey = \noneDB\Internal\Storage\KeyIndex::maxKey($index);
             $size = $this->segments->shardSizeOf($dbname);
             $nextKey = max((int)$index['n'], $maxKey + 1);
-            $numShards = max(1, intdiv(max($nextKey, 1) - 1, $size) + 1);
+            $numShards = intdiv(max($nextKey, 1) - 1, $size) + 1;
             $manifest = $this->fieldIndex->getIndexManifest($dbname);
             $format = $this->layout->readFormatRecord($dbname);
             // The rules go with the data, byte for byte (a damaged file stays damaged: writes stay refused)
@@ -114,7 +111,7 @@ final class LayoutSwitch
                     $base = $shardId * $size;
                     $limit = min($nextKey, $base + $size);
                     $count = 0;
-                    $shardIndex = $this->checkpoints->newJsonlIndex();
+                    $shardIndex = \noneDB\Internal\Storage\KeyIndex::emptyIndex();
                     $buffer = $this->io->withExactFloats(function () use ($dbname, $base, $limit, &$shardIndex, &$count) {
                         $buffer = '';
                         $offset = 0;
@@ -127,10 +124,8 @@ final class LayoutSwitch
                                 $offset += strlen($json) + 1;
                                 $count++;
                             }
-                            if ($batch !== []) {
-                                // the checkpoint counts what the lines say (once a batch, not once a record)
-                                $shardIndex['n'] = max($shardIndex['n'], max(array_keys($batch)) - $base + 1);
-                            }
+                            // the checkpoint counts what the lines say (once a batch, not once a record)
+                            $shardIndex['n'] = max($shardIndex['n'], max(array_keys($batch)) - $base + 1);
                         }
                         return $buffer;
                     });
@@ -170,7 +165,7 @@ final class LayoutSwitch
                 if (!empty($manifest['fields']) || !empty($manifest['spatial'])) {
                     $list = ['kind' => 'indexes', 'v' => 1, 'fields' => $manifest['fields'], 'spatial' => $manifest['spatial'],
                         'spatialOptions' => array_intersect_key($manifest['spatialOptions'], array_flip($manifest['spatial']))];
-                    if (!$this->io->atomicWrite($dir . 'indexes.json', $list, false, 'durable')) {
+                    if (!$this->io->atomicWrite($dir . 'indexes.json', $list)) {
                         throw new \RuntimeException("noneDB: the switch of database '{$dbname}' to shards could not write its index list");
                     }
                 }

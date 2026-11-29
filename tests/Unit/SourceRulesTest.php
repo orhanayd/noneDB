@@ -44,7 +44,7 @@ class SourceRulesTest extends TestCase
      * Constants a source may name without importing them
      */
     private const UNIMPORTED_CONSTANTS = [
-        'NONEDB_DEV_MODE', // the application's own constant: read only when it is defined (Configuration::isDevModeEnabled())
+        'NONEDB_DEV_MODE', // the application's own constant: read only when it is defined (Configuration::isDevMode())
     ];
 
     /**

@@ -5,7 +5,7 @@
 namespace noneDB\Internal\Storage;
 
 use function basename, clearstatcache, count, dirname, fclose, fgets, file_exists, filesize, fopen, implode, is_array,
-json_decode, max, preg_match, register_shutdown_function, strlen, substr, time, trim;
+json_decode, preg_match, register_shutdown_function, strlen, substr, time, trim;
 
 /**
  * @internal
@@ -18,7 +18,6 @@ final class Buffer
     private $rt;
 
     private $autoCreateDB;
-    private $bufferAutoFlushOnShutdown;
     private $bufferCountLimit;
     private $bufferFlushInterval;
     private $bufferLastFlush;
@@ -57,7 +56,6 @@ final class Buffer
         $k = $this->k;
         $rt = $this->rt;
         $this->autoCreateDB = &$k->autoCreateDB;
-        $this->bufferAutoFlushOnShutdown = &$k->bufferAutoFlushOnShutdown;
         $this->bufferCountLimit = &$k->bufferCountLimit;
         $this->bufferFlushInterval = &$k->bufferFlushInterval;
         $this->bufferLastFlush = &$k->bufferLastFlush;
@@ -186,11 +184,8 @@ final class Buffer
      */
     private function repairBufferTail($dbname, $bufferPath, $size)
     {
-        $last = $this->checkpoints->lastNewlineIn($bufferPath, max(0, $size - 65536), $size);
+        $last = $this->checkpoints->lastNewlineIn($bufferPath, 0, $size);
         if ($last !== $size - 1) {
-            if ($last < 0) {
-                $last = $this->checkpoints->lastNewlineIn($bufferPath, 0, $size);
-            }
             $this->recovery->quarantineAndCut($dbname, 'b', $bufferPath, $last + 1, $size);
             unset($this->bufferCounts[$bufferPath]);
         }
@@ -261,46 +256,44 @@ final class Buffer
 
     private function flushPendingBuffersLocked($dbname)
     {
-        {
-            $flushed = 0;
-            $bufferPath = $this->getBufferPath($dbname);
-            // Interrupted flushes first. A flush renames the buffer to flushing.{firstKey}.jsonl: the
-            // rename records atomically which keys its records get, so replaying it is idempotent.
-            foreach ($this->flushingFiles($dbname) as $file) {
-                preg_match('/flushing\.(\d+)\.jsonl$/', $file, $m);
-                $flushed += $this->flushBufferFile($dbname, $file, (int)$m[1]);
-            }
-            if ($this->hasBuffer($bufferPath)) {
-                if (!$this->segments->dbExists($dbname)) {
-                    $this->db->createDBUnlocked($dbname);
-                }
-                $startKey = $this->nextKeyOf($dbname);
-                $flushingPath = dirname($bufferPath) . '/flushing.' . $startKey . '.jsonl';
-                $renamed = $this->sync->renameWithRetry($bufferPath, $flushingPath);
-                try {
-                    if (!$renamed) {
-                        throw new \RuntimeException("noneDB: could not flush the write buffer of database '{$dbname}'");
-                    }
-                    $this->bufferEnds[$bufferPath] = 0; // the buffer is gone: the next append creates it
-                    // The rename must survive a power loss before records get keys (else replayed twice)
-                    $this->sync->requireSync(null, dirname($bufferPath), 'dir');
-                    $flushed += $this->flushBufferFile($dbname, $flushingPath, $startKey);
-                } catch (\Throwable $e) {
-                    if (file_exists($flushingPath)) {
-                        // The buffer moved (all of it, or a part when the rename reported a failure): a write that
-                        // failed, so the process forgets what it holds of the database and the generation moves. A
-                        // flush that succeeds moves it with its first append, in a write of the state record it makes
-                        // anyway; one whose rename moved nothing wrote nothing (RollbackScope::rollbackScope())
-                        $this->locks->noteWrite($flushingPath);
-                    }
-                    throw $e;
-                }
-            }
-            unset($this->bufferCounts[$bufferPath]);
-            $this->locks->setBufferFlag($dbname, false);
-            $this->bufferLastFlush[$dbname] = time();
-            return $flushed;
+        $flushed = 0;
+        $bufferPath = $this->getBufferPath($dbname);
+        // Interrupted flushes first. A flush renames the buffer to flushing.{firstKey}.jsonl: the
+        // rename records atomically which keys its records get, so replaying it is idempotent.
+        foreach ($this->flushingFiles($dbname) as $file) {
+            preg_match('/flushing\.(\d+)\.jsonl$/', $file, $m);
+            $flushed += $this->flushBufferFile($dbname, $file, (int)$m[1]);
         }
+        if ($this->hasBuffer($bufferPath)) {
+            if (!$this->segments->dbExists($dbname)) {
+                $this->db->createDBUnlocked($dbname);
+            }
+            $startKey = $this->nextKeyOf($dbname);
+            $flushingPath = dirname($bufferPath) . '/flushing.' . $startKey . '.jsonl';
+            $renamed = $this->sync->renameWithRetry($bufferPath, $flushingPath);
+            try {
+                if (!$renamed) {
+                    throw new \RuntimeException("noneDB: could not flush the write buffer of database '{$dbname}'");
+                }
+                $this->bufferEnds[$bufferPath] = 0; // the buffer is gone: the next append creates it
+                // The rename must survive a power loss before records get keys (else replayed twice)
+                $this->sync->requireSync(null, dirname($bufferPath), 'dir');
+                $flushed += $this->flushBufferFile($dbname, $flushingPath, $startKey);
+            } catch (\Throwable $e) {
+                if (file_exists($flushingPath)) {
+                    // The buffer moved (all of it, or a part when the rename reported a failure): a write that
+                    // failed, so the process forgets what it holds of the database and the generation moves. A
+                    // flush that succeeds moves it with its first append, in a write of the state record it makes
+                    // anyway; one whose rename moved nothing wrote nothing (RollbackScope::rollbackScope())
+                    $this->locks->noteWrite($flushingPath);
+                }
+                throw $e;
+            }
+        }
+        unset($this->bufferCounts[$bufferPath]);
+        $this->locks->setBufferFlag($dbname, false);
+        $this->bufferLastFlush[$dbname] = time();
+        return $flushed;
     }
 
     /**
@@ -405,7 +398,7 @@ final class Buffer
      * @param int|null $count Its number of records, when the caller knows it
      * @return bool
      */
-    private function shouldFlushBuffer($bufferPath, $flushKey, $size, $count = null)
+    private function shouldFlushBuffer($bufferPath, $flushKey, $size, $count)
     {
         if ($size >= $this->bufferSizeLimit) {
             return true;
@@ -430,21 +423,19 @@ final class Buffer
         if ($this->shutdownHandlerRegistered) {
             return;
         }
-        if ($this->bufferAutoFlushOnShutdown) {
-            // Weak reference: the handler must not keep the instance alive until shutdown
-            $ref = \WeakReference::create($this->k);
-            register_shutdown_function(static function () use ($ref) {
-                $db = $ref->get();
-                if ($db !== null) {
-                    try {
-                        $db->maintenance->flushAllBuffers();
-                    } catch (\Throwable $e) {
-                        // The records stay in the buffer (committed): the next access flushes them. An
-                        // exception here would end the script with a fatal error after its work was done.
-                    }
+        // Weak reference: the handler must not keep the instance alive until shutdown
+        $ref = \WeakReference::create($this->k);
+        register_shutdown_function(static function () use ($ref) {
+            $db = $ref->get();
+            if ($db !== null) {
+                try {
+                    $db->maintenance->flushAllBuffers();
+                } catch (\Throwable $e) {
+                    // The records stay in the buffer (committed): the next access flushes them. An
+                    // exception here would end the script with a fatal error after its work was done.
                 }
-            });
-            $this->shutdownHandlerRegistered = true;
-        }
+            }
+        });
+        $this->shutdownHandlerRegistered = true;
     }
 }

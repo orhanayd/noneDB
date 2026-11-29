@@ -96,7 +96,7 @@ A service is a class with one responsibility. It has the kernel in its construct
 | **Query engine** | |
 | `Query\Matcher` | Filters, compiled once per call and matched against records: plain values, operators, `$or`/`$and`/`$nor`, paths (static helpers, shared by the facade and the builder) |
 | `Query\FindFilter` | The records of a filter in each segment, for the writes by filter and the key lookups of `find()` |
-| `Query\Values` | Value semantics: field paths (`fieldValue`), typed identity (`valueKey`), the total sort order (`sortKey`), comparison for ordering operators, numbers of values, type names, `like()` patterns, Unicode case folding |
+| `Query\Values` | Value semantics: field paths (`fieldValue`), typed identity (`valueKey`), the total sort order (`sortKey`), comparison for ordering operators, numbers of values, type names, `like()` patterns, Unicode case folding (static helpers) |
 | `Query\Accumulator` | Exact sums: integers while they fit, then a compensated float sum (`sum`, `avg`, `having()`, `aggregate()`) |
 | `Query\UpdateOps` | The update operators: their checks and their effect on a record, the record an upsert inserts (static helpers, no files) |
 | `Query\Planner` | Query plans: index candidates, shard skipping, key windows of cursors, batched scans, `explain()` |

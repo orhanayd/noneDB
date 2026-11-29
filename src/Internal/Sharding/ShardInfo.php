@@ -13,8 +13,6 @@ final class ShardInfo
 {
     /** @var \noneDB\Internal\Core\Kernel */
     private $k;
-    /** @var \noneDB\Internal\Cache\Runtime */
-    private $rt;
 
     private $checkpoints;
     private $layout;
@@ -25,7 +23,6 @@ final class ShardInfo
     public function __construct(\noneDB\Internal\Core\Kernel $k)
     {
         $this->k = $k;
-        $this->rt = $k->rt;
         unset($this->checkpoints, $this->layout, $this->locks, $this->segments, $this->shardMeta);
     }
 
@@ -56,7 +53,6 @@ final class ShardInfo
         $this->segments = null;
         $this->shardMeta = null;
         $this->k = null;
-        $this->rt = null;
     }
 
     // ==========================================
@@ -92,7 +88,7 @@ final class ShardInfo
             return array(
                 "sharded" => false,
                 "shards" => 0,
-                "totalRecords" => \noneDB\Internal\Storage\KeyIndex::count($index),
+                "totalRecords" => $index['live'],
                 "shardSize" => $this->segments->shardSizeOf($dbname), // fixed in FORMAT at creation (§4.1)
                 "nextKey" => (int)$index['n']
             );

@@ -368,11 +368,12 @@ final class Planner
      * Read the records a plan allows, segment by segment in key order, in batches: $visit([key => record])
      * gets each batch (never an empty one) in key order and returns false to stop. Caller holds the lock.
      * @param bool $whole The visitor never stops (count, top-k): each segment is read in one go (RecordIO::BATCH records at a time when it is larger)
-     * @return array ['segments', 'skipped', 'indexed', 'scanned', 'recordsRead', 'plan']
+     * @return array ['segments', 'skipped', 'recordsRead'] (the test build: 'indexed' and 'scanned' too)
      */
     public function scanRecords($dbname, array $plan, callable $visit, $whole = false)
     {
-        $stats = ['segments' => 0, 'skipped' => 0, 'indexed' => 0, 'scanned' => 0, 'recordsRead' => 0, 'plan' => []];
+        $stats = ['segments' => 0, 'skipped' => 0, 'recordsRead' => 0]; // @prod
+        $stats = ['segments' => 0, 'skipped' => 0, 'indexed' => 0, 'scanned' => 0, 'recordsRead' => 0]; // @test
         $shards = $this->planShards($dbname, $plan);
         if ($shards === []) {
             return $stats; // no segment can hold a match: none is listed
@@ -391,25 +392,19 @@ final class Planner
             $stats['segments']++;
             if ($shards !== null && !isset($shards[$segment])) {
                 $stats['skipped']++;
-                if (count($stats['plan']) < 50) {
-                    $stats['plan'][] = ['segment' => $segment, 'access' => 'skip', 'candidates' => 0];
-                }
                 continue;
             }
             $keys = $this->planCandidates($dbname, $segment, $plan);
             $access = $keys === null ? 'scan' : 'index';
             if ($keys === null) {
-                $stats['scanned']++;
+                $stats['scanned']++; // @test
                 $index = $this->checkpoints->readJsonlIndex($dbname, $segment);
-                $count = $index === null ? 0 : \noneDB\Internal\Storage\KeyIndex::count($index);
+                $count = $index === null ? 0 : $index['live'];
                 // A scan that can't stop early reads the segment as a whole (RecordIO::eachSegmentBatch()): no key list
                 $keys = $whole || $count === 0 ? null : \noneDB\Internal\Storage\KeyIndex::keys($index);
             } else {
-                $stats['indexed']++;
+                $stats['indexed']++; // @test
                 $count = count($keys);
-            }
-            if (count($stats['plan']) < 50) {
-                $stats['plan'][] = ['segment' => $segment, 'access' => $access, 'candidates' => $count];
             }
             if ($count === 0) {
                 continue;
@@ -482,7 +477,7 @@ final class Planner
                     if ($keys === null) {
                         $out['segments']['scanned']++;
                         $index = $this->checkpoints->readJsonlIndex($dbname, $segment);
-                        $entry = ['segment' => $segment, 'access' => 'scan', 'candidates' => $index === null ? 0 : \noneDB\Internal\Storage\KeyIndex::count($index)];
+                        $entry = ['segment' => $segment, 'access' => 'scan', 'candidates' => $index === null ? 0 : $index['live']];
                     } else {
                         $out['segments']['indexed']++;
                         $entry = ['segment' => $segment, 'access' => 'index', 'candidates' => count($keys)];

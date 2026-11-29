@@ -51,13 +51,12 @@ final class CacheManager
     private $tailCache;
     private $config;
     private $layout;
-    private $locks;
 
     public function __construct(\noneDB\Internal\Core\Kernel $k)
     {
         $this->k = $k;
         $this->rt = $k->rt;
-        unset($this->config, $this->layout, $this->locks);
+        unset($this->config, $this->layout);
     }
 
     /**
@@ -115,7 +114,6 @@ final class CacheManager
     {
         $this->config = null;
         $this->layout = null;
-        $this->locks = null;
         $this->k = null;
         $this->rt = null;
     }
@@ -137,43 +135,44 @@ final class CacheManager
      */
     public static function clearStaticCache()
     {
-        \noneDB\Internal\Cache\Runtime::get()->staticIndexCache = [];
-        \noneDB\Internal\Cache\Runtime::get()->staticVerifiedIndexes = [];
-        \noneDB\Internal\Cache\Runtime::get()->uncheckpointed = [];
-        \noneDB\Internal\Cache\Runtime::get()->decodeDue = [];
-        \noneDB\Internal\Cache\Runtime::get()->staticGenerationFiles = [];
-        \noneDB\Internal\Cache\Runtime::get()->staticMetaCache = [];
-        \noneDB\Internal\Cache\Runtime::get()->staticHashCache = [];
-        \noneDB\Internal\Cache\Runtime::get()->staticSanitizeCache = [];
-        \noneDB\Internal\Cache\Runtime::get()->staticFieldIndexCache = [];
-        \noneDB\Internal\Cache\Runtime::get()->staticSpatialIndexCache = [];
-        \noneDB\Internal\Cache\Runtime::get()->staticGlobalSpatialIndexCache = [];
-        \noneDB\Internal\Cache\Runtime::get()->staticGenerations = [];
-        \noneDB\Internal\Cache\Runtime::get()->staticCurrentGenerations = [];
-        \noneDB\Internal\Cache\Runtime::get()->staticFormatRecords = [];
-        \noneDB\Internal\Cache\Runtime::get()->storeState = [];
-        \noneDB\Internal\Cache\Runtime::get()->parsedLockStates = [];
-        \noneDB\Internal\Cache\Runtime::get()->unlockedLooks = [];
-        \noneDB\Internal\Cache\Runtime::get()->bufferCounts = [];
-        \noneDB\Internal\Cache\Runtime::get()->bufferEnds = [];
-        \noneDB\Internal\Cache\Runtime::get()->staticWritableIndexes = [];
-        \noneDB\Internal\Cache\Runtime::get()->staticDataSizes = [];
-        \noneDB\Internal\Cache\Runtime::get()->staticGlobalSkip = [];
-        \noneDB\Internal\Cache\Runtime::get()->staticSegWrites = [];
-        \noneDB\Internal\Cache\Runtime::get()->staticDataEpochs = [];
-        \noneDB\Internal\Cache\Runtime::get()->staticShardFilesUpTo = [];
-        \noneDB\Internal\Cache\Runtime::get()->secondaryChecked = [];
-        \noneDB\Internal\Cache\Runtime::get()->cacheTouch = [];
-        \noneDB\Internal\Cache\Runtime::get()->tailCache = [];
-        \noneDB\Internal\Cache\Runtime::get()->databasesKept = 0;
-        foreach (\noneDB\Internal\Cache\Runtime::get()->lockHandles as $handle) {
+        $rt = \noneDB\Internal\Cache\Runtime::get();
+        $rt->staticIndexCache = [];
+        $rt->staticVerifiedIndexes = [];
+        $rt->uncheckpointed = [];
+        $rt->decodeDue = [];
+        $rt->staticGenerationFiles = [];
+        $rt->staticMetaCache = [];
+        $rt->staticHashCache = [];
+        $rt->staticSanitizeCache = [];
+        $rt->staticFieldIndexCache = [];
+        $rt->staticSpatialIndexCache = [];
+        $rt->staticGlobalSpatialIndexCache = [];
+        $rt->staticGenerations = [];
+        $rt->staticCurrentGenerations = [];
+        $rt->staticFormatRecords = [];
+        $rt->storeState = [];
+        $rt->parsedLockStates = [];
+        $rt->unlockedLooks = [];
+        $rt->bufferCounts = [];
+        $rt->bufferEnds = [];
+        $rt->staticWritableIndexes = [];
+        $rt->staticDataSizes = [];
+        $rt->staticGlobalSkip = [];
+        $rt->staticSegWrites = [];
+        $rt->staticDataEpochs = [];
+        $rt->staticShardFilesUpTo = [];
+        $rt->secondaryChecked = [];
+        $rt->cacheTouch = [];
+        $rt->tailCache = [];
+        $rt->databasesKept = 0;
+        foreach ($rt->lockHandles as $handle) {
             @fclose($handle['fp']);
         }
-        \noneDB\Internal\Cache\Runtime::get()->lockHandles = [];
-        foreach (\noneDB\Internal\Cache\Runtime::get()->turnstiles as $handle) {
+        $rt->lockHandles = [];
+        foreach ($rt->turnstiles as $handle) {
             @fclose($handle['fp']);
         }
-        \noneDB\Internal\Cache\Runtime::get()->turnstiles = [];
+        $rt->turnstiles = [];
     }
 
     /**
@@ -201,8 +200,7 @@ final class CacheManager
      */
     public static function cacheLimitBytes()
     {
-        $rt = \noneDB\Internal\Cache\Runtime::get();
-        return $rt->cacheMemoryLimit ?? self::memoryLimitHalf();
+        return \noneDB\Internal\Cache\Runtime::get()->cacheMemoryLimit ?? self::memoryLimitHalf();
     }
 
     /**
@@ -441,12 +439,19 @@ final class CacheManager
         $this->indexStats['databaseDrops']++; // @test
         $prefix = $this->layout->dbHome($dbname);
         $len = strlen($prefix);
+        $lockPath = $prefix . 'LOCK';
         $caches = [
             &$this->indexCache, &$this->verifiedIndexes, &$this->generationFiles, &$this->metaCache,
             &$this->fieldIndexCache, &$this->spatialIndexCache,
             &$this->globalSpatialIndexCache, &$this->dataSizes, &$this->dataEpochs, &$this->shardFilesUpTo,
             &$this->secondaryChecked, &$this->tailCache,
         ];
+        if (!$grew) {
+            // The marks and the times of last use of the entries that go, and what waited for them
+            $caches[] = &$this->cacheTouch;
+            $caches[] = &$this->writableIndexes;
+            unset($this->decodeDue[$lockPath], $this->uncheckpointed[$lockPath]);
+        }
         foreach ($caches as &$cache) {
             foreach (array_keys($cache) as $key) {
                 if (strncmp((string)$key, $prefix, $len) === 0) {
@@ -455,18 +460,6 @@ final class CacheManager
             }
         }
         unset($cache);
-        if (!$grew) {
-            // The marks and the times of last use of the entries that went, and what waited for them
-            foreach ([&$this->cacheTouch, &$this->writableIndexes] as &$cache) {
-                foreach (array_keys($cache) as $key) {
-                    if (strncmp((string)$key, $prefix, $len) === 0) {
-                        unset($cache[$key]);
-                    }
-                }
-            }
-            unset($cache, $this->decodeDue[$prefix . 'LOCK'], $this->uncheckpointed[$prefix . 'LOCK']);
-        }
-        $lockPath = $this->locks->getLockPath($dbname);
         unset($this->globalSkip[$lockPath], $this->segWrites[$lockPath]);
         // (a buffer this process flushed has an end, 0, and no count)
         foreach (array_keys($this->bufferCounts + $this->bufferEnds) as $key) {
@@ -537,7 +530,7 @@ final class CacheManager
         }
         unset($cache);
         // (The key indexes due for decoding stay listed: the next operation skips one that is not held)
-        $lockPath = $this->locks->getLockPath($dbname);
+        $lockPath = $prefix . 'LOCK';
         foreach ($this->uncheckpointed[$lockPath] ?? [] as $name => $shardId) {
             if (isset($written[\noneDB\Internal\Storage\Layout::segmentName($shardId)])) {
                 unset($this->uncheckpointed[$lockPath][$name]);
@@ -559,7 +552,7 @@ final class CacheManager
         $len = strlen($gen);
         $gone = array_fill_keys($shardIds, true);
         $caches = [&$this->indexCache, &$this->verifiedIndexes, &$this->writableIndexes, &$this->fieldIndexCache, &$this->cacheTouch];
-        $lockPath = $this->locks->getLockPath($dbname);
+        $lockPath = $this->layout->dbHome($dbname) . 'LOCK';
         if (isset($this->segWrites[$lockPath]['paths'])) {
             $caches[] = &$this->segWrites[$lockPath]['paths']; // the removal itself is a write
         }

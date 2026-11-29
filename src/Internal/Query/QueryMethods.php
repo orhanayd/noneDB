@@ -14,8 +14,6 @@ final class QueryMethods
 {
     /** @var \noneDB\Internal\Core\Kernel */
     private $k;
-    /** @var \noneDB\Internal\Cache\Runtime */
-    private $rt;
 
     private $checkpoints;
     private $findFilter;
@@ -28,7 +26,6 @@ final class QueryMethods
     public function __construct(\noneDB\Internal\Core\Kernel $k)
     {
         $this->k = $k;
-        $this->rt = $k->rt;
         unset($this->checkpoints, $this->findFilter, $this->layout, $this->locks, $this->planner, $this->segments, $this->shardMeta);
     }
 
@@ -61,7 +58,6 @@ final class QueryMethods
         $this->segments = null;
         $this->shardMeta = null;
         $this->k = null;
-        $this->rt = null;
     }
 
     // ==========================================
@@ -78,18 +74,13 @@ final class QueryMethods
     {
         $dbname = $this->layout->normalizeDbName($dbname);
         return $this->locks->withReadLock($dbname, function () use ($dbname, $field) {
-            return $this->distinctUnlocked($dbname, $field);
+            $seen = [];
+            $values = [];
+            $found = $this->planner->eachMatch($dbname, [], function (array $records) use ($field, &$seen, &$values) {
+                \noneDB\Internal\Query\Values::collectUnique($records, $field, $seen, $values);
+            }, true);
+            return $found ? $values : false;
         });
-    }
-
-    private function distinctUnlocked($dbname, $field)
-    {
-        $seen = [];
-        $values = [];
-        $found = $this->planner->eachMatch($dbname, [], function (array $records) use ($field, &$seen, &$values) {
-            \noneDB\Internal\Query\Values::collectUnique($records, $field, $seen, $values);
-        }, true);
-        return $found ? $values : false;
     }
 
     /**
@@ -132,25 +123,20 @@ final class QueryMethods
     {
         $dbname = $this->layout->normalizeDbName($dbname);
         return $this->locks->withReadLock($dbname, function () use ($dbname, $filter) {
-            return $this->countUnlocked($dbname, $filter);
+            $filters = $this->findFilter->normalizeFilter($filter);
+            if ($filters === null) {
+                return 0; // a filter find() rejects matches nothing
+            }
+            // Fast-path: no filter = use index/meta counters
+            if (empty($filters)) {
+                return $this->countFast($dbname);
+            }
+            $count = 0;
+            $this->planner->eachMatch($dbname, $filters, function (array $records) use (&$count) {
+                $count += count($records);
+            }, true);
+            return $count;
         });
-    }
-
-    private function countUnlocked($dbname, $filter = 0)
-    {
-        $filters = $this->findFilter->normalizeFilter($filter);
-        if ($filters === null) {
-            return 0; // a filter find() rejects matches nothing
-        }
-        // Fast-path: no filter = use index/meta counters
-        if (empty($filters)) {
-            return $this->countFast($dbname);
-        }
-        $count = 0;
-        $this->planner->eachMatch($dbname, $filters, function (array $records) use (&$count) {
-            $count += count($records);
-        }, true);
-        return $count;
     }
 
     /**
@@ -168,7 +154,7 @@ final class QueryMethods
             return $meta !== null ? (int)($meta['totalRecords'] ?? 0) : 0;
         }
         $index = $this->checkpoints->readJsonlIndex($dbname, null);
-        return $index !== null ? \noneDB\Internal\Storage\KeyIndex::count($index) : 0;
+        return $index !== null ? $index['live'] : 0;
     }
 
     /**
@@ -182,26 +168,21 @@ final class QueryMethods
     {
         $dbname = $this->layout->normalizeDbName($dbname);
         return $this->locks->withReadLock($dbname, function () use ($dbname, $field, $pattern) {
-            return $this->likeUnlocked($dbname, $field, $pattern);
-        });
-    }
-
-    private function likeUnlocked($dbname, $field, $pattern)
-    {
-        if (!is_scalar($pattern)) {
-            return false; // an array is never a pattern subject
-        }
-        $result = [];
-        $like = \noneDB\Internal\Query\Values::compileLike((string)$pattern);
-        $found = $this->planner->eachMatch($dbname, [], function (array $records) use ($field, $like, &$result) {
-            foreach ($records as $record) {
-                $value = Values::fieldValue($record, $field);
-                // Only strings and numbers (true used to match "1", like in the query builder it never does)
-                if (is_scalar($value) && !is_bool($value) && \noneDB\Internal\Query\Values::likeMatch($like, (string)$value)) {
-                    $result[] = $record;
-                }
+            if (!is_scalar($pattern)) {
+                return false; // an array is never a pattern subject
             }
-        }, true);
-        return $found ? $result : false;
+            $result = [];
+            $like = \noneDB\Internal\Query\Values::compileLike((string)$pattern);
+            $found = $this->planner->eachMatch($dbname, [], function (array $records) use ($field, $like, &$result) {
+                foreach ($records as $record) {
+                    $value = Values::fieldValue($record, $field);
+                    // Only strings and numbers (true used to match "1", like in the query builder it never does)
+                    if (is_scalar($value) && !is_bool($value) && \noneDB\Internal\Query\Values::likeMatch($like, (string)$value)) {
+                        $result[] = $record;
+                    }
+                }
+            }, true);
+            return $found ? $result : false;
+        });
     }
 }

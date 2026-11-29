@@ -1462,7 +1462,7 @@ class RollbackCostTest extends RegressionTestCase
         $this->assertFalse(Testing::call($db, 'eachLineOf', "{\"v\":1,\"key\":0}\n{\"v\":2,\"key\":1}", 0, 0, null, $collect), 'an unterminated last line');
         $this->assertFalse(Testing::call($db, 'eachLineOf', "{\"v\":1}\n", 0, 0, null, $collect), 'a line without a key');
         $this->assertFalse(Testing::call($db, 'eachLineOf', "{\"v\":1,\"key\":7}\n", 0, 0, 5, $collect), 'a key of another shard');
-        $index = Testing::call($db, 'newJsonlIndex');
+        $index = Testing::callStatic('KeyIndex::emptyIndex');
         $size = filesize($this->dbPath('lr', 'data'));
         try {
             Testing::call($db, 'replaySegment', 'lr', null, $index, $size + 10);

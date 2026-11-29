@@ -49,7 +49,7 @@ final class Restore
                 throw new Stop('FAILED', "the key has a database created after the run ({$format['name']}): restoring would make it unreachable; nothing was changed");
             }
         }
-        Journal::write(rtrim($dir, '/'), ['op' => 'restore-old', 'id' => $runId, 'state' => 'RESTORING']);
+        Journal::write($dir, ['op' => 'restore-old', 'id' => $runId, 'state' => 'RESTORING']);
         Files::makeDir("$runDir/v4", 0700);
         foreach ($done['published'] as $locator) {
             if (isset($locks[$dir . $locator . '/LOCK'])) { // Windows moves no directory with an open file in it
@@ -80,7 +80,7 @@ final class Restore
         if (is_dir($dir . '.nonedb-retained/' . $runId)) {
             Files::removeTree($dir . '.nonedb-retained/' . $runId);
         }
-        Journal::close(rtrim($dir, '/'), "$runDir/restore.done.json");
+        Journal::close($dir, "$runDir/restore.done.json");
         if (!is_file($dir . 'STORE') && !is_file($dir . 'STORE.2')) {
             // No store is left: the files the run made, and the store's directories when empty, go too
             foreach ($done['created'] as $file) {
@@ -132,29 +132,13 @@ final class Restore
     /** STORE.LOCK, then the LOCK of every database of the run, all non-blocking */
     private static function lock(string $dir, array $published): array
     {
-        $locks = [];
         $paths = [$dir . 'STORE.LOCK'];
         foreach ($published as $locator) {
             if (is_file($dir . $locator . '/LOCK')) {
                 $paths[] = $dir . $locator . '/LOCK';
             }
         }
-        foreach ($paths as $path) {
-            $fp = Files::openLock($path);
-            $busy = $fp !== false && !flock($fp, LOCK_EX | LOCK_NB);
-            if ($fp === false || $busy) {
-                if ($fp !== false) {
-                    fclose($fp);
-                }
-                foreach ($locks as $held) {
-                    fclose($held);
-                }
-                throw $busy ? new Stop('MAINTENANCE_BUSY', basename(dirname($path)) . '/' . basename($path) . ' is locked by another process; nothing was changed')
-                    : new Stop('FAILED', "cannot open $path (permissions of the directory?); nothing was changed");
-            }
-            $locks[$path] = $fp;
-        }
-        return $locks;
+        return Files::lockAll($paths, true);
     }
 
     /** The run's key leaves the STORE record; when no key is left, the STORE copies move into the backup too */

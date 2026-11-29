@@ -25,8 +25,6 @@ final class Rules
 
     /** @var \noneDB\Internal\Core\Kernel */
     private $k;
-    /** @var \noneDB\Internal\Cache\Runtime */
-    private $rt;
 
     private $autoCreateDB;
     private $metaCache;
@@ -45,7 +43,6 @@ final class Rules
     public function __construct(\noneDB\Internal\Core\Kernel $k)
     {
         $this->k = $k;
-        $this->rt = $k->rt;
         unset($this->buffer, $this->db, $this->fieldIndex, $this->fieldIndexApi, $this->io, $this->layout, $this->locks, $this->records, $this->segments, $this->ttl, $this->unique);
     }
 
@@ -85,7 +82,6 @@ final class Rules
         $this->ttl = null;
         $this->unique = null;
         $this->k = null;
-        $this->rt = null;
     }
 
     /**

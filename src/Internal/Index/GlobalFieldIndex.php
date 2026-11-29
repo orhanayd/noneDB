@@ -169,7 +169,7 @@ final class GlobalFieldIndex
         }
         $header = $line === false ? null : \noneDB\Internal\Storage\KeyIndex::openHeader($line);
         $global = null;
-        if (is_array($header) && ($header['kind'] ?? null) === 'gfx' && ($header['v'] ?? null) === FieldIndex::version($field) && ($header['field'] ?? null) === (string)$field
+        if (($header['kind'] ?? null) === 'gfx' && ($header['v'] ?? null) === FieldIndex::version($field) && ($header['field'] ?? null) === (string)$field
             && is_string($header['w'] ?? null) && ($w = strpos($line, '"w":"' . $header['w'] . '"')) !== false
             && self::isSize($header['bits'] ?? null, 64) && self::isSize($header['width'] ?? null, 8) && is_array($header['sh'] ?? null)
             && $size === strlen($line) + self::globalBodyBytes($header['bits'], $header['width'])) {
@@ -405,7 +405,7 @@ final class GlobalFieldIndex
     private function writeGlobalFile($dbname, $field, $path, array $sh, $bits, $width, iterable $pages)
     {
         $lockPath = $this->locks->getLockPath($dbname);
-        $le = isset($this->lockRegistry[$lockPath]) ? $this->locks->registryEpoch($lockPath) : null;
+        $le = $this->locks->registryEpoch($lockPath);
         ksort($sh);
         $header = ['kind' => 'gfx', 'v' => FieldIndex::version($field), 'field' => (string)$field, 'w' => bin2hex(random_bytes(8)), 'le' => $le,
             'bits' => $bits, 'width' => $width, 'sh' => (object)$sh];
@@ -492,19 +492,11 @@ final class GlobalFieldIndex
 
     /**
      * Keep a changed global field or spatial index in the cache and write it when the lock session ends
-     * (flushPendingGlobals()); without a lock at once
+     * (flushPendingGlobals())
      */
     public function deferGlobalWrite($dbname, $kind, $field, array $global)
     {
         $lock = $this->locks->getLockPath($dbname);
-        if (!isset($this->lockRegistry[$lock])) {
-            if ($kind === 'gfx') {
-                $this->writeGlobalFieldIndex($dbname, $field, $global);
-            } else {
-                $this->rtree->writeGlobalSpatialIndex($dbname, $field, $global);
-            }
-            return;
-        }
         if ($kind === 'gfx') {
             $path = $this->getGlobalFieldIndexPath($dbname, $field);
             $this->fieldIndexCache[$path] = $global;
@@ -636,9 +628,8 @@ final class GlobalFieldIndex
      */
     public function globalEntryFits($dbname, $shardId, array $entry, $lockEpoch)
     {
-        $lock = $this->lockRegistry[$this->locks->getLockPath($dbname)] ?? null;
         $dataPath = $this->segments->segDataPath($dbname, $shardId);
-        if ($lockEpoch !== null && $lock !== null && $this->locks->registryEpoch($this->locks->getLockPath($dbname)) === $lockEpoch) {
+        if ($lockEpoch !== null && $this->locks->registryEpoch($this->locks->getLockPath($dbname)) === $lockEpoch) {
             return true; // no data file was replaced since the entry was written
         }
         if (($this->dataEpochs[$dataPath] ?? null) === null) {
@@ -684,8 +675,9 @@ final class GlobalFieldIndex
     private function shardDataSize($dbname, $shardId, $dataPath = null)
     {
         $dataPath = $dataPath ?? $this->segments->segDataPath($dbname, $shardId);
-        if (isset($this->verifiedIndexes[\noneDB\Internal\Storage\Checkpoints::ckptPath($dataPath)], $this->indexCache[\noneDB\Internal\Storage\Checkpoints::ckptPath($dataPath)])) {
-            return (int)$this->indexCache[\noneDB\Internal\Storage\Checkpoints::ckptPath($dataPath)]['s'];
+        $ck = \noneDB\Internal\Storage\Checkpoints::ckptPath($dataPath);
+        if (isset($this->verifiedIndexes[$ck], $this->indexCache[$ck])) {
+            return (int)$this->indexCache[$ck]['s'];
         }
         if (!isset($this->dataSizes[$dataPath])) {
             clearstatcache(true, $dataPath);
@@ -706,14 +698,11 @@ final class GlobalFieldIndex
     {
         $seq = $this->segWrites[$lockPath]['seq'] ?? 0;
         $state = $this->globalSkip[$lockPath][$path] ?? null;
-        if ($state !== null && $state['seq'] === $seq) {
-            return $state['check'];
-        }
+        $prefix = $this->layout->genDir($dbname) . 'segments/s';
         if ($state === null) {
             // While the lock epoch is the recorded one no data file was replaced: every entry fits
-            $fresh = $global['le'] !== null && isset($this->lockRegistry[$lockPath]) && $global['le'] === $this->locks->registryEpoch($lockPath);
+            $fresh = $global['le'] !== null && $global['le'] === $this->locks->registryEpoch($lockPath);
             $check = [];
-            $prefix = $this->layout->genDir($dbname) . 'segments/s';
             foreach ($this->segments->listSegments($dbname) as $shardId) {
                 $entry = $global['sh'][$shardId] ?? null;
                 if ($entry === null || (!$fresh && !$this->globalEntryFits($dbname, $shardId, $entry, null))) {
@@ -726,7 +715,6 @@ final class GlobalFieldIndex
         } else {
             // This process appended to some shards since: their entries still fit (the bytes they cover
             // didn't change), their newer lines are checked; a new shard has no entry
-            $prefix = $this->layout->genDir($dbname) . 'segments/s';
             $len = strlen($prefix);
             foreach ($this->segWrites[$lockPath]['paths'] as $dataPath => $at) {
                 if ($at > $state['seq'] && strncmp($dataPath, $prefix, $len) === 0) {
@@ -929,8 +917,7 @@ final class GlobalFieldIndex
             $this->fieldIndexCache[$key] = null;
             return null;
         }
-        $lock = $this->locks->getLockPath($dbname);
-        $hot = ['le' => isset($this->lockRegistry[$lock]) ? $this->locks->registryEpoch($lock) : null, 'sh' => [], 'map' => []];
+        $hot = ['le' => $this->locks->registryEpoch($this->locks->getLockPath($dbname)), 'sh' => [], 'map' => []];
         foreach ($this->segments->listSegments($dbname) as $shardId) {
             $path = $this->fieldIndex->getFieldIndexPath($dbname, $field, $shardId);
             $header = $this->secondary->readSecondaryHeader($path);

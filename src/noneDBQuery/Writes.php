@@ -187,7 +187,9 @@ trait noneDBQuery_Writes
                 return $this->delete();
             });
         }
-        return $this->withWriteLock(function () {
+        // Under the database's exclusive lock: selecting and writing are one atomic step
+        $dbname = $this->kernel()->layout->normalizeDbName($this->dbname);
+        return $this->kernel()->locks->withLock($dbname, true, function () {
             $n = 0;
             $this->eachTargetSegment(function (string $dbname, ?int $segment, array $records) use (&$n) {
                 $n += $this->kernel()->writer->deleteSegmentRecords($dbname, $segment, $records);

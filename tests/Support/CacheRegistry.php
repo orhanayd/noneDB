@@ -257,8 +257,6 @@ final class CacheRegistry
      * it is]. None of it is derived from a file and believed later.
      */
     public const NOT_CACHES = [
-        'configFile' => ['runtime', 'a setting: the name of the configuration file'],
-        'placeholderKeys' => ['runtime', 'a constant list: the placeholder keys that are refused'],
         'secretKeys' => ['runtime', 'the secret key of every instance (kept outside the instances so that a dump shows none)'],
         'flushingNow' => ['runtime', 'state: the write buffers being flushed (no flush inside a flush)'],
         'pendingRecoveryEvents' => ['runtime', 'state: what a reader found, until the next writer logs it (no file says it)'],
@@ -320,7 +318,6 @@ final class CacheRegistry
         'bufferSizeLimit' => ['kernel', 'a setting'],
         'bufferCountLimit' => ['kernel', 'a setting'],
         'bufferFlushInterval' => ['kernel', 'a setting'],
-        'bufferAutoFlushOnShutdown' => ['kernel', 'a setting'],
         'bufferLastFlush' => ['kernel', 'state: when the instance flushed each buffer last (the flush interval counts from it)'],
         'shutdownHandlerRegistered' => ['kernel', 'state: the flush at shutdown is registered'],
         'autoCompactThreshold' => ['kernel', 'a setting'],
@@ -329,7 +326,6 @@ final class CacheRegistry
         'directoryPermissions' => ['kernel', 'a setting'],
         'fieldIndexEnabled' => ['kernel', 'a setting'],
         'spatialIndexEnabled' => ['kernel', 'a setting'],
-        'rtreeNodeSize' => ['kernel', 'a setting'],
         'appendMismatch' => ['kernel', 'state: the last append found another size than it expected'],
         'indexedCandidates' => ['kernel', 'state of the spatial query that runs: the keys an R-tree gave it in one segment'],
         'cloneSourceId' => ['kernel', 'state: the instance this one is a clone of'],

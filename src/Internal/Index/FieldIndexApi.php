@@ -13,8 +13,6 @@ final class FieldIndexApi
 {
     /** @var \noneDB\Internal\Core\Kernel */
     private $k;
-    /** @var \noneDB\Internal\Cache\Runtime */
-    private $rt;
 
     private $autoCreateDB;
     private $buffer;
@@ -31,7 +29,6 @@ final class FieldIndexApi
     public function __construct(\noneDB\Internal\Core\Kernel $k)
     {
         $this->k = $k;
-        $this->rt = $k->rt;
         unset($this->buffer, $this->cache, $this->db, $this->fieldIndex, $this->globalFieldIndex, $this->layout, $this->locks, $this->records, $this->rules, $this->segments);
     }
 
@@ -68,7 +65,6 @@ final class FieldIndexApi
         $this->rules = null;
         $this->segments = null;
         $this->k = null;
-        $this->rt = null;
     }
 
     // ==========================================
@@ -193,16 +189,10 @@ final class FieldIndexApi
     {
         $dbname = $this->layout->normalizeDbName($dbname);
         return $this->locks->withReadLock($dbname, function () use ($dbname) {
-            return $this->getFieldIndexesUnlocked($dbname);
+            return $this->segments->dbExists($dbname)
+                ? ['fields' => $this->fieldIndex->getIndexManifest($dbname)['fields'], 'sharded' => $this->segments->isSharded($dbname)]
+                : ['fields' => [], 'sharded' => false];
         });
-    }
-
-    private function getFieldIndexesUnlocked($dbname)
-    {
-        if (!$this->segments->dbExists($dbname)) {
-            return ['fields' => [], 'sharded' => false];
-        }
-        return ['fields' => $this->fieldIndex->getIndexedFields($dbname), 'sharded' => $this->segments->isSharded($dbname)];
     }
 
     /**
@@ -215,16 +205,11 @@ final class FieldIndexApi
     {
         $dbname = $this->layout->normalizeDbName($dbname);
         return $this->locks->withLock($dbname, true, function () use ($dbname, $field) {
-            return $this->rebuildFieldIndexUnlocked($dbname, $field);
+            if ($this->fieldIndex->isFieldIndexed($dbname, $field)) {
+                $this->dropFieldIndexUnlocked($dbname, $field);
+            }
+            return $this->createFieldIndexUnlocked($dbname, $field);
         }, 'rebuildFieldIndex');
-    }
-
-    private function rebuildFieldIndexUnlocked($dbname, $field)
-    {
-        if ($this->fieldIndex->isFieldIndexed($dbname, $field)) {
-            $this->dropFieldIndexUnlocked($dbname, $field);
-        }
-        return $this->createFieldIndexUnlocked($dbname, $field);
     }
 
     /**

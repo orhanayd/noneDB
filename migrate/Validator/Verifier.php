@@ -66,7 +66,7 @@ final class Verifier
         if ($db->count($name) !== $source->count) {
             throw new Stop('FAILED', "$name: count() is " . $db->count($name) . ", {$source->count} records were migrated");
         }
-        $next = ($db->getShardInfo($name) ?: [])['nextKey'] ?? null;
+        $next = $db->getShardInfo($name)['nextKey'] ?? null;
         if ($next !== $source->nextKey) {
             throw new Stop('FAILED', "$name: the next key is " . var_export($next, true) . ", expected {$source->nextKey}");
         }

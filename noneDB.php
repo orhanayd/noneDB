@@ -26,23 +26,10 @@ final class Runtime
     }
 
 
-
-    public $configFile = '.nonedb';
     public $configLoaded = false;
     public $configData = null;
     public $configFilePath = null;
     public $configFileDir = null;
-
-
-    public $placeholderKeys = [
-        'CHANGE_THIS_TO_A_SECURE_RANDOM_STRING',
-        'YOUR_SECURE_RANDOM_STRING',
-        'YOUR_SECURE_RANDOM_STRING_HERE',
-        'GENERATE_UNIQUE_64_CHAR_STRING',
-        'your_secure_key',
-        'your_key',
-        'nonedb_123',
-    ];
 
 
     public $secretKeys = [];
@@ -197,8 +184,6 @@ final class Kernel
 
     public $findFilter;
 
-    public $values;
-
     public $planner;
 
     public $queryMethods;
@@ -252,7 +237,6 @@ final class Kernel
     public $bufferSizeLimit = 1048576;
     public $bufferCountLimit = 10000;
     public $bufferFlushInterval = 30;
-    public $bufferAutoFlushOnShutdown = true;
 
 
     public $bufferLastFlush = [];
@@ -287,7 +271,6 @@ final class Kernel
     public $spatialIndexEnabled = true;
     public $spatialIndexCache = [];
     public $globalSpatialIndexCache = [];
-    public $rtreeNodeSize = 32;
     public $appendMismatch = false;
     public $dataSizes = [];
     public $dataEpochs = [];
@@ -354,7 +337,6 @@ final class Kernel
         'rtree' => \noneDB\Internal\Index\Spatial\RTree::class,
         'spatialIndexApi' => \noneDB\Internal\Index\Spatial\SpatialIndexApi::class,
         'findFilter' => \noneDB\Internal\Query\FindFilter::class,
-        'values' => \noneDB\Internal\Query\Values::class,
         'planner' => \noneDB\Internal\Query\Planner::class,
         'queryMethods' => \noneDB\Internal\Query\QueryMethods::class,
         'aggregation' => \noneDB\Internal\Query\Aggregation::class,
@@ -377,7 +359,7 @@ final class Kernel
     public function __construct($config = null)
     {
         $this->rt = Runtime::get();
-        unset($this->config, $this->cache, $this->store, $this->layout, $this->segments, $this->checkpoints, $this->records, $this->writer, $this->buffer, $this->locks, $this->snapshot, $this->scope, $this->recoveryLog, $this->recovery, $this->txnJournal, $this->io, $this->sync, $this->shardMeta, $this->shardRouter, $this->layoutSwitch, $this->shardInfo, $this->secondary, $this->fieldIndex, $this->globalFieldIndex, $this->fieldIndexApi, $this->geoJson, $this->geometry, $this->rtree, $this->spatialIndexApi, $this->findFilter, $this->values, $this->planner, $this->queryMethods, $this->aggregation, $this->utility, $this->spatialQueries, $this->crud, $this->transaction, $this->db, $this->integrity, $this->metrics, $this->maintenance, $this->compaction, $this->keyMaintenance, $this->backupRestore, $this->rules, $this->unique, $this->ttl);
+        $this->unsetServices();
         $this->linkCaches();
         $this->config->initialize($config);
     }
@@ -429,7 +411,7 @@ final class Kernel
 
     private function unsetServices(): void
     {
-        unset($this->config, $this->cache, $this->store, $this->layout, $this->segments, $this->checkpoints, $this->records, $this->writer, $this->buffer, $this->locks, $this->snapshot, $this->scope, $this->recoveryLog, $this->recovery, $this->txnJournal, $this->io, $this->sync, $this->shardMeta, $this->shardRouter, $this->layoutSwitch, $this->shardInfo, $this->secondary, $this->fieldIndex, $this->globalFieldIndex, $this->fieldIndexApi, $this->geoJson, $this->geometry, $this->rtree, $this->spatialIndexApi, $this->findFilter, $this->values, $this->planner, $this->queryMethods, $this->aggregation, $this->utility, $this->spatialQueries, $this->crud, $this->transaction, $this->db, $this->integrity, $this->metrics, $this->maintenance, $this->compaction, $this->keyMaintenance, $this->backupRestore, $this->rules, $this->unique, $this->ttl);
+        unset($this->config, $this->cache, $this->store, $this->layout, $this->segments, $this->checkpoints, $this->records, $this->writer, $this->buffer, $this->locks, $this->snapshot, $this->scope, $this->recoveryLog, $this->recovery, $this->txnJournal, $this->io, $this->sync, $this->shardMeta, $this->shardRouter, $this->layoutSwitch, $this->shardInfo, $this->secondary, $this->fieldIndex, $this->globalFieldIndex, $this->fieldIndexApi, $this->geoJson, $this->geometry, $this->rtree, $this->spatialIndexApi, $this->findFilter, $this->planner, $this->queryMethods, $this->aggregation, $this->utility, $this->spatialQueries, $this->crud, $this->transaction, $this->db, $this->integrity, $this->metrics, $this->maintenance, $this->compaction, $this->keyMaintenance, $this->backupRestore, $this->rules, $this->unique, $this->ttl);
     }
 
 
@@ -529,13 +511,12 @@ final class CacheManager
     private $tailCache;
     private $config;
     private $layout;
-    private $locks;
 
     public function __construct(\noneDB\Internal\Core\Kernel $k)
     {
         $this->k = $k;
         $this->rt = $k->rt;
-        unset($this->config, $this->layout, $this->locks);
+        unset($this->config, $this->layout);
     }
 
 
@@ -592,7 +573,6 @@ final class CacheManager
     {
         $this->config = null;
         $this->layout = null;
-        $this->locks = null;
         $this->k = null;
         $this->rt = null;
     }
@@ -614,43 +594,44 @@ final class CacheManager
 
     public static function clearStaticCache()
     {
-        \noneDB\Internal\Cache\Runtime::get()->staticIndexCache = [];
-        \noneDB\Internal\Cache\Runtime::get()->staticVerifiedIndexes = [];
-        \noneDB\Internal\Cache\Runtime::get()->uncheckpointed = [];
-        \noneDB\Internal\Cache\Runtime::get()->decodeDue = [];
-        \noneDB\Internal\Cache\Runtime::get()->staticGenerationFiles = [];
-        \noneDB\Internal\Cache\Runtime::get()->staticMetaCache = [];
-        \noneDB\Internal\Cache\Runtime::get()->staticHashCache = [];
-        \noneDB\Internal\Cache\Runtime::get()->staticSanitizeCache = [];
-        \noneDB\Internal\Cache\Runtime::get()->staticFieldIndexCache = [];
-        \noneDB\Internal\Cache\Runtime::get()->staticSpatialIndexCache = [];
-        \noneDB\Internal\Cache\Runtime::get()->staticGlobalSpatialIndexCache = [];
-        \noneDB\Internal\Cache\Runtime::get()->staticGenerations = [];
-        \noneDB\Internal\Cache\Runtime::get()->staticCurrentGenerations = [];
-        \noneDB\Internal\Cache\Runtime::get()->staticFormatRecords = [];
-        \noneDB\Internal\Cache\Runtime::get()->storeState = [];
-        \noneDB\Internal\Cache\Runtime::get()->parsedLockStates = [];
-        \noneDB\Internal\Cache\Runtime::get()->unlockedLooks = [];
-        \noneDB\Internal\Cache\Runtime::get()->bufferCounts = [];
-        \noneDB\Internal\Cache\Runtime::get()->bufferEnds = [];
-        \noneDB\Internal\Cache\Runtime::get()->staticWritableIndexes = [];
-        \noneDB\Internal\Cache\Runtime::get()->staticDataSizes = [];
-        \noneDB\Internal\Cache\Runtime::get()->staticGlobalSkip = [];
-        \noneDB\Internal\Cache\Runtime::get()->staticSegWrites = [];
-        \noneDB\Internal\Cache\Runtime::get()->staticDataEpochs = [];
-        \noneDB\Internal\Cache\Runtime::get()->staticShardFilesUpTo = [];
-        \noneDB\Internal\Cache\Runtime::get()->secondaryChecked = [];
-        \noneDB\Internal\Cache\Runtime::get()->cacheTouch = [];
-        \noneDB\Internal\Cache\Runtime::get()->tailCache = [];
-        \noneDB\Internal\Cache\Runtime::get()->databasesKept = 0;
-        foreach (\noneDB\Internal\Cache\Runtime::get()->lockHandles as $handle) {
+        $rt = \noneDB\Internal\Cache\Runtime::get();
+        $rt->staticIndexCache = [];
+        $rt->staticVerifiedIndexes = [];
+        $rt->uncheckpointed = [];
+        $rt->decodeDue = [];
+        $rt->staticGenerationFiles = [];
+        $rt->staticMetaCache = [];
+        $rt->staticHashCache = [];
+        $rt->staticSanitizeCache = [];
+        $rt->staticFieldIndexCache = [];
+        $rt->staticSpatialIndexCache = [];
+        $rt->staticGlobalSpatialIndexCache = [];
+        $rt->staticGenerations = [];
+        $rt->staticCurrentGenerations = [];
+        $rt->staticFormatRecords = [];
+        $rt->storeState = [];
+        $rt->parsedLockStates = [];
+        $rt->unlockedLooks = [];
+        $rt->bufferCounts = [];
+        $rt->bufferEnds = [];
+        $rt->staticWritableIndexes = [];
+        $rt->staticDataSizes = [];
+        $rt->staticGlobalSkip = [];
+        $rt->staticSegWrites = [];
+        $rt->staticDataEpochs = [];
+        $rt->staticShardFilesUpTo = [];
+        $rt->secondaryChecked = [];
+        $rt->cacheTouch = [];
+        $rt->tailCache = [];
+        $rt->databasesKept = 0;
+        foreach ($rt->lockHandles as $handle) {
             @fclose($handle['fp']);
         }
-        \noneDB\Internal\Cache\Runtime::get()->lockHandles = [];
-        foreach (\noneDB\Internal\Cache\Runtime::get()->turnstiles as $handle) {
+        $rt->lockHandles = [];
+        foreach ($rt->turnstiles as $handle) {
             @fclose($handle['fp']);
         }
-        \noneDB\Internal\Cache\Runtime::get()->turnstiles = [];
+        $rt->turnstiles = [];
     }
 
 
@@ -678,8 +659,7 @@ final class CacheManager
 
     public static function cacheLimitBytes()
     {
-        $rt = \noneDB\Internal\Cache\Runtime::get();
-        return $rt->cacheMemoryLimit ?? self::memoryLimitHalf();
+        return \noneDB\Internal\Cache\Runtime::get()->cacheMemoryLimit ?? self::memoryLimitHalf();
     }
 
 
@@ -916,12 +896,19 @@ final class CacheManager
     {
         $prefix = $this->layout->dbHome($dbname);
         $len = strlen($prefix);
+        $lockPath = $prefix . 'LOCK';
         $caches = [
             &$this->indexCache, &$this->verifiedIndexes, &$this->generationFiles, &$this->metaCache,
             &$this->fieldIndexCache, &$this->spatialIndexCache,
             &$this->globalSpatialIndexCache, &$this->dataSizes, &$this->dataEpochs, &$this->shardFilesUpTo,
             &$this->secondaryChecked, &$this->tailCache,
         ];
+        if (!$grew) {
+
+            $caches[] = &$this->cacheTouch;
+            $caches[] = &$this->writableIndexes;
+            unset($this->decodeDue[$lockPath], $this->uncheckpointed[$lockPath]);
+        }
         foreach ($caches as &$cache) {
             foreach (array_keys($cache) as $key) {
                 if (strncmp((string)$key, $prefix, $len) === 0) {
@@ -930,18 +917,6 @@ final class CacheManager
             }
         }
         unset($cache);
-        if (!$grew) {
-
-            foreach ([&$this->cacheTouch, &$this->writableIndexes] as &$cache) {
-                foreach (array_keys($cache) as $key) {
-                    if (strncmp((string)$key, $prefix, $len) === 0) {
-                        unset($cache[$key]);
-                    }
-                }
-            }
-            unset($cache, $this->decodeDue[$prefix . 'LOCK'], $this->uncheckpointed[$prefix . 'LOCK']);
-        }
-        $lockPath = $this->locks->getLockPath($dbname);
         unset($this->globalSkip[$lockPath], $this->segWrites[$lockPath]);
 
         foreach (array_keys($this->bufferCounts + $this->bufferEnds) as $key) {
@@ -1012,7 +987,7 @@ final class CacheManager
         }
         unset($cache);
 
-        $lockPath = $this->locks->getLockPath($dbname);
+        $lockPath = $prefix . 'LOCK';
         foreach ($this->uncheckpointed[$lockPath] ?? [] as $name => $shardId) {
             if (isset($written[\noneDB\Internal\Storage\Layout::segmentName($shardId)])) {
                 unset($this->uncheckpointed[$lockPath][$name]);
@@ -1034,7 +1009,7 @@ final class CacheManager
         $len = strlen($gen);
         $gone = array_fill_keys($shardIds, true);
         $caches = [&$this->indexCache, &$this->verifiedIndexes, &$this->writableIndexes, &$this->fieldIndexCache, &$this->cacheTouch];
-        $lockPath = $this->locks->getLockPath($dbname);
+        $lockPath = $this->layout->dbHome($dbname) . 'LOCK';
         if (isset($this->segWrites[$lockPath]['paths'])) {
             $caches[] = &$this->segWrites[$lockPath]['paths'];
         }
@@ -1355,7 +1330,7 @@ final class LockManager
             $this->store->openStore(false);
             clearstatcache(true, dirname($path) . '/FORMAT');
             if (!is_file(dirname($path) . '/FORMAT')) {
-                return $this->withMissingDatabase($dbname, $exclusive, $fn, $op);
+                return $this->withMissingDatabase($dbname, $path, $exclusive, $fn, $op);
             }
         }
         try {
@@ -1364,7 +1339,7 @@ final class LockManager
             if ($e->getCode() !== self::DB_GONE && $e->getCode() !== self::DB_ABSENT) {
                 throw $e;
             }
-            return $this->withMissingDatabase($dbname, $exclusive, $fn, $op);
+            return $this->withMissingDatabase($dbname, $path, $exclusive, $fn, $op);
         }
     }
 
@@ -1373,9 +1348,8 @@ final class LockManager
 
 
 
-    private function withMissingDatabase($dbname, $exclusive, callable $fn, $op)
+    private function withMissingDatabase($dbname, $path, $exclusive, callable $fn, $op)
     {
-        $path = $this->getLockPath($dbname);
         return $this->store->withStoreRevalidated($exclusive, function () use ($dbname, $exclusive, $fn, $path, $op) {
             clearstatcache(true, dirname($path));
             if (!is_dir(dirname($path))) {
@@ -1950,13 +1924,13 @@ final class LockManager
         if ($epoch === null) {
             $epoch = $this->lockRegistry[$path]['epoch'] = bin2hex(random_bytes(4));
         }
-        $gen = max(1, (int)$this->lockRegistry[$path]['gen']);
+        $gen = max(1, $this->lockRegistry[$path]['gen']);
         $this->lockRegistry[$path]['gen'] = $gen;
         $state = $gen . ':' . $epoch;
         $this->generations[$path] = $state;
         $this->lockRegistry[$path]['state'] = $state;
-        $flags = $this->lockRegistry[$path]['flags'];
         unset($this->lockRegistry[$path]['flags']['damaged']);
+        $flags = $this->lockRegistry[$path]['flags'];
         foreach (['b', 'c', 'd', 'm'] as $flag) {
             if (!empty($flags[$flag])) {
                 $state .= ' ' . $flag;
@@ -1980,7 +1954,6 @@ final class LockManager
 
 
         if (strpos($state, ' J') === false) {
-            unset($flags['damaged']);
             $this->parsedLockStates[$path] = [$raw, $gen . ':' . $epoch, $flags, false];
         } else {
             unset($this->parsedLockStates[$path]);
@@ -2114,11 +2087,12 @@ final class LockManager
 
                 $this->lockRegistry[$path]['bumped'] = true;
             }
-            if (!empty($this->lockRegistry[$path]['flags']['j']) && $this->layout->dbPresent($dbname)) {
-                $this->recovery->recoverPendingIndexes($dbname, $path);
-            } elseif (!empty($this->lockRegistry[$path]['flags']['j'])) {
-                unset($this->lockRegistry[$path]['flags']['j']);
-                $this->saveLockState($path);
+            if (!empty($this->lockRegistry[$path]['flags']['j'])) {
+                if ($this->layout->dbPresent($dbname)) {
+                    $this->recovery->recoverPendingIndexes($dbname, $path);
+                } else {
+                    $this->closePendingIndexes($path);
+                }
             }
         }, 'recovery');
     }
@@ -2149,16 +2123,13 @@ final class LockManager
 
 
 
-    public function markIndexesPending($dbname, $shardId, $always = false, $reserving = false)
+    public function markIndexesPending($dbname, $shardId, $reserving = false)
     {
         $path = $this->getLockPath($dbname);
-        if (!isset($this->lockRegistry[$path])) {
+        if (!isset($this->lockRegistry[$path]) || $shardId === null) {
             return;
         }
-        if (!$always && $shardId === null) {
-            return;
-        }
-        if (!$always && isset($this->lockRegistry[$path]['scope']['journal']) && !$this->lockRegistry[$path]['scope']['independent']
+        if (isset($this->lockRegistry[$path]['scope']['journal']) && !$this->lockRegistry[$path]['scope']['independent']
             && (!$reserving || $this->scope->noteSegment($dbname, $shardId))) {
 
 
@@ -2448,14 +2419,13 @@ final class Snapshot
     private $checkpoints;
     private $layout;
     private $locks;
-    private $recovery;
     private $segments;
 
     public function __construct(\noneDB\Internal\Core\Kernel $k)
     {
         $this->k = $k;
         $this->rt = $k->rt;
-        unset($this->cache, $this->checkpoints, $this->layout, $this->locks, $this->recovery, $this->segments);
+        unset($this->cache, $this->checkpoints, $this->layout, $this->locks, $this->segments);
     }
 
 
@@ -2487,7 +2457,6 @@ final class Snapshot
         $this->checkpoints = null;
         $this->layout = null;
         $this->locks = null;
-        $this->recovery = null;
         $this->segments = null;
         $this->k = null;
         $this->rt = null;
@@ -2581,6 +2550,17 @@ final class Configuration
         'directoryPermissions'];
 
 
+    public const PLACEHOLDER_KEYS = [
+        'CHANGE_THIS_TO_A_SECURE_RANDOM_STRING',
+        'YOUR_SECURE_RANDOM_STRING',
+        'YOUR_SECURE_RANDOM_STRING_HERE',
+        'GENERATE_UNIQUE_64_CHAR_STRING',
+        'your_secure_key',
+        'your_key',
+        'nonedb_123',
+    ];
+
+
     private $k;
 
     private $rt;
@@ -2595,7 +2575,6 @@ final class Configuration
     private $durable;
     private $filePermissions;
     private $autoCompactThreshold;
-    private $keyFingerprint;
     private $lockRetryDelay;
     private $lockTimeout;
     private $shardSize;
@@ -2608,7 +2587,6 @@ final class Configuration
     private $configFilePath;
     private $configLoaded;
     private $devModeNoticeShown;
-    private $placeholderKeys;
     private $secretKeys;
     private $shutdownCleanupRegistered;
 
@@ -2636,7 +2614,6 @@ final class Configuration
         $this->durable = &$k->durable;
         $this->filePermissions = &$k->filePermissions;
         $this->autoCompactThreshold = &$k->autoCompactThreshold;
-        $this->keyFingerprint = &$k->keyFingerprint;
         $this->lockRetryDelay = &$k->lockRetryDelay;
         $this->lockTimeout = &$k->lockTimeout;
         $this->shardSize = &$k->shardSize;
@@ -2649,7 +2626,6 @@ final class Configuration
         $this->configFilePath = &$rt->configFilePath;
         $this->configLoaded = &$rt->configLoaded;
         $this->devModeNoticeShown = &$rt->devModeNoticeShown;
-        $this->placeholderKeys = &$rt->placeholderKeys;
         $this->secretKeys = &$rt->secretKeys;
         $this->shutdownCleanupRegistered = &$rt->shutdownCleanupRegistered;
     }
@@ -2691,23 +2667,24 @@ final class Configuration
 
     private static function releaseInterruptedSessions()
     {
+        $rt = \noneDB\Internal\Cache\Runtime::get();
 
-        if (empty(\noneDB\Internal\Cache\Runtime::get()->lockRegistry) && \noneDB\Internal\Cache\Runtime::get()->txn === null) {
+        if (empty($rt->lockRegistry) && $rt->txn === null) {
             return;
         }
-        foreach (\noneDB\Internal\Cache\Runtime::get()->lockRegistry as $entry) {
+        foreach ($rt->lockRegistry as $entry) {
             @flock($entry['fp'], LOCK_UN);
             @fclose($entry['fp']);
         }
-        \noneDB\Internal\Cache\Runtime::get()->lockRegistry = [];
+        $rt->lockRegistry = [];
 
 
-        \noneDB\Internal\Cache\Runtime::get()->txn = null;
-        foreach (\noneDB\Internal\Cache\Runtime::get()->storeLocks as $held) {
+        $rt->txn = null;
+        foreach ($rt->storeLocks as $held) {
             @flock($held['fp'], LOCK_UN);
             @fclose($held['fp']);
         }
-        \noneDB\Internal\Cache\Runtime::get()->storeLocks = [];
+        $rt->storeLocks = [];
         \noneDB\Internal\Cache\CacheManager::clearStaticCache();
     }
 
@@ -2753,7 +2730,6 @@ final class Configuration
     {
         $this->secretKeys[spl_object_id($this->k)] = $key;
         $this->cloneSourceId = spl_object_id($this->k);
-        $this->keyFingerprint = null;
     }
 
 
@@ -2777,10 +2753,6 @@ final class Configuration
 
 
         if (!$this->configLoaded) {
-            $this->configData = null;
-            $this->configFilePath = null;
-            $this->configFileDir = null;
-
             $configPath = self::findConfigFile();
             if ($configPath !== null) {
                 $content = @file_get_contents($configPath);
@@ -2820,7 +2792,7 @@ final class Configuration
             return;
         }
 
-        if (self::isDevModeEnabled()) {
+        if (self::isDevMode()) {
             $this->devMode = true;
             $projectRoot = self::projectRoot();
             if ($this->dbDir === null) {
@@ -2848,8 +2820,7 @@ final class Configuration
 
 
 
-
-    private static function configSearchPaths(): array
+    private static function findConfigFile(): ?string
     {
         $dirs = [self::scriptDir(), __DIR__];
         $root = self::projectRoot();
@@ -2860,16 +2831,8 @@ final class Configuration
         if ($cwd !== false) {
             $dirs[] = $cwd;
         }
-        $paths = [];
         foreach (array_unique($dirs) as $dir) {
-            $paths[] = rtrim($dir, '/\\') . '/' . \noneDB\Internal\Cache\Runtime::get()->configFile;
-        }
-        return $paths;
-    }
-
-    private static function findConfigFile(): ?string
-    {
-        foreach (self::configSearchPaths() as $path) {
+            $path = rtrim($dir, '/\\') . '/.nonedb';
             if (is_file($path)) {
                 return $path;
             }
@@ -2883,23 +2846,15 @@ final class Configuration
     private static function scriptDir(): string
     {
         $script = $_SERVER['SCRIPT_FILENAME'] ?? '';
-        $dir = null;
         if ($script !== '') {
             $real = realpath($script);
-            if ($real !== false) {
-                $dir = dirname($real);
-            } else {
-                $realDir = realpath(dirname($script));
-                if ($realDir !== false) {
-                    $dir = $realDir;
-                }
+            $dir = $real !== false ? dirname($real) : realpath(dirname($script));
+            if ($dir !== false) {
+                return $dir;
             }
         }
-        if ($dir === null) {
-            $cwd = getcwd();
-            $dir = $cwd !== false ? $cwd : __DIR__;
-        }
-        return $dir;
+        $cwd = getcwd();
+        return $cwd !== false ? $cwd : __DIR__;
     }
 
 
@@ -2913,13 +2868,6 @@ final class Configuration
             return substr(__DIR__, 0, $pos);
         }
         return __DIR__;
-    }
-
-    private static function isDevModeEnabled(): bool
-    {
-        return getenv('NONEDB_DEV_MODE') === 'true'
-            || getenv('NONEDB_DEV_MODE') === '1'
-            || (defined('NONEDB_DEV_MODE') && NONEDB_DEV_MODE === true);
     }
 
     private static function isAbsolutePath(string $path): bool
@@ -3230,7 +3178,7 @@ final class Configuration
                 . "(generate one with: php -r \"echo bin2hex(random_bytes(32));\")."
             );
         }
-        if (in_array($key, $this->placeholderKeys, true)) {
+        if (in_array($key, self::PLACEHOLDER_KEYS, true)) {
             throw new \InvalidArgumentException(
                 "noneDB: 'secretKey' is a publicly known key (an example placeholder or a published default key). "
                 . "Replace it with a random secret (php -r \"echo bin2hex(random_bytes(32));\"); databases written with it "
@@ -3267,10 +3215,11 @@ final class Configuration
 
     public static function clearConfigCache(): void
     {
-        \noneDB\Internal\Cache\Runtime::get()->configLoaded = false;
-        \noneDB\Internal\Cache\Runtime::get()->configData = null;
-        \noneDB\Internal\Cache\Runtime::get()->configFilePath = null;
-        \noneDB\Internal\Cache\Runtime::get()->configFileDir = null;
+        $rt = \noneDB\Internal\Cache\Runtime::get();
+        $rt->configLoaded = false;
+        $rt->configData = null;
+        $rt->configFilePath = null;
+        $rt->configFileDir = null;
     }
 
 
@@ -3279,7 +3228,9 @@ final class Configuration
 
     public static function isDevMode(): bool
     {
-        return self::isDevModeEnabled();
+        return getenv('NONEDB_DEV_MODE') === 'true'
+            || getenv('NONEDB_DEV_MODE') === '1'
+            || (defined('NONEDB_DEV_MODE') && NONEDB_DEV_MODE === true);
     }
 
 
@@ -3303,7 +3254,7 @@ use noneDB\Internal\Query\Matcher;
 use noneDB\Internal\Query\UpdateOps;
 use noneDB\Internal\Storage\Segments;
 
-use function array_is_list, array_key_exists, array_key_last, array_keys, array_replace, array_values, count, in_array, is_array, is_callable, is_int,
+use function array_is_list, array_key_exists, array_key_first, array_key_last, array_replace, array_values, count, in_array, is_array, is_callable, is_int,
 is_string;
 
 use const JSON_PRESERVE_ZERO_FRACTION;
@@ -3437,8 +3388,8 @@ final class Crud
         if (empty($data)) {
             return [[], "insert data must not be empty", null];
         }
-        $keys = array_keys($data);
-        $looksLikeList = is_int($keys[0]) && is_array($data[$keys[0]]);
+        $first = array_key_first($data);
+        $looksLikeList = is_int($first) && is_array($data[$first]);
         if (!$looksLikeList) {
             return $this->validItems([$data], $keep);
         }
@@ -3461,7 +3412,7 @@ final class Crud
             if (array_key_exists('key', $item)) {
                 return [[], "You cannot set key name to key", null];
             }
-            $json = $this->io->encodeJson($item, false, JSON_PRESERVE_ZERO_FRACTION);
+            $json = $this->io->encodeJson($item, JSON_PRESERVE_ZERO_FRACTION);
             if ($json === false) {
                 return [[], "insert data cannot be encoded as JSON (invalid UTF-8, NAN/INF or unsupported value)", null];
             }
@@ -4073,7 +4024,7 @@ final class Transaction
 namespace noneDB\Internal\Core {
 
 use function array_map, array_slice, bin2hex, count, file_get_contents, filesize, floatval, implode, is_array,
-is_bool, is_int, is_link, is_string, max, microtime, min, pow, preg_match, random_bytes, round, scandir, sort,
+is_bool, is_int, is_link, is_string, max, microtime, min, preg_match, random_bytes, round, scandir, sort,
 str_replace, strval;
 
 use const COUNT_RECURSIVE, SORT_STRING;
@@ -4163,33 +4114,28 @@ final class DatabaseOps
     {
         $dbname = $this->layout->normalizeDbName($dbname);
         return $this->locks->withLock($dbname, true, function () use ($dbname) {
-            return $this->rebuildIndexUnlocked($dbname);
+            $start = microtime(true);
+            $this->buffer->flushPendingBuffers($dbname);
+            $segments = $this->segments->listSegments($dbname);
+            if (empty($segments)) {
+                return ['success' => false, 'error' => 'Database does not exist'];
+            }
+            $total = 0;
+            foreach ($segments as $segment) {
+                $total += $this->checkpoints->rebuildSegmentIndexFromData($dbname, $segment)['live'];
+                $this->cache->evictBetweenSegments();
+            }
+            if ($this->segments->isSharded($dbname)) {
+                $this->shardMeta->recountMeta($dbname);
+            }
+
+            $this->checkpoints->rebuildSecondaryIndexes($dbname, $segments);
+            return [
+                'success' => true,
+                'totalRecords' => $total,
+                'time' => round((microtime(true) - $start) * 1000, 2) . 'ms'
+            ];
         }, 'rebuildIndex');
-    }
-
-    private function rebuildIndexUnlocked($dbname)
-    {
-        $start = microtime(true);
-        $this->buffer->flushPendingBuffers($dbname);
-        $segments = $this->segments->listSegments($dbname);
-        if (empty($segments)) {
-            return ['success' => false, 'error' => 'Database does not exist'];
-        }
-        $total = 0;
-        foreach ($segments as $segment) {
-            $total += \noneDB\Internal\Storage\KeyIndex::count($this->checkpoints->rebuildSegmentIndexFromData($dbname, $segment));
-            $this->cache->evictBetweenSegments();
-        }
-        if ($this->segments->isSharded($dbname)) {
-            $this->shardMeta->recountMeta($dbname);
-        }
-
-        $this->checkpoints->rebuildSecondaryIndexes($dbname, $segments);
-        return [
-            'success' => true,
-            'totalRecords' => $total,
-            'time' => round((microtime(true) - $start) * 1000, 2) . 'ms'
-        ];
     }
 
 
@@ -4201,40 +4147,35 @@ final class DatabaseOps
     {
         $dbname = $this->layout->normalizeDbName($dbname);
         return $this->locks->withReadLock($dbname, function () use ($dbname) {
-            return $this->getIndexInfoUnlocked($dbname);
-        });
-    }
-
-    private function getIndexInfoUnlocked($dbname)
-    {
-        $segments = $this->segments->listSegments($dbname);
-        if (empty($segments)) {
-            return null;
-        }
-        $total = 0;
-        $created = null;
-        $updated = null;
-        foreach ($segments as $segment) {
-            $index = $this->checkpoints->readJsonlIndex($dbname, $segment);
-            if ($index === null) {
-                continue;
+            $segments = $this->segments->listSegments($dbname);
+            if (empty($segments)) {
+                return null;
             }
-            $total += \noneDB\Internal\Storage\KeyIndex::count($index);
-            $created = $created === null ? ($index['created'] ?? null) : min($created, $index['created'] ?? $created);
-            $updated = max((int)$updated, (int)($index['updated'] ?? 0));
-            unset($index);
-            $this->cache->evictBetweenSegments();
-        }
-        $sharded = $this->segments->isSharded($dbname);
-        return [
-            'exists' => true,
-            'version' => 1,
-            'created' => $created,
-            'updated' => $updated,
-            'totalRecords' => $total,
-            'sharded' => $sharded,
-            'path' => $sharded ? $this->shardMeta->getMetaPath($dbname) : $this->checkpoints->getJsonlIndexPath($dbname, null)
-        ];
+            $total = 0;
+            $created = null;
+            $updated = null;
+            foreach ($segments as $segment) {
+                $index = $this->checkpoints->readJsonlIndex($dbname, $segment);
+                if ($index === null) {
+                    continue;
+                }
+                $total += $index['live'];
+                $created = $created === null ? ($index['created'] ?? null) : min($created, $index['created'] ?? $created);
+                $updated = max((int)$updated, (int)($index['updated'] ?? 0));
+                unset($index);
+                $this->cache->evictBetweenSegments();
+            }
+            $sharded = $this->segments->isSharded($dbname);
+            return [
+                'exists' => true,
+                'version' => 1,
+                'created' => $created,
+                'updated' => $updated,
+                'totalRecords' => $total,
+                'sharded' => $sharded,
+                'path' => $sharded ? $this->shardMeta->getMetaPath($dbname) : $this->checkpoints->getJsonlIndexPath($dbname, null)
+            ];
+        });
     }
 
 
@@ -4285,11 +4226,11 @@ final class DatabaseOps
             return false;
         }
         $this->layout->createDatabaseFiles($dbname);
-        $dataPath = $this->segments->getDataPath($dbname);
-        $index = $this->checkpoints->newJsonlIndex();
+        $ckpt = \noneDB\Internal\Storage\Checkpoints::ckptPath($this->segments->segDataPath($dbname, null));
+        $index = \noneDB\Internal\Storage\KeyIndex::emptyIndex();
         $index['e'] = bin2hex(random_bytes(4));
-        $this->indexCache[\noneDB\Internal\Storage\Checkpoints::ckptPath($dataPath)] = $index;
-        $this->verifiedIndexes[\noneDB\Internal\Storage\Checkpoints::ckptPath($dataPath)] = true;
+        $this->indexCache[$ckpt] = $index;
+        $this->verifiedIndexes[$ckpt] = true;
         $this->checkpoints->writeCheckpoint($dbname, null, $index);
         return true;
     }
@@ -4342,12 +4283,13 @@ final class DatabaseOps
                 return false;
             }
             $size = 0;
-            foreach ($this->segments->listFilesWithPrefix($this->layout->genDir($dbname) . 'segments/', '/\.jsonl$/') as $file) {
+            $dir = $this->layout->genDir($dbname) . 'segments/';
+            foreach ($this->segments->listFilesWithPrefix($dir, '/\.jsonl$/') as $file) {
                 $size += (int)@filesize($file);
             }
             $info = array("name" => $dbname, "createdTime" => $format['createdAt'], "size" => $this->fileSizeConvert($size));
 
-            $orphans = array_map('basename', $this->segments->listFilesWithPrefix($this->layout->genDir($dbname) . 'segments/', '/\.orphan\.\d+$/'));
+            $orphans = array_map('basename', $this->segments->listFilesWithPrefix($dir, '/\.orphan\.\d+$/'));
             if (!empty($orphans)) {
                 $info['orphanFiles'] = $orphans;
             }
@@ -4362,22 +4304,12 @@ final class DatabaseOps
     private function fileSizeConvert($bytes)
     {
         $bytes = floatval($bytes);
-        $arBytes = array(
-            0 => array("UNIT" => "TB", "VALUE" => pow(1024, 4)),
-            1 => array("UNIT" => "GB", "VALUE" => pow(1024, 3)),
-            2 => array("UNIT" => "MB", "VALUE" => pow(1024, 2)),
-            3 => array("UNIT" => "KB", "VALUE" => 1024),
-            4 => array("UNIT" => "B", "VALUE" => 1),
-        );
-        $result = "0 B";
-        foreach ($arBytes as $arItem) {
-            if ($bytes >= $arItem["VALUE"]) {
-                $result = $bytes / $arItem["VALUE"];
-                $result = str_replace(".", ",", strval(round($result, 2)))." ".$arItem["UNIT"];
-                break;
+        foreach (['TB' => 1024 ** 4, 'GB' => 1024 ** 3, 'MB' => 1024 ** 2, 'KB' => 1024, 'B' => 1] as $unit => $value) {
+            if ($bytes >= $value) {
+                return str_replace('.', ',', strval(round($bytes / $value, 2))) . ' ' . $unit;
             }
         }
-        return $result;
+        return '0 B';
     }
 
 
@@ -4386,20 +4318,10 @@ final class DatabaseOps
 
     public function getDBs($info = false)
     {
-
-        $withMetadata = false;
-        $specificDb = null;
-
-        if (is_bool($info)) {
-            $withMetadata = $info;
-        } else {
-            $specificDb = $this->layout->normalizeDbName($info);
+        if (!is_bool($info)) {
+            return $this->getDBInfo($this->layout->normalizeDbName($info));
         }
-
-
-        if ($specificDb !== null) {
-            return $this->getDBInfo($specificDb);
-        }
+        $withMetadata = $info;
 
 
 
@@ -4596,13 +4518,12 @@ final class Integrity
 
     public function integrityReport($dbname)
     {
-        $check = function () use ($dbname) {
-            return $this->checkIntegrityLocked($dbname);
-        };
         $this->noWrites++;
         try {
 
-            return $this->locks->withLock($dbname, false, $check);
+            return $this->locks->withLock($dbname, false, function () use ($dbname) {
+                return $this->checkIntegrityLocked($dbname);
+            });
         } finally {
             $this->noWrites--;
         }
@@ -4614,16 +4535,15 @@ final class Integrity
             'badLines' => [], 'tornTail' => [], 'indexMismatches' => [], 'bufferedRecords' => 0, 'pendingRecovery' => false,
             'transaction' => null,
             'quarantineFiles' => [], 'recoveryLog' => [], 'rules' => ['ok' => true, 'file' => 'none', 'violations' => []]];
-        $lock = $this->lockRegistry[$this->locks->getLockPath($dbname)] ?? null;
-        if ($lock !== null && (!empty($lock['flags']['j']) || !empty($lock['flags']['c']) || !empty($lock['flags']['d'])
-            || !empty($lock['flags']['g']) || $lock['epoch'] === null)) {
-            $report['pendingRecovery'] = true;
-        }
+        $path = $this->locks->getLockPath($dbname);
+        $lock = $this->lockRegistry[$path] ?? null;
         if ($lock !== null) {
 
 
-            $report['transaction'] = $this->txnJournal->state($this->locks->getLockPath($dbname));
-            $report['pendingRecovery'] = $report['pendingRecovery'] || ($report['transaction']['state'] ?? null) === 'pending';
+            $report['transaction'] = $this->txnJournal->state($path);
+
+            $report['pendingRecovery'] = !empty($lock['flags']['j']) || !empty($lock['flags']['c']) || !empty($lock['flags']['d'])
+                || !empty($lock['flags']['g']) || $lock['epoch'] === null || ($report['transaction']['state'] ?? null) === 'pending';
         }
         if (!$this->layout->dbPresent($dbname)) {
             $report['ok'] = !$report['pendingRecovery'] && $report['transaction'] === null;
@@ -4649,7 +4569,7 @@ final class Integrity
                 return (int)substr($f, strlen($segPrefix));
             },
             $this->segments->listFilesWithPrefix($segPrefix, '/^\d+\.jsonl$/')
-        ) : (is_file($this->segments->getDataPath($dbname)) ? [null] : []);
+        ) : (is_file($this->segments->segDataPath($dbname, null)) ? [null] : []);
         sort($segments);
         $report['exists'] = !empty($segments) || $sharded;
         $size = $meta !== null ? (int)$meta['shardSize'] : $this->segments->shardSizeOf($dbname);
@@ -4679,7 +4599,6 @@ final class Integrity
         }
         $liveTotal = 0;
         $maxKey = -1;
-        $byShard = [];
 
         $done = false;
         foreach ($segments as $shardId) {
@@ -4723,7 +4642,6 @@ final class Integrity
             }
             ksort($livePos, SORT_NUMERIC);
             $liveTotal += count($livePos);
-            $byShard[$shardId === null ? 'main' : $shardId] = count($livePos);
 
 
 
@@ -4889,15 +4807,11 @@ final class Integrity
         }
         $report['quarantineFiles'] = array_map('basename', $this->segments->listFilesWithPrefix($this->layout->dbHome($dbname) . 'recovery/q.', '/\.bin$/'));
         $report['recoveryLog'] = array_slice($this->recoveryLog->getRecoveryLogEntries($dbname), -20);
-        $report['ok'] = empty($report['badLines']) && empty($report['tornTail']) && empty($report['indexMismatches']) && !$report['pendingRecovery'];
-        if ($report['transaction'] !== null) {
-            $report['ok'] = false;
-        }
-        $report['rules'] = $this->rules->integrityReport($dbname);
-        if (!$report['rules']['ok']) {
 
-            $report['ok'] = false;
-        }
+
+        $report['rules'] = $this->rules->integrityReport($dbname);
+        $report['ok'] = empty($report['badLines']) && empty($report['tornTail']) && empty($report['indexMismatches']) && !$report['pendingRecovery']
+            && $report['transaction'] === null && $report['rules']['ok'];
         return $report;
     }
 
@@ -4906,7 +4820,7 @@ final class Integrity
 
     private function deriveOrReadManifest($dbname)
     {
-        $path = $this->fieldIndex->getIndexManifestPath($dbname);
+        $path = $this->layout->genPath($dbname, 'indexes.json');
         $content = is_file($path) ? @file_get_contents($path) : false;
         $manifest = $content === false ? [] : json_decode($content, true);
         if (!is_array($manifest) || ($content !== false && ($manifest['kind'] ?? null) !== 'indexes')) {
@@ -5169,7 +5083,7 @@ file_put_contents, fopen, fseek, ftell, ftruncate, fwrite, ini_get, ini_set, is_
 json_encode, json_last_error_msg, mkdir, random_bytes, rmdir, rtrim, strlen,
 microtime, substr, touch, unlink;
 
-use const JSON_PRESERVE_ZERO_FRACTION, JSON_PRETTY_PRINT, JSON_THROW_ON_ERROR,
+use const JSON_PRESERVE_ZERO_FRACTION, JSON_THROW_ON_ERROR,
 JSON_UNESCAPED_SLASHES, JSON_UNESCAPED_UNICODE, SEEK_END;
 
 
@@ -5257,25 +5171,22 @@ final class FileIO
 
 
 
-    public function encodeJson($data, $prettyPrint = false, $extraFlags = 0)
+    public function encodeJson($data, $extraFlags = 0)
     {
-        $flags = JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | $extraFlags;
-        if ($prettyPrint) {
-            $flags |= JSON_PRETTY_PRINT;
-        }
+        $flags = JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR | $extraFlags;
 
 
 
         if ($this->exactFloats || ini_get('serialize_precision') === '-1') {
             try {
-                return json_encode($data, $flags | JSON_THROW_ON_ERROR);
+                return json_encode($data, $flags);
             } catch (\JsonException $e) {
                 return false;
             }
         }
         return $this->withExactFloats(function () use ($data, $flags) {
             try {
-                return json_encode($data, $flags | JSON_THROW_ON_ERROR);
+                return json_encode($data, $flags);
             } catch (\JsonException $e) {
                 return false;
             }
@@ -5309,7 +5220,7 @@ final class FileIO
     public function encodeRecord(array $record)
     {
 
-        $json = $this->encodeJson($record, false, JSON_PRESERVE_ZERO_FRACTION);
+        $json = $this->encodeJson($record, JSON_PRESERVE_ZERO_FRACTION);
         if ($json === false) {
             throw new \InvalidArgumentException('noneDB: record cannot be encoded as JSON (invalid UTF-8, NAN/INF or unsupported value): ' . json_last_error_msg());
         }
@@ -5334,7 +5245,6 @@ final class FileIO
     public function writeFileAtomic($path, $content, $mode = 'derived', $note = true)
     {
         $started = microtime(true);
-        $mode = $mode === true ? 'replace' : ($mode === false ? 'derived' : $mode);
         if ($mode === 'replace') {
             $this->scope->refuseUncommittedFile($path, 'replacement');
         }
@@ -5664,13 +5574,10 @@ final class FileIO
 
 
 
-    public function atomicWrite($path, $data, $prettyPrint = false, $mode = 'derived')
+    public function atomicWrite($path, $data)
     {
-        $json = $this->encodeJson($data, $prettyPrint);
-        if ($json === false) {
-            return false;
-        }
-        return $this->writeFileAtomic($path, $json, $mode);
+        $json = $this->encodeJson($data);
+        return $json !== false && $this->writeFileAtomic($path, $json, 'durable');
     }
 }
 }
@@ -5738,7 +5645,7 @@ final class Sync
 
 
 
-    public function syncHandle($fp, $path = null)
+    public function syncHandle($fp, $path)
     {
         $meta = @stream_get_meta_data($fp);
         if (($meta['wrapper_type'] ?? '') !== 'plainfile') {
@@ -5779,7 +5686,7 @@ final class Sync
         $this->syncStats[$kind]++;
         if (!$ok) {
             $this->syncStats['failed']++;
-            $this->lastSyncError = ['path' => $path === null ? null : $this->relative((string)$path), 'op' => $kind, 'time' => time()];
+            $this->lastSyncError = ['path' => $this->relative((string)$path), 'op' => $kind, 'time' => time()];
         }
     }
 
@@ -5846,13 +5753,13 @@ final class Sync
 
 
 
-    public function failure($kind, $path, $afterCommit, ?\Throwable $previous = null): \RuntimeException
+    public function failure($kind, $path, $afterCommit): \RuntimeException
     {
         $what = ($kind === 'dir' ? 'the directory ' : '') . $this->relative((string)$path);
         if ($afterCommit) {
-            return new \RuntimeException("noneDB: fsync of {$what} failed after the commit point: the outcome is unknown, read the state again (docs/DURABILITY.md §2)", \noneDB::OUTCOME_UNKNOWN, $previous);
+            return new \RuntimeException("noneDB: fsync of {$what} failed after the commit point: the outcome is unknown, read the state again (docs/DURABILITY.md §2)", \noneDB::OUTCOME_UNKNOWN);
         }
-        return new \RuntimeException("noneDB: fsync of {$what} failed; the write was rolled back (docs/DURABILITY.md §2)", \noneDB::DURABILITY_FAILED, $previous);
+        return new \RuntimeException("noneDB: fsync of {$what} failed; the write was rolled back (docs/DURABILITY.md §2)", \noneDB::DURABILITY_FAILED);
     }
 
 
@@ -5863,7 +5770,7 @@ final class Sync
     {
         $retry = PHP_OS_FAMILY === 'Windows';
         $started = microtime(true);
-        foreach ([0, 5, 10, 20, 40, 80, 160] as $i => $delay) {
+        foreach ([0, 5, 10, 20, 40, 80, 160] as $delay) {
             if ($delay > 0) {
                 if (!$retry || ($this->lockTimeout > 0 && microtime(true) - $started + $delay / 1000 > $this->lockTimeout)) {
                     return false;
@@ -6036,18 +5943,13 @@ final class FieldIndex
 
 
 
-    public function getIndexManifestPath($dbname)
-    {
-        return $this->layout->genPath($dbname, 'indexes.json');
-    }
-
 
 
 
 
     public function getIndexManifest($dbname)
     {
-        $path = $this->getIndexManifestPath($dbname);
+        $path = $this->layout->genPath($dbname, 'indexes.json');
         if (isset($this->fieldIndexCache[$path])) {
             $this->cacheTouch[$path] = ++$this->cacheTick;
             return $this->fieldIndexCache[$path];
@@ -6077,13 +5979,13 @@ final class FieldIndex
             'spatial' => array_values(array_unique($manifest['spatial'] ?? [])),
         ];
         $file['spatialOptions'] = array_intersect_key($manifest['spatialOptions'] ?? [], array_flip($file['spatial']));
-        $path = $this->getIndexManifestPath($dbname);
+        $path = $this->layout->genPath($dbname, 'indexes.json');
         if (empty($file['fields']) && empty($file['spatial'])) {
             if (!$this->io->fsUnlink($path) && file_exists($path)) {
 
                 throw new \RuntimeException("noneDB: failed to remove the index list of database '{$dbname}'");
             }
-        } elseif (!$this->io->atomicWrite($path, $file, false, 'durable')) {
+        } elseif (!$this->io->atomicWrite($path, $file)) {
             throw new \RuntimeException("noneDB: failed to write index list of database '{$dbname}'");
         }
         $this->fieldIndexCache[$path] = ['fields' => $file['fields'], 'spatial' => $file['spatial'],
@@ -6102,7 +6004,7 @@ final class FieldIndex
         $gen = $this->layout->genDir($dbname);
         foreach (array_merge($this->segments->listFilesWithPrefix($gen . 'indexes/', '/\.fx$/'), $this->segments->listFilesWithPrefix($gen . 'spatial/', '/\.rx$/')) as $file) {
             $header = $this->secondary->readSecondaryHeader($file);
-            if (!is_array($header) || !isset($header['field']) || !is_string($header['field'])) {
+            if (!is_string($header['field'] ?? null)) {
                 continue;
             }
             if (substr($file, -3) === '.fx') {
@@ -6197,7 +6099,6 @@ final class FieldIndex
         $index['mk'] = $key === null ? -1 : max($index['mk'], \noneDB\Internal\Storage\KeyIndex::maxKey($key));
         $index['s'] = $key === null ? 0 : (int)$key['s'];
         $index['e'] = $key === null ? null : $key['e'];
-        $index['rev'] = null;
         return $index;
     }
 
@@ -6309,8 +6210,8 @@ final class FieldIndex
     {
 
         if ($key === null) {
-            $dataPath = $this->segments->segDataPath($dbname, $shardId);
-            $key = isset($this->verifiedIndexes[\noneDB\Internal\Storage\Checkpoints::ckptPath($dataPath)]) ? ($this->indexCache[\noneDB\Internal\Storage\Checkpoints::ckptPath($dataPath)] ?? null) : null;
+            $ck = \noneDB\Internal\Storage\Checkpoints::ckptPath($this->segments->segDataPath($dbname, $shardId));
+            $key = isset($this->verifiedIndexes[$ck]) ? ($this->indexCache[$ck] ?? null) : null;
             if ($key !== null) {
                 $this->metrics['hits']++;
             } elseif (($key = $this->checkpoints->readJsonlIndex($dbname, $shardId)) === null) {
@@ -6332,15 +6233,13 @@ final class FieldIndex
                 }
                 return $index;
             }
-            if ($index['e'] !== null && $index['e'] === $key['e'] && $index['s'] <= (int)$key['s']) {
+            if ($index['e'] !== null && $index['e'] === $key['e'] && $index['s'] < (int)$key['s']) {
                 $this->metrics['hits']++;
-                if ($index['s'] < (int)$key['s']) {
-                    unset($this->fieldIndexCache[$path], $index['due']);
-                    $this->replayFieldIndex($dbname, $shardId, $index, (int)$key['s']);
-                    $this->fieldIndexCache[$path] = $index;
-                    if ($this->secondary->maybeSecondaryReaderCheckpoint($dbname, $shardId, 'fx', $field, $index)) {
-                        $this->fieldIndexCache[$path]['due'] = true;
-                    }
+                unset($this->fieldIndexCache[$path], $index['due']);
+                $this->replayFieldIndex($dbname, $shardId, $index, (int)$key['s']);
+                $this->fieldIndexCache[$path] = $index;
+                if ($this->secondary->maybeSecondaryReaderCheckpoint($dbname, $shardId, 'fx', $field, $index)) {
+                    $this->fieldIndexCache[$path]['due'] = true;
                 }
                 return $this->fieldIndexCache[$path];
             }
@@ -6390,12 +6289,12 @@ final class FieldIndex
     public function writeFieldIndex($dbname, $field, array &$index, $shardId = null)
     {
         if ($index['e'] === null) {
-            return false;
+            return;
         }
         $path = $this->getFieldIndexPath($dbname, $field, $shardId);
         $crc = $this->checkpoints->segmentCrc($this->segments->segDataPath($dbname, $shardId), (int)$index['s']);
         if ($crc === null) {
-            return false;
+            return;
         }
 
         $old = $index['file'] === null ? null : $this->secondary->readSecondaryFile($path);
@@ -6422,7 +6321,6 @@ final class FieldIndex
         $index['views'] = null;
         $this->fieldIndexCache[$path] = $index;
         $this->cacheGrew = true;
-        return true;
     }
 
 
@@ -6471,18 +6369,9 @@ final class FieldIndex
 
 
 
-    public function getIndexedFields($dbname)
-    {
-        return $this->getIndexManifest($dbname)['fields'];
-    }
-
-
-
-
-
     public function isFieldIndexed($dbname, $field)
     {
-        return in_array((string)$field, $this->getIndexedFields($dbname), true);
+        return in_array((string)$field, $this->getIndexManifest($dbname)['fields'], true);
     }
 
 
@@ -6567,11 +6456,15 @@ final class FieldIndex
         if ($paged['ses'] !== $this->sessionCounter) {
 
 
+
+
             $entries = (int)($paged['h']['c'] ?? intdiv($paged['size'], 16));
+            $listed = (int)($paged['h']['n'] ?? 4 * $paged['size']);
             $paged = null;
             $this->fieldIndexCache[$pk]['ses'] = $this->sessionCounter;
             $uses = ++$this->fieldIndexCache[$pk]['uses'];
-            if ($uses >= 2 && $uses * self::ENTRIES_PER_LOOKUP >= $entries && $this->loadWholeNow($pk)) {
+            if ($uses >= 2 && $uses * self::ENTRIES_PER_LOOKUP >= $entries
+                && \noneDB\Internal\Cache\CacheManager::decodeFits(128 + 48 * $entries + 24 * $listed)) {
                 unset($this->fieldIndexCache[$pk]);
                 return null;
             }
@@ -6670,32 +6563,7 @@ final class FieldIndex
 
 
 
-
-
-    private function loadWholeNow($key)
-    {
-        $entry = &$this->fieldIndexCache[$key];
-        if ($entry['ses'] !== $this->sessionCounter) {
-            $entry['ses'] = $this->sessionCounter;
-            $entry['uses']++;
-        }
-        $uses = $entry['uses'];
-        $size = $entry['size'];
-        $header = $entry['h'];
-        unset($entry);
-        $entries = (int)($header['c'] ?? intdiv($size, 16));
-        if ($uses < 2 || $uses * self::ENTRIES_PER_LOOKUP < $entries) {
-            return false;
-        }
-        $held = (int)($header['n'] ?? 4 * $size);
-        return \noneDB\Internal\Cache\CacheManager::decodeFits(128 + 48 * $entries + 24 * $held);
-    }
-
-
-
-
-
-    private function openPagedIndex($dbname, $shardId, $path, $field, $key = null)
+    private function openPagedIndex($dbname, $shardId, $path, $field, $key)
     {
         $entry = $this->fieldIndexCache[$path . '#pg'] ?? null;
         if ($entry !== null) {
@@ -6709,7 +6577,7 @@ final class FieldIndex
             $line = fgets($fp);
             $this->cache->noteIndexRead($line === false ? 0 : strlen($line));
             $header = $line === false ? null : \noneDB\Internal\Storage\KeyIndex::openHeader($line);
-            if (!is_array($header) || ($header['kind'] ?? null) !== 'fx' || ($header['v'] ?? null) !== self::version($field) || ($header['field'] ?? null) !== (string)$field
+            if (($header['kind'] ?? null) !== 'fx' || ($header['v'] ?? null) !== self::version($field) || ($header['field'] ?? null) !== (string)$field
                 || !PagedFile::validTree($header['pg'] ?? null)
                 || !is_string($header['w'] ?? null) || ($w = strpos($line, '"w":"' . $header['w'] . '"')) === false) {
                 fclose($fp);
@@ -6718,24 +6586,24 @@ final class FieldIndex
 
 
             $entry = ['h' => $header, 'id' => substr($line, 0, $w + 6 + strlen($header['w'])), 'at' => strlen($line), 'pages' => [], 'dirs' => [],
-                'size' => (int)$header['pg']['root'][0] + (int)$header['pg']['root'][1], 'bytes' => 2 * strlen($line), 'uses' => 0, 'ses' => -1];
+                'size' => $header['pg']['root'][0] + $header['pg']['root'][1], 'bytes' => 2 * strlen($line), 'uses' => 0, 'ses' => -1];
             if ((fstat($fp)['size'] ?? null) !== $entry['at'] + $entry['size']) {
                 fclose($fp);
                 return null;
             }
 
             [$offset, $length] = $header['pg']['root'];
-            fseek($fp, $entry['at'] + (int)$offset);
-            $root = PagedFile::open((string)fread($fp, (int)$length));
-            $this->cache->noteIndexRead((int)$length, 1);
+            fseek($fp, $entry['at'] + $offset);
+            $root = PagedFile::open((string)fread($fp, $length));
+            $this->cache->noteIndexRead($length, 1);
             $children = $root === null || $header['pg']['levels'] === 0 ? null : PagedFile::directory($root);
             if ($root !== null && ($header['pg']['levels'] === 0 || $children !== null)) {
                 if ($children === null) {
-                    $entry['pages'][(int)$offset] = $root;
+                    $entry['pages'][$offset] = $root;
                 } else {
-                    $entry['dirs'][(int)$offset] = $children;
+                    $entry['dirs'][$offset] = $children;
                 }
-                $entry['bytes'] += 2 * (int)$length;
+                $entry['bytes'] += 2 * $length;
             }
             fclose($fp);
             $this->fieldIndexCache[$path . '#pg'] = $entry;
@@ -6744,12 +6612,12 @@ final class FieldIndex
         $this->cacheTouch[$path . '#pg'] = ++$this->cacheTick;
 
 
-        if ($key === null || $key['e'] === null || ($entry['fit'] ?? null) !== $key['e']) {
+        if ($key['e'] === null || ($entry['fit'] ?? null) !== $key['e']) {
             if (!$this->secondary->secondaryFits($dbname, $shardId, $entry['h'], 'fx', $field)) {
                 unset($this->fieldIndexCache[$path . '#pg']);
                 return null;
             }
-            if ($key !== null && $key['e'] !== null) {
+            if ($key['e'] !== null) {
                 $this->fieldIndexCache[$path . '#pg']['fit'] = $entry['fit'] = $key['e'];
             }
         }
@@ -6787,7 +6655,7 @@ final class FieldIndex
         [$offset, $length] = $pg['root'];
         $fp = null;
         try {
-            for ($level = (int)$pg['levels']; $level > 0; $level--) {
+            for ($level = $pg['levels']; $level > 0; $level--) {
 
                 $children = $entry['dirs'][$offset] ?? null;
                 if ($children === null) {
@@ -6885,17 +6753,13 @@ final class FieldIndex
 
     public function decodeFieldIndexBody(array $header, $body)
     {
-        $pg = $header['pg'] ?? null;
-        if (!is_array($pg)) {
-            return null;
-        }
-        $pages = PagedFile::dataPages((string)$body, $pg);
+        $pages = PagedFile::dataPages($body, $header['pg'] ?? null);
         if ($pages === null) {
             return null;
         }
         $buckets = [];
         foreach ($pages as [$offset, $length]) {
-            $data = PagedFile::open(substr((string)$body, $offset, $length));
+            $data = PagedFile::open(substr($body, $offset, $length));
             if ($data === null || !PagedFile::fxMembersInto($data, $buckets)) {
                 return null;
             }
@@ -6914,7 +6778,7 @@ final class FieldIndex
         if (!$this->fieldIndexEnabled || empty($filters)) {
             return $usable;
         }
-        $indexed = $this->getIndexedFields($dbname);
+        $indexed = $this->getIndexManifest($dbname)['fields'];
         foreach ($filters as $field => $value) {
             if ($this->isIndexableValue($value) && in_array((string)$field, $indexed, true)) {
                 $usable[$field] = $value;
@@ -6991,9 +6855,6 @@ final class FieldIndex
         }
         $buckets = null;
         foreach ($conditions as $op => $operand) {
-            if (!in_array($op, ['$gt', '$gte', '$lt', '$lte'], true)) {
-                return null;
-            }
             $found = $this->rangeBuckets($views, $op, $operand);
             if ($found === null) {
                 return null;
@@ -7002,9 +6863,6 @@ final class FieldIndex
             if (empty($buckets)) {
                 return [];
             }
-        }
-        if ($buckets === null) {
-            return null;
         }
         $keys = [];
         foreach (array_keys($buckets) as $bucket) {
@@ -7137,33 +6995,20 @@ final class FieldIndex
     private function rangeSlice(array $list, $op, $x, $slack)
     {
         $n = count($list);
-        $strict = $slack == 0.0 && ($op === '$gt' || $op === '$lt');
-        if ($op === '$gt' || $op === '$gte') {
-            $bound = $x - $slack;
-            $lo = 0;
-            $hi = $n;
-            while ($lo < $hi) {
-                $mid = ($lo + $hi) >> 1;
-                if ($strict ? $list[$mid] <= $bound : $list[$mid] < $bound) {
-                    $lo = $mid + 1;
-                } else {
-                    $hi = $mid;
-                }
-            }
-            return [$lo, $n - $lo];
-        }
-        $bound = $x + $slack;
+        $up = $op === '$gt' || $op === '$gte';
+        $past = $up === ($slack == 0.0 && ($op === '$gt' || $op === '$lt'));
+        $bound = $up ? $x - $slack : $x + $slack;
         $lo = 0;
         $hi = $n;
         while ($lo < $hi) {
             $mid = ($lo + $hi) >> 1;
-            if ($strict ? $list[$mid] < $bound : $list[$mid] <= $bound) {
+            if ($past ? $list[$mid] <= $bound : $list[$mid] < $bound) {
                 $lo = $mid + 1;
             } else {
                 $hi = $mid;
             }
         }
-        return [0, $lo];
+        return $up ? [$lo, $n - $lo] : [0, $lo];
     }
 
 
@@ -7175,29 +7020,18 @@ final class FieldIndex
         $n = count($list);
         $lo = 0;
         $hi = $n;
-        $strict = $op === '$gt' || $op === '$lt';
-        if ($op === '$gt' || $op === '$gte') {
-            while ($lo < $hi) {
-                $mid = ($lo + $hi) >> 1;
-                $cmp = strcmp($list[$mid], $x);
-                if ($strict ? $cmp <= 0 : $cmp < 0) {
-                    $lo = $mid + 1;
-                } else {
-                    $hi = $mid;
-                }
-            }
-            return [$lo, $n - $lo];
-        }
+        $up = $op === '$gt' || $op === '$gte';
+        $past = $up === ($op === '$gt' || $op === '$lt');
         while ($lo < $hi) {
             $mid = ($lo + $hi) >> 1;
             $cmp = strcmp($list[$mid], $x);
-            if ($strict ? $cmp < 0 : $cmp <= 0) {
+            if ($past ? $cmp <= 0 : $cmp < 0) {
                 $lo = $mid + 1;
             } else {
                 $hi = $mid;
             }
         }
-        return [0, $lo];
+        return $up ? [$lo, $n - $lo] : [0, $lo];
     }
 
 
@@ -7400,7 +7234,7 @@ final class GlobalFieldIndex
         }
         $header = $line === false ? null : \noneDB\Internal\Storage\KeyIndex::openHeader($line);
         $global = null;
-        if (is_array($header) && ($header['kind'] ?? null) === 'gfx' && ($header['v'] ?? null) === FieldIndex::version($field) && ($header['field'] ?? null) === (string)$field
+        if (($header['kind'] ?? null) === 'gfx' && ($header['v'] ?? null) === FieldIndex::version($field) && ($header['field'] ?? null) === (string)$field
             && is_string($header['w'] ?? null) && ($w = strpos($line, '"w":"' . $header['w'] . '"')) !== false
             && self::isSize($header['bits'] ?? null, 64) && self::isSize($header['width'] ?? null, 8) && is_array($header['sh'] ?? null)
             && $size === strlen($line) + self::globalBodyBytes($header['bits'], $header['width'])) {
@@ -7635,7 +7469,7 @@ final class GlobalFieldIndex
     private function writeGlobalFile($dbname, $field, $path, array $sh, $bits, $width, iterable $pages)
     {
         $lockPath = $this->locks->getLockPath($dbname);
-        $le = isset($this->lockRegistry[$lockPath]) ? $this->locks->registryEpoch($lockPath) : null;
+        $le = $this->locks->registryEpoch($lockPath);
         ksort($sh);
         $header = ['kind' => 'gfx', 'v' => FieldIndex::version($field), 'field' => (string)$field, 'w' => bin2hex(random_bytes(8)), 'le' => $le,
             'bits' => $bits, 'width' => $width, 'sh' => (object)$sh];
@@ -7726,14 +7560,6 @@ final class GlobalFieldIndex
     public function deferGlobalWrite($dbname, $kind, $field, array $global)
     {
         $lock = $this->locks->getLockPath($dbname);
-        if (!isset($this->lockRegistry[$lock])) {
-            if ($kind === 'gfx') {
-                $this->writeGlobalFieldIndex($dbname, $field, $global);
-            } else {
-                $this->rtree->writeGlobalSpatialIndex($dbname, $field, $global);
-            }
-            return;
-        }
         if ($kind === 'gfx') {
             $path = $this->getGlobalFieldIndexPath($dbname, $field);
             $this->fieldIndexCache[$path] = $global;
@@ -7865,9 +7691,8 @@ final class GlobalFieldIndex
 
     public function globalEntryFits($dbname, $shardId, array $entry, $lockEpoch)
     {
-        $lock = $this->lockRegistry[$this->locks->getLockPath($dbname)] ?? null;
         $dataPath = $this->segments->segDataPath($dbname, $shardId);
-        if ($lockEpoch !== null && $lock !== null && $this->locks->registryEpoch($this->locks->getLockPath($dbname)) === $lockEpoch) {
+        if ($lockEpoch !== null && $this->locks->registryEpoch($this->locks->getLockPath($dbname)) === $lockEpoch) {
             return true;
         }
         if (($this->dataEpochs[$dataPath] ?? null) === null) {
@@ -7913,8 +7738,9 @@ final class GlobalFieldIndex
     private function shardDataSize($dbname, $shardId, $dataPath = null)
     {
         $dataPath = $dataPath ?? $this->segments->segDataPath($dbname, $shardId);
-        if (isset($this->verifiedIndexes[\noneDB\Internal\Storage\Checkpoints::ckptPath($dataPath)], $this->indexCache[\noneDB\Internal\Storage\Checkpoints::ckptPath($dataPath)])) {
-            return (int)$this->indexCache[\noneDB\Internal\Storage\Checkpoints::ckptPath($dataPath)]['s'];
+        $ck = \noneDB\Internal\Storage\Checkpoints::ckptPath($dataPath);
+        if (isset($this->verifiedIndexes[$ck], $this->indexCache[$ck])) {
+            return (int)$this->indexCache[$ck]['s'];
         }
         if (!isset($this->dataSizes[$dataPath])) {
             clearstatcache(true, $dataPath);
@@ -7935,14 +7761,11 @@ final class GlobalFieldIndex
     {
         $seq = $this->segWrites[$lockPath]['seq'] ?? 0;
         $state = $this->globalSkip[$lockPath][$path] ?? null;
-        if ($state !== null && $state['seq'] === $seq) {
-            return $state['check'];
-        }
+        $prefix = $this->layout->genDir($dbname) . 'segments/s';
         if ($state === null) {
 
-            $fresh = $global['le'] !== null && isset($this->lockRegistry[$lockPath]) && $global['le'] === $this->locks->registryEpoch($lockPath);
+            $fresh = $global['le'] !== null && $global['le'] === $this->locks->registryEpoch($lockPath);
             $check = [];
-            $prefix = $this->layout->genDir($dbname) . 'segments/s';
             foreach ($this->segments->listSegments($dbname) as $shardId) {
                 $entry = $global['sh'][$shardId] ?? null;
                 if ($entry === null || (!$fresh && !$this->globalEntryFits($dbname, $shardId, $entry, null))) {
@@ -7955,7 +7778,6 @@ final class GlobalFieldIndex
         } else {
 
 
-            $prefix = $this->layout->genDir($dbname) . 'segments/s';
             $len = strlen($prefix);
             foreach ($this->segWrites[$lockPath]['paths'] as $dataPath => $at) {
                 if ($at > $state['seq'] && strncmp($dataPath, $prefix, $len) === 0) {
@@ -8154,8 +7976,7 @@ final class GlobalFieldIndex
             $this->fieldIndexCache[$key] = null;
             return null;
         }
-        $lock = $this->locks->getLockPath($dbname);
-        $hot = ['le' => isset($this->lockRegistry[$lock]) ? $this->locks->registryEpoch($lock) : null, 'sh' => [], 'map' => []];
+        $hot = ['le' => $this->locks->registryEpoch($this->locks->getLockPath($dbname)), 'sh' => [], 'map' => []];
         foreach ($this->segments->listSegments($dbname) as $shardId) {
             $path = $this->fieldIndex->getFieldIndexPath($dbname, $field, $shardId);
             $header = $this->secondary->readSecondaryHeader($path);
@@ -8214,7 +8035,7 @@ final class GlobalFieldIndex
 }
 namespace noneDB\Internal\Index {
 
-use function array_pop, array_values, count, crc32, intdiv, is_array, is_int, is_string, json_decode,
+use function array_pop, array_values, count, crc32, intdiv, is_array, is_int, json_decode,
 json_encode, ord, pack, strcmp, strcspn, strlen, strpos, strrpos, substr, unpack;
 
 use const JSON_UNESCAPED_LINE_TERMINATORS, JSON_UNESCAPED_SLASHES, JSON_UNESCAPED_UNICODE;
@@ -8239,14 +8060,8 @@ final class PagedFile
             $starts[] = strlen($data);
             $data .= $entry;
         }
-        $data .= (empty($starts) ? '' : pack('V*', ...$starts)) . pack('v', count($starts));
+        $data .= pack('V*', ...$starts) . pack('v', count($starts));
         return $data . pack('V', crc32($data));
-    }
-
-
-    private static function fits(int $bytes, int $count, string $entry): bool
-    {
-        return $bytes + strlen($entry) + 4 * ($count + 1) + 2 + 4 <= self::PAGE;
     }
 
 
@@ -8317,7 +8132,8 @@ final class PagedFile
             foreach ($level as [$id, $offset, $length]) {
                 $entry = pack('V', strlen($id)) . $id . pack('V2', $offset, $length);
 
-                if (count($current) >= 2 && !self::fits($bytes, count($current), $entry)) {
+
+                if (count($current) >= 2 && $bytes + strlen($entry) + 4 * (count($current) + 1) + 6 > self::PAGE) {
                     $page = self::seal($current);
                     $next[] = [$first, strlen($body), strlen($page)];
                     $body .= $page;
@@ -8347,20 +8163,12 @@ final class PagedFile
     }
 
 
-    public static function open($bytes): ?string
+    public static function open(string $bytes): ?string
     {
-        if (!is_string($bytes) || strlen($bytes) < 6) {
+        if (strlen($bytes) < 6) {
             return null;
         }
         return crc32($bytes) === \noneDB\Internal\Storage\KeyIndex::CRC_RESIDUE ? substr($bytes, 0, -4) : null;
-    }
-
-
-    private static function tableAt(string $page): ?int
-    {
-        $len = strlen($page);
-        $at = $len - 2 - 4 * (ord($page[$len - 2]) | (ord($page[$len - 1]) << 8));
-        return $at < 0 ? null : $at;
     }
 
 
@@ -8382,19 +8190,12 @@ final class PagedFile
     }
 
 
-    private static function checkedStarts(string $page, array $starts, int $table): bool
-    {
-        if (count($starts) !== intdiv(strlen($page) - 2 - $table, 4)) {
-            return false;
-        }
-        return $starts === [] || array_values(unpack('V' . count($starts), $page, $table)) === $starts;
-    }
-
-
     public static function directory(string $page): ?array
     {
-        $table = self::tableAt($page);
-        if ($table === null) {
+
+        $len = strlen($page);
+        $table = $len - 2 - 4 * (ord($page[$len - 2]) | (ord($page[$len - 1]) << 8));
+        if ($table < 0) {
             return null;
         }
         $children = [];
@@ -8408,7 +8209,9 @@ final class PagedFile
             $children[] = [substr($page, $o + 4, $n), $child[1], $child[2]];
             $o += 12 + $n;
         }
-        return self::checkedStarts($page, $starts, $table) ? $children : null;
+
+        return count($starts) === intdiv($len - 2 - $table, 4)
+            && ($starts === [] || array_values(unpack('V' . count($starts), $page, $table)) === $starts) ? $children : null;
     }
 
 
@@ -8481,7 +8284,7 @@ final class PagedFile
 
 
 
-    public static function dataPages(string $body, array $pg): ?array
+    public static function dataPages(string $body, $pg): ?array
     {
         if (!self::validTree($pg)) {
             return null;
@@ -8528,8 +8331,6 @@ final class FieldIndexApi
 
     private $k;
 
-    private $rt;
-
     private $autoCreateDB;
     private $buffer;
     private $cache;
@@ -8545,7 +8346,6 @@ final class FieldIndexApi
     public function __construct(\noneDB\Internal\Core\Kernel $k)
     {
         $this->k = $k;
-        $this->rt = $k->rt;
         unset($this->buffer, $this->cache, $this->db, $this->fieldIndex, $this->globalFieldIndex, $this->layout, $this->locks, $this->records, $this->rules, $this->segments);
     }
 
@@ -8582,7 +8382,6 @@ final class FieldIndexApi
         $this->rules = null;
         $this->segments = null;
         $this->k = null;
-        $this->rt = null;
     }
 
 
@@ -8707,16 +8506,10 @@ final class FieldIndexApi
     {
         $dbname = $this->layout->normalizeDbName($dbname);
         return $this->locks->withReadLock($dbname, function () use ($dbname) {
-            return $this->getFieldIndexesUnlocked($dbname);
+            return $this->segments->dbExists($dbname)
+                ? ['fields' => $this->fieldIndex->getIndexManifest($dbname)['fields'], 'sharded' => $this->segments->isSharded($dbname)]
+                : ['fields' => [], 'sharded' => false];
         });
-    }
-
-    private function getFieldIndexesUnlocked($dbname)
-    {
-        if (!$this->segments->dbExists($dbname)) {
-            return ['fields' => [], 'sharded' => false];
-        }
-        return ['fields' => $this->fieldIndex->getIndexedFields($dbname), 'sharded' => $this->segments->isSharded($dbname)];
     }
 
 
@@ -8729,16 +8522,11 @@ final class FieldIndexApi
     {
         $dbname = $this->layout->normalizeDbName($dbname);
         return $this->locks->withLock($dbname, true, function () use ($dbname, $field) {
-            return $this->rebuildFieldIndexUnlocked($dbname, $field);
+            if ($this->fieldIndex->isFieldIndexed($dbname, $field)) {
+                $this->dropFieldIndexUnlocked($dbname, $field);
+            }
+            return $this->createFieldIndexUnlocked($dbname, $field);
         }, 'rebuildFieldIndex');
-    }
-
-    private function rebuildFieldIndexUnlocked($dbname, $field)
-    {
-        if ($this->fieldIndex->isFieldIndexed($dbname, $field)) {
-            $this->dropFieldIndexUnlocked($dbname, $field);
-        }
-        return $this->createFieldIndexUnlocked($dbname, $field);
     }
 
 
@@ -9240,8 +9028,7 @@ final class SecondaryFiles
 
     public function freshGlobalEntries($dbname, array $global)
     {
-        $lockPath = $this->locks->getLockPath($dbname);
-        if ($global['le'] !== null && isset($this->lockRegistry[$lockPath]) && $global['le'] === $this->locks->registryEpoch($lockPath)) {
+        if ($global['le'] !== null && $global['le'] === $this->locks->registryEpoch($this->locks->getLockPath($dbname))) {
             return $global;
         }
         foreach ($global['sh'] as $shardId => $entry) {
@@ -9293,17 +9080,7 @@ final class SecondaryFiles
             return false;
         }
         try {
-            if ($kind === 'fx') {
-                $this->fieldIndex->writeFieldIndex($dbname, $field, $index, $shardId);
-                if ($shardId !== null) {
-                    $this->globalFieldIndex->updateGlobalFieldShard($dbname, $field, $shardId, $index);
-                }
-            } else {
-                $this->rtree->writeSpatialIndex($dbname, $field, $index, $shardId);
-                if ($shardId !== null) {
-                    $this->rtree->updateGlobalSpatialShard($dbname, $field, $shardId, $index);
-                }
-            }
+            $this->checkpointSecondary($dbname, $shardId, $kind, $field, $index);
         } catch (\Throwable $e) {
             if ($e->getCode() === \noneDB::LOCK_FAILED) {
                 throw $e;
@@ -9311,6 +9088,24 @@ final class SecondaryFiles
 
         }
         return false;
+    }
+
+
+
+
+    private function checkpointSecondary($dbname, $shardId, $kind, $field, array $index): void
+    {
+        if ($kind === 'fx') {
+            $this->fieldIndex->writeFieldIndex($dbname, $field, $index, $shardId);
+            if ($shardId !== null) {
+                $this->globalFieldIndex->updateGlobalFieldShard($dbname, $field, $shardId, $index);
+            }
+        } else {
+            $this->rtree->writeSpatialIndex($dbname, $field, $index, $shardId);
+            if ($shardId !== null) {
+                $this->rtree->updateGlobalSpatialShard($dbname, $field, $shardId, $index);
+            }
+        }
     }
 
 
@@ -9341,26 +9136,14 @@ final class SecondaryFiles
                 if ($cached === null || $cached['e'] !== $key['e']) {
                     continue;
                 }
-                $covered = (int)$cached['ck'];
-                $bytes = (int)$cached['bytes'];
-                if (!$this->secondaryTailIsLong($covered, (int)$key['s'], $bytes)) {
+                if (!$this->secondaryTailIsLong((int)$cached['ck'], (int)$key['s'], (int)$cached['bytes'])) {
                     continue;
                 }
                 try {
-                    if ($kind === 'fx') {
-                        $index = $this->fieldIndex->ensureSegmentFieldIndex($dbname, $shardId, $field);
-                        if ($index !== null) {
-                            $this->fieldIndex->writeFieldIndex($dbname, $field, $index, $shardId);
-                            if ($shardId !== null) {
-                                $this->globalFieldIndex->updateGlobalFieldShard($dbname, $field, $shardId, $index);
-                            }
-                        }
-                    } else {
-                        $index = $this->rtree->ensureSegmentSpatialIndex($dbname, $field, $shardId);
-                        $this->rtree->writeSpatialIndex($dbname, $field, $index, $shardId);
-                        if ($shardId !== null) {
-                            $this->rtree->updateGlobalSpatialShard($dbname, $field, $shardId, $index);
-                        }
+                    $index = $kind === 'fx' ? $this->fieldIndex->ensureSegmentFieldIndex($dbname, $shardId, $field)
+                        : $this->rtree->ensureSegmentSpatialIndex($dbname, $field, $shardId);
+                    if ($index !== null) {
+                        $this->checkpointSecondary($dbname, $shardId, $kind, $field, $index);
                     }
                 } catch (\Throwable $e) {
                     if ($e->getCode() === \noneDB::LOCK_FAILED) {
@@ -9605,19 +9388,6 @@ use const SORT_NUMERIC;
 final class GeoJson
 {
 
-    private $k;
-
-    private $rt;
-
-    private $geometry;
-
-    public function __construct(\noneDB\Internal\Core\Kernel $k)
-    {
-        $this->k = $k;
-        $this->rt = $k->rt;
-        unset($this->geometry);
-    }
-
 
 
 
@@ -9629,19 +9399,8 @@ final class GeoJson
 
 
 
-    public function __get(string $name)
-    {
-        return $this->$name = $this->k->$name;
-    }
-
-
-
-
     public function unbind(): void
     {
-        $this->geometry = null;
-        $this->k = null;
-        $this->rt = null;
     }
 
 
@@ -10037,7 +9796,7 @@ final class GeoJson
         $m = count($points);
         $budget = (int)(16 * ($n + $m) * log($n + $m + 2, 2));
         $out = [];
-        if ($n < 4 || ($budget > 0 && $n * $m <= $budget)) {
+        if ($n < 4 || $n * $m <= $budget) {
             foreach ($points as $point) {
                 $out[] = self::locatePointInRing((float)$point[0], (float)$point[1], $xs, $ys, $n);
             }
@@ -10395,21 +10154,6 @@ final class GeoJson
 
 
 
-    public function pointOnRing(float $lon, float $lat, array $ring): bool
-    {
-        $n = count($ring);
-        for ($i = 0; $i < $n - 1; $i++) {
-            if ($this->geometry->crossProductDirection($ring[$i], $ring[$i + 1], [$lon, $lat]) == 0
-                && $this->geometry->onSegment($ring[$i], $ring[$i + 1], [$lon, $lat])) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-
-
-
     private function validateGeoJSONMultiPoint($coords): array
     {
         if (!self::isJsonList($coords) || count($coords) < 1) {
@@ -10531,11 +10275,7 @@ final class Geometry
                 return $this->mbrFromPoints($coords[0]);
 
             case 'MultiLineString':
-                $allPoints = [];
-                foreach ($coords as $lineString) {
-                    $allPoints = array_merge($allPoints, $lineString);
-                }
-                return $this->mbrFromPoints($allPoints);
+                return $this->mbrFromPoints(array_merge([], ...$coords));
 
             case 'MultiPolygon':
                 $allPoints = [];
@@ -10651,11 +10391,8 @@ final class Geometry
 
 
 
-    public function pointInPolygon(float $lon, float $lat, array $polygon): bool
+    public function pointInPolygon(float $lon, float $lat, array $coords): bool
     {
-
-        $coords = isset($polygon['coordinates']) ? $polygon['coordinates'] : $polygon;
-
 
         if (!$this->pointInRing($lon, $lat, $coords[0])) {
             return false;
@@ -10686,32 +10423,15 @@ final class Geometry
             $y2 = $ring[$i + 1][1];
 
             if ($y1 <= $lat) {
-                if ($y2 > $lat) {
-
-                    if ($this->isLeftOfLine($x1, $y1, $x2, $y2, $lon, $lat) > 0) {
-                        $windingNumber++;
-                    }
+                if ($y2 > $lat && ($x2 - $x1) * ($lat - $y1) - ($lon - $x1) * ($y2 - $y1) > 0) {
+                    $windingNumber++;
                 }
-            } else {
-                if ($y2 <= $lat) {
-
-                    if ($this->isLeftOfLine($x1, $y1, $x2, $y2, $lon, $lat) < 0) {
-                        $windingNumber--;
-                    }
-                }
+            } elseif ($y2 <= $lat && ($x2 - $x1) * ($lat - $y1) - ($lon - $x1) * ($y2 - $y1) < 0) {
+                $windingNumber--;
             }
         }
 
         return $windingNumber !== 0;
-    }
-
-
-
-
-
-    private function isLeftOfLine(float $x1, float $y1, float $x2, float $y2, float $px, float $py): float
-    {
-        return (($x2 - $x1) * ($py - $y1)) - (($px - $x1) * ($y2 - $y1));
     }
 
 
@@ -10729,6 +10449,21 @@ final class Geometry
     {
         return min($p1[0], $p2[0]) <= $p[0] && $p[0] <= max($p1[0], $p2[0]) &&
                min($p1[1], $p2[1]) <= $p[1] && $p[1] <= max($p1[1], $p2[1]);
+    }
+
+
+
+
+    public function pointOnRing(float $lon, float $lat, array $ring): bool
+    {
+        $n = count($ring);
+        for ($i = 0; $i < $n - 1; $i++) {
+            if ($this->crossProductDirection($ring[$i], $ring[$i + 1], [$lon, $lat]) == 0
+                && $this->onSegment($ring[$i], $ring[$i + 1], [$lon, $lat])) {
+                return true;
+            }
+        }
+        return false;
     }
 }
 }
@@ -10751,7 +10486,6 @@ final class RTree
     private $rt;
 
     private $globalSpatialIndexCache;
-    private $rtreeNodeSize;
     private $spatialIndexCache;
     private $cacheGrew;
     private $cacheTick;
@@ -10789,7 +10523,6 @@ final class RTree
         $k = $this->k;
         $rt = $this->rt;
         $this->globalSpatialIndexCache = &$k->globalSpatialIndexCache;
-        $this->rtreeNodeSize = &$k->rtreeNodeSize;
         $this->spatialIndexCache = &$k->spatialIndexCache;
         $this->cacheGrew = &$rt->cacheGrew;
         $this->cacheTick = &$rt->cacheTick;
@@ -10900,20 +10633,16 @@ final class RTree
 
 
 
+
     private function rtreeBulkLoad(array &$tree, array $ids, array $minX, array $minY, array $maxX, array $maxY): void
     {
+        if (empty($ids)) {
+            return;
+        }
         $capacity = max(2, intdiv($tree['ns'] * 3, 4));
         $tree['nodes'] = [];
         $tree['next'] = 0;
         $tree['cnt'] = count($ids);
-        $tree['leafOf'] = null;
-        $tree['parent'] = null;
-        if (empty($ids)) {
-            $tree['nodes'][0] = [0, null, []];
-            $tree['root'] = 0;
-            $tree['next'] = 1;
-            return;
-        }
         for ($level = 0; ; $level++) {
             $count = count($ids);
             $perSlice = (int)ceil(sqrt((int)ceil($count / $capacity))) * $capacity;
@@ -11147,12 +10876,11 @@ final class RTree
 
 
 
-
-    private function rtreeRemove(array &$tree, int $key): bool
+    private function rtreeRemove(array &$tree, int $key): void
     {
         $this->rtreeMaps($tree);
         if (!isset($tree['leafOf'][$key])) {
-            return false;
+            return;
         }
         $id = $tree['leafOf'][$key];
         unset($tree['leafOf'][$key]);
@@ -11214,7 +10942,6 @@ final class RTree
             $tree['root'] = $child;
             unset($tree['parent'][$child]);
         }
-        return true;
     }
 
 
@@ -11261,26 +10988,25 @@ final class RTree
 
     private function rtreeApply(array &$tree, int $key, ?array $record): void
     {
-        $geometry = $record === null ? null : ($record[$tree['field']] ?? null);
+        $geometry = $record[$tree['field']] ?? null;
         $box = is_array($geometry) && $this->geoJson->validateGeoJSON($geometry)['valid'] ? $this->quantizedMBR($geometry) : null;
-        if ($box === null) {
-            if ($key <= $tree['mk']) {
-                $this->rtreeRemove($tree, $key);
-            } elseif ($key > $tree['mk']) {
-                $tree['mk'] = $key;
-            }
-            return;
+        if ($box !== null) {
+            $this->rtreeInsert($tree, $key, $box);
+        } elseif ($key <= $tree['mk']) {
+            $this->rtreeRemove($tree, $key);
+        } else {
+            $tree['mk'] = $key;
         }
-        $this->rtreeInsert($tree, $key, $box);
     }
 
 
 
 
-    public function buildSegmentSpatialIndex(string $dbname, string $field, ?int $shardId, array $options = []): array
+
+    public function buildSegmentSpatialIndex(string $dbname, string $field, ?int $shardId, $nodeSize = null): array
     {
         $key = $this->secondary->keyIndexWithEpoch($dbname, $shardId);
-        $nodeSize = isset($options['nodeSize']) && (int)$options['nodeSize'] >= 4 ? (int)$options['nodeSize'] : $this->rtreeNodeSize;
+        $nodeSize = (int)$nodeSize >= 4 ? (int)$nodeSize : 32;
         $tree = $this->newRTree($field, $nodeSize);
         $columns = [[], [], [], [], []];
         foreach ($this->records->eachSegmentBatch($dbname, $shardId) as $batch) {
@@ -11367,15 +11093,15 @@ final class RTree
 
 
 
-    public function writeSpatialIndex(string $dbname, string $field, array &$tree, ?int $shardId = null): bool
+    public function writeSpatialIndex(string $dbname, string $field, array &$tree, ?int $shardId = null): void
     {
         if ($tree['e'] === null) {
-            return false;
+            return;
         }
         $path = $this->getSpatialIndexPath($dbname, $field, $shardId);
         $crc = $this->checkpoints->segmentCrc($this->segments->segDataPath($dbname, $shardId), (int)$tree['s']);
         if ($crc === null) {
-            return false;
+            return;
         }
 
         $nodes = [];
@@ -11389,7 +11115,7 @@ final class RTree
         }
         $body = $this->io->encodeJson($nodes);
         if ($body === false) {
-            return false;
+            return;
         }
         $body .= "\n" . $entries;
         $rootBox = $tree['nodes'][$tree['root']][1];
@@ -11400,7 +11126,6 @@ final class RTree
         $tree['bytes'] = strlen($body);
         $this->spatialIndexCache[$path] = $tree;
         $this->cacheGrew = true;
-        return true;
     }
 
 
@@ -11553,8 +11278,8 @@ final class RTree
     public function writeGlobalSpatialIndex(string $dbname, string $field, array $global): void
     {
         $path = $this->getGlobalSpatialIndexPath($dbname, $field);
-        $lock = $this->lockRegistry[$this->locks->getLockPath($dbname)] ?? null;
-        $global['le'] = $lock === null ? null : $this->locks->registryEpoch($this->locks->getLockPath($dbname));
+        $lockPath = $this->locks->getLockPath($dbname);
+        $global['le'] = isset($this->lockRegistry[$lockPath]) ? $this->locks->registryEpoch($lockPath) : null;
         $sh = [];
         foreach ($global['sh'] as $shardId => $entry) {
             $sh[(string)$shardId] = $entry;
@@ -11562,7 +11287,7 @@ final class RTree
         $this->secondary->writeSecondaryFile($dbname, $path, ['kind' => 'grx', 'v' => 1, 'field' => $field, 'q' => self::RTREE_SCALE,
             'le' => $global['le'], 'lv' => self::STAMP, 'sh' => empty($sh) ? new \stdClass() : $sh], '');
         $this->globalSpatialIndexCache[$path] = $global;
-        unset($this->lockRegistry[$this->locks->getLockPath($dbname)]['globals'][$path]);
+        unset($this->lockRegistry[$lockPath]['globals'][$path]);
     }
 
 
@@ -11611,8 +11336,7 @@ final class RTree
         return $this->locks->withLock($dbname, true, function () use ($dbname, $field, $shardId) {
             $tree = $this->readSpatialIndex($dbname, $field, $shardId);
             if ($tree === null) {
-                $nodeSize = $this->fieldIndex->getIndexManifest($dbname)['spatialOptions'][$field]['nodeSize'] ?? null;
-                $tree = $this->buildSegmentSpatialIndex($dbname, $field, $shardId, $nodeSize ? ['nodeSize' => $nodeSize] : []);
+                $tree = $this->buildSegmentSpatialIndex($dbname, $field, $shardId, $this->fieldIndex->getIndexManifest($dbname)['spatialOptions'][$field]['nodeSize'] ?? null);
                 $this->writeSpatialIndex($dbname, $field, $tree, $shardId);
                 if ($shardId !== null) {
                     $this->updateGlobalSpatialShard($dbname, $field, $shardId, $tree);
@@ -11626,11 +11350,9 @@ final class RTree
 
 
 
-    public function rtreeSearchMBR(string $dbname, string $field, array $searchMBR, ?int $shardId = null): array
+    public function rtreeSearchMBR(string $dbname, string $field, array $boxes, ?int $shardId): array
     {
-        $tree = $this->ensureSegmentSpatialIndex($dbname, $field, $shardId);
-        $boxes = is_array($searchMBR[0] ?? null) ? $searchMBR : [$searchMBR];
-        return $this->rtreeSearch($tree, array_map([$this, 'quantizeBox'], $boxes));
+        return $this->rtreeSearch($this->ensureSegmentSpatialIndex($dbname, $field, $shardId), array_map([$this, 'quantizeBox'], $boxes));
     }
 
 
@@ -11640,22 +11362,12 @@ final class RTree
     {
         $manifest = $this->fieldIndex->getIndexManifest($dbname);
         $nodeSize = $nodeSize ?? $manifest['spatialOptions'][$field]['nodeSize'] ?? null;
-        $options = $nodeSize ? ['nodeSize' => $nodeSize] : [];
-        $segments = $this->segments->listSegments($dbname);
-        if (!in_array(null, $segments, true)) {
-            $segments[] = null;
-        }
-        foreach ($segments as $segment) {
-            $path = $this->getSpatialIndexPath($dbname, $field, $segment);
-            $this->io->fsUnlink($path);
-            unset($this->spatialIndexCache[$path]);
-        }
-        $this->dropGlobalSpatialIndex($dbname, $field);
+        $this->removeSpatialIndexFiles($dbname, $field);
         $indexed = 0;
         $sharded = $this->segments->isSharded($dbname);
         $global = ['le' => null, 'sh' => []];
         foreach ($this->segments->listSegments($dbname) as $segment) {
-            $tree = $this->buildSegmentSpatialIndex($dbname, $field, $segment, $options);
+            $tree = $this->buildSegmentSpatialIndex($dbname, $field, $segment, $nodeSize);
             $this->writeSpatialIndex($dbname, $field, $tree, $segment);
             $indexed += $tree['cnt'];
             if ($sharded && ($entry = $this->globalSpatialEntry($dbname, $segment, $tree)) !== null) {
@@ -11680,6 +11392,20 @@ final class RTree
             $this->io->fsUnlink($file);
             unset($this->spatialIndexCache[$file]);
         }
+    }
+
+
+
+
+
+    public function removeSpatialIndexFiles(string $dbname, string $field): void
+    {
+        foreach (array_merge([null], $this->segments->isSharded($dbname) ? $this->segments->listSegments($dbname) : []) as $segment) {
+            $path = $this->getSpatialIndexPath($dbname, $field, $segment);
+            $this->io->fsUnlink($path);
+            unset($this->spatialIndexCache[$path]);
+        }
+        $this->dropGlobalSpatialIndex($dbname, $field);
     }
 
 
@@ -11731,20 +11457,13 @@ final class RTree
 
 
 
-    public function hasSpatialIndex(string $dbname, string $field, ?int $shardId = null): bool
+    public function hasSpatialIndex(string $dbname, string $field, ?int $shardId): bool
     {
         $dbname = $this->layout->normalizeDbName($dbname);
         return $this->locks->withReadLock($dbname, function () use ($dbname, $field, $shardId) {
-            return $this->hasSpatialIndexUnlocked($dbname, $field, $shardId);
+            return $this->segments->dbExists($dbname) && in_array($field, $this->fieldIndex->getIndexManifest($dbname)['spatial'], true)
+                && ($shardId === null || in_array($shardId, $this->segments->listSegments($dbname), true));
         });
-    }
-
-    private function hasSpatialIndexUnlocked(string $dbname, string $field, ?int $shardId = null): bool
-    {
-        if (!$this->segments->dbExists($dbname) || !in_array($field, $this->fieldIndex->getIndexManifest($dbname)['spatial'], true)) {
-            return false;
-        }
-        return $shardId === null || in_array($shardId, $this->segments->listSegments($dbname), true);
     }
 
 
@@ -11766,7 +11485,7 @@ final class RTree
 }
 namespace noneDB\Internal\Index\Spatial {
 
-use function array_diff, array_key_exists, array_merge, array_values, in_array, is_int;
+use function array_diff, array_key_exists, array_values, in_array, is_int;
 
 
 
@@ -11776,15 +11495,11 @@ final class SpatialIndexApi
 
     private $k;
 
-    private $rt;
-
     private $autoCreateDB;
-    private $spatialIndexCache;
     private $spatialIndexEnabled;
     private $buffer;
     private $db;
     private $fieldIndex;
-    private $io;
     private $layout;
     private $locks;
     private $rtree;
@@ -11793,8 +11508,7 @@ final class SpatialIndexApi
     public function __construct(\noneDB\Internal\Core\Kernel $k)
     {
         $this->k = $k;
-        $this->rt = $k->rt;
-        unset($this->buffer, $this->db, $this->fieldIndex, $this->io, $this->layout, $this->locks, $this->rtree, $this->segments);
+        unset($this->buffer, $this->db, $this->fieldIndex, $this->layout, $this->locks, $this->rtree, $this->segments);
     }
 
 
@@ -11805,7 +11519,6 @@ final class SpatialIndexApi
     {
         $k = $this->k;
         $this->autoCreateDB = &$k->autoCreateDB;
-        $this->spatialIndexCache = &$k->spatialIndexCache;
         $this->spatialIndexEnabled = &$k->spatialIndexEnabled;
     }
 
@@ -11825,13 +11538,11 @@ final class SpatialIndexApi
         $this->buffer = null;
         $this->db = null;
         $this->fieldIndex = null;
-        $this->io = null;
         $this->layout = null;
         $this->locks = null;
         $this->rtree = null;
         $this->segments = null;
         $this->k = null;
-        $this->rt = null;
     }
 
 
@@ -11905,13 +11616,7 @@ final class SpatialIndexApi
 
     private function dropSpatialIndexUnlocked(string $dbname, string $field): array
     {
-        foreach (array_merge([null], $this->segments->isSharded($dbname) ? $this->segments->listSegments($dbname) : []) as $segment) {
-            foreach ([$this->rtree->getSpatialIndexPath($dbname, $field, $segment)] as $path) {
-                $this->io->fsUnlink($path);
-                unset($this->spatialIndexCache[$path]);
-            }
-        }
-        $this->rtree->dropGlobalSpatialIndex($dbname, $field);
+        $this->rtree->removeSpatialIndexFiles($dbname, $field);
 
         if ($this->segments->dbExists($dbname)) {
             $manifest = $this->fieldIndex->getIndexManifest($dbname);
@@ -11931,13 +11636,8 @@ final class SpatialIndexApi
     {
         $dbname = $this->layout->normalizeDbName($dbname);
         return $this->locks->withReadLock($dbname, function () use ($dbname) {
-            return $this->getSpatialIndexesUnlocked($dbname);
+            return $this->segments->dbExists($dbname) ? $this->fieldIndex->getIndexManifest($dbname)['spatial'] : [];
         });
-    }
-
-    private function getSpatialIndexesUnlocked(string $dbname): array
-    {
-        return $this->segments->dbExists($dbname) ? $this->fieldIndex->getIndexManifest($dbname)['spatial'] : [];
     }
 
 
@@ -11950,23 +11650,14 @@ final class SpatialIndexApi
     {
         $dbname = $this->layout->normalizeDbName($dbname);
         return $this->locks->withLock($dbname, true, function () use ($dbname, $field) {
-            return $this->rebuildSpatialIndexUnlocked($dbname, $field);
+            if (!$this->spatialIndexEnabled) {
+
+                return ['success' => false, 'indexed' => 0, 'error' => 'Spatial indexing is disabled'];
+            }
+            $nodeSize = $this->segments->dbExists($dbname) ? ($this->fieldIndex->getIndexManifest($dbname)['spatialOptions'][$field]['nodeSize'] ?? null) : null;
+            $this->dropSpatialIndexUnlocked($dbname, $field);
+            return $this->createSpatialIndexUnlocked($dbname, $field, $nodeSize ? ['nodeSize' => $nodeSize] : []);
         }, 'rebuildSpatialIndex');
-    }
-
-    private function rebuildSpatialIndexUnlocked(string $dbname, string $field): array
-    {
-        if (!$this->spatialIndexEnabled) {
-
-            return ['success' => false, 'indexed' => 0, 'error' => 'Spatial indexing is disabled'];
-        }
-        $options = [];
-        $nodeSize = $this->segments->dbExists($dbname) ? ($this->fieldIndex->getIndexManifest($dbname)['spatialOptions'][$field]['nodeSize'] ?? null) : null;
-        if ($nodeSize) {
-            $options['nodeSize'] = $nodeSize;
-        }
-        $this->dropSpatialIndexUnlocked($dbname, $field);
-        return $this->createSpatialIndexUnlocked($dbname, $field, $options);
     }
 }
 }
@@ -12067,7 +11758,7 @@ final class Compaction
     private function compactionDue(array $index)
     {
         $garbage = (int)$index['d'];
-        return $garbage > 0 && $garbage > (\noneDB\Internal\Storage\KeyIndex::count($index) + $garbage) * $this->autoCompactThreshold;
+        return $garbage > 0 && $garbage > ($index['live'] + $garbage) * $this->autoCompactThreshold;
     }
 
 
@@ -12082,26 +11773,26 @@ final class Compaction
     {
         return $this->locks->withLock($dbname, true, function () use ($dbname, $shardId) {
             $started = microtime(true);
-            $this->scope->refuseUncommittedFile($this->segments->segDataPath($dbname, $shardId), 'compaction');
-            $this->recovery->removeStaleTemp($this->segments->segDataPath($dbname, $shardId));
+            $path = $this->segments->segDataPath($dbname, $shardId);
+            $this->scope->refuseUncommittedFile($path, 'compaction');
+            $this->recovery->removeStaleTemp($path);
             $plan = null;
             for ($attempt = 0; $plan === null; $attempt++) {
                 if ($attempt > 1) {
                     throw new \RuntimeException("noneDB: data file of database '{$dbname}' is corrupt and could not be repaired");
                 }
 
-                $index = $attempt === 0 ? $this->checkpoints->writableSegmentIndex($dbname, $shardId) : $this->checkpoints->repairSegmentIndex($dbname, $shardId, true);
+                $index = $attempt === 0 ? $this->checkpoints->writableSegmentIndex($dbname, $shardId) : $this->checkpoints->repairSegmentIndex($dbname, $shardId);
                 if ($index === null) {
                     return ['compacted' => 0, 'freed' => 0];
                 }
                 $plan = $this->planCompaction($dbname, $shardId, $index);
             }
-            $path = $this->segments->segDataPath($dbname, $shardId);
             $live = $plan['live'];
             unset($plan['live']);
             ksort($live, SORT_NUMERIC);
 
-            $newIndex = $this->checkpoints->newJsonlIndex();
+            $newIndex = \noneDB\Internal\Storage\KeyIndex::emptyIndex();
             $newIndex['created'] = $index['created'] ?? time();
             $newIndex['n'] = $index['n'];
             $buffer = '';
@@ -12137,9 +11828,10 @@ final class Compaction
 
 
             $this->locks->bumpEpoch($dbname);
-            $this->io->fsUnlink(\noneDB\Internal\Storage\Checkpoints::ckptPath($path));
+            $kix = \noneDB\Internal\Storage\Checkpoints::ckptPath($path);
+            $this->io->fsUnlink($kix);
             try {
-                $replaced = $this->io->writeFileAtomic($path, $buffer, true);
+                $replaced = $this->io->writeFileAtomic($path, $buffer, 'replace');
             } catch (\RuntimeException $e) {
                 throw new \RuntimeException("noneDB: compaction of database '{$dbname}' failed while writing data: " . $e->getMessage(), $e->getCode(), $e);
             }
@@ -12148,8 +11840,8 @@ final class Compaction
             }
             $newIndex['s'] = strlen($buffer);
             $newIndex['e'] = bin2hex(random_bytes(4));
-            $this->indexCache[\noneDB\Internal\Storage\Checkpoints::ckptPath($path)] = $newIndex;
-            $this->verifiedIndexes[\noneDB\Internal\Storage\Checkpoints::ckptPath($path)] = true;
+            $this->indexCache[$kix] = $newIndex;
+            $this->verifiedIndexes[$kix] = true;
             $this->checkpoints->writeCheckpoint($dbname, $shardId, $newIndex);
             foreach ($events as $event) {
                 $this->recoveryLog->logRecoveryEvent($dbname, $event);
@@ -12271,7 +11963,6 @@ final class BackupRestore
     private $io;
     private $layout;
     private $locks;
-    private $recovery;
     private $recoveryLog;
     private $scope;
     private $shardInfo;
@@ -12283,7 +11974,7 @@ final class BackupRestore
     {
         $this->k = $k;
         $this->rt = $k->rt;
-        unset($this->buffer, $this->cache, $this->checkpoints, $this->integrity, $this->io, $this->layout, $this->locks, $this->recovery, $this->recoveryLog, $this->scope, $this->shardInfo, $this->store, $this->sync, $this->txnJournal);
+        unset($this->buffer, $this->cache, $this->checkpoints, $this->integrity, $this->io, $this->layout, $this->locks, $this->recoveryLog, $this->scope, $this->shardInfo, $this->store, $this->sync, $this->txnJournal);
     }
 
 
@@ -12316,7 +12007,6 @@ final class BackupRestore
         $this->io = null;
         $this->layout = null;
         $this->locks = null;
-        $this->recovery = null;
         $this->recoveryLog = null;
         $this->scope = null;
         $this->shardInfo = null;
@@ -12399,20 +12089,18 @@ final class BackupRestore
             throw new \RuntimeException("noneDB: the counters of database '{$dbname}' can't be read");
         }
         $sources = ['CURRENT' => $home . 'CURRENT', 'FORMAT' => $home . 'FORMAT'];
+        $buffered = 0;
         foreach ($this->filesUnder($genDir) as $file) {
             if (preg_match(self::GENERATION_FILE, $file) === 1) {
                 $sources['generations/' . $generation . '/' . $file] = $genDir . $file;
+                if (strncmp($file, 'buffer/', 7) === 0) {
+                    $buffered += count($this->buffer->readBufferRecords($genDir . $file));
+                }
             }
         }
         foreach ($this->filesUnder($home . 'recovery/') as $file) {
             if (preg_match(self::RECOVERY_FILE, 'recovery/' . $file) === 1 && preg_match('/tmp[0-9a-f]{8}$/', $file) !== 1) {
                 $sources['recovery/' . $file] = $home . 'recovery/' . $file;
-            }
-        }
-        $buffered = 0;
-        foreach ($sources as $path => $source) {
-            if (preg_match('#^generations/[0-9]+/buffer/#', $path) === 1) {
-                $buffered += count($this->buffer->readBufferRecords($source));
             }
         }
         $created = [];
@@ -12437,9 +12125,9 @@ final class BackupRestore
                 }
                 $entries[] = ['path' => $path, 'size' => $size, 'sha256' => $sha256];
             }
-            foreach (array_unique(array_map('dirname', array_map(function ($path) use ($target) {
-                return $target . '/' . $path;
-            }, $paths))) as $directory) {
+            foreach (array_unique(array_map(function ($path) use ($target) {
+                return dirname($target . '/' . $path);
+            }, $paths)) as $directory) {
                 $this->sync->requireSync(null, $directory, 'dir');
             }
             $manifest = ['magic' => 'NONEDB4', 'kind' => 'backup', 'storageFormat' => \noneDB::STORAGE_FORMAT,
@@ -13015,7 +12703,7 @@ final class KeyMaintenance
             $result['error'] = 'Both keys must be non-empty strings';
             return $result;
         }
-        if (in_array($newKey, \noneDB\Internal\Cache\Runtime::get()->placeholderKeys, true)) {
+        if (in_array($newKey, \noneDB\Internal\Config\Configuration::PLACEHOLDER_KEYS, true)) {
             $result['error'] = 'The new key is a placeholder; generate a random one';
             return $result;
         }
@@ -13036,7 +12724,7 @@ final class KeyMaintenance
     {
         self::checkOptions($options, ['durability'], 'registerKey()');
         $result = ['success' => false, 'storeManifest' => null, 'error' => null, 'code' => null];
-        if (trim($newKey) === '' || in_array($newKey, \noneDB\Internal\Cache\Runtime::get()->placeholderKeys, true)) {
+        if (trim($newKey) === '' || in_array($newKey, \noneDB\Internal\Config\Configuration::PLACEHOLDER_KEYS, true)) {
             $result['error'] = 'The new key must be a non-empty string and not a placeholder';
             return $result;
         }
@@ -13094,6 +12782,7 @@ final class KeyMaintenance
 
 
 
+
     private static function maintenanceCall(string $dbDir, string $key, array $result, array $options, callable $fn): array
     {
         if (!empty(\noneDB\Internal\Cache\Runtime::get()->lockRegistry)) {
@@ -13110,7 +12799,15 @@ final class KeyMaintenance
 
             $instance = new \noneDB(['secretKey' => $key, 'dbDir' => $dbDir, 'autoCreateDB' => false,
                 'durability' => $options['durability'] ?? 'performance']);
-            $out = $fn(\noneDB\Internal\Core\Kernel::of($instance)->keyMaintenance);
+            $db = \noneDB\Internal\Core\Kernel::of($instance)->keyMaintenance;
+            $db->maintenanceDepth++;
+            try {
+                $out = $db->store->withStoreLock(LOCK_EX, function () use ($fn, $db) {
+                    return $fn($db);
+                }, true);
+            } finally {
+                $db->maintenanceDepth--;
+            }
             unset($instance);
             \noneDB\Internal\Cache\CacheManager::clearStaticCache();
             if (is_array($out['storeManifest'] ?? null)) {
@@ -13173,12 +12870,6 @@ final class KeyMaintenance
 
 
 
-
-
-
-
-
-
     private function lockMaintenanceTargets(array $names)
     {
         $locators = array_keys($names);
@@ -13197,10 +12888,7 @@ final class KeyMaintenance
                 if ($fp !== false) {
                     fclose($fp);
                 }
-                foreach ($handles as $held) {
-                    flock($held, LOCK_UN);
-                    fclose($held);
-                }
+                self::releaseMaintenanceTargets($handles);
                 throw new \RuntimeException("noneDB: database '{$names[$locator]}' ({$locator}.ndb4) "
                     . ($open ? 'has a transaction that could not be undone or completed (checkIntegrity() says more); nothing was changed'
                         : 'is in use; stop the application processes and run the maintenance again'), \noneDB::MAINTENANCE_BUSY);
@@ -13305,7 +12993,10 @@ final class KeyMaintenance
         $this->maintenanceDepth = 0;
         try {
             foreach (@scandir($this->dbDir) ?: [] as $entry) {
-                $fp = preg_match('/^[0-9a-f]{32}\.ndb4$/', $entry) === 1 && !is_link($this->dbDir . $entry) ? \noneDB\Internal\Recovery\TxnJournal::openLockFile($this->dbDir . $entry . '/LOCK') : false;
+
+
+                $path = $this->dbDir . $entry . '/LOCK';
+                $fp = preg_match('/^[0-9a-f]{32}\.ndb4$/', $entry) === 1 && !is_link($this->dbDir . $entry) && is_file($path) ? @fopen($path, 'rb') : false;
                 if ($fp === false) {
                     continue;
                 }
@@ -13317,7 +13008,7 @@ final class KeyMaintenance
                     continue;
                 }
                 $lock = $this->locks->getLockPath($format['name']);
-                if ($lock !== $this->dbDir . $entry . '/LOCK') {
+                if ($lock !== $path) {
                     continue;
                 }
                 try {
@@ -13335,55 +13026,48 @@ final class KeyMaintenance
 
     private function rotateKey($oldKey, $newKey, $abort)
     {
-        $this->maintenanceDepth++;
-        try {
-            return $this->store->withStoreLock(LOCK_EX, function () use ($oldKey, $newKey, $abort) {
-                $journal = $this->readJournal();
-                if ($journal !== null) {
-                    return $this->resumeRotation($journal, $abort);
-                }
-                $this->settleTransactions();
-                $store = $this->store->loadStoreRecord();
-                $oldCheck = \noneDB\Internal\Storage\StoreRecord::keyCheckOf($oldKey);
-                if ($store === null || !in_array($oldCheck, $store['keys'], true)) {
-                    throw new \RuntimeException("noneDB: the old key is not registered for the store in {$this->dbDir}", \noneDB::KEY_NOT_REGISTERED);
-                }
-
-                $targets = [];
-                foreach (@scandir($this->dbDir) ?: [] as $entry) {
-                    if (preg_match('/^([0-9a-f]{32})\.ndb4$/', $entry, $m) !== 1 || is_link($this->dbDir . $entry)) {
-                        continue;
-                    }
-                    $format = \noneDB\Internal\Storage\StoreRecord::openRecord(@file_get_contents($this->dbDir . $entry . '/FORMAT'), 'database');
-                    if (!is_array($format) || !is_string($format['name'] ?? null) || \noneDB\Internal\Storage\StoreRecord::locatorOf($format['name'], $oldKey) !== $m[1]) {
-                        continue;
-                    }
-                    $to = \noneDB\Internal\Storage\StoreRecord::locatorOf($format['name'], $newKey);
-                    if (file_exists($this->dbDir . $to . '.ndb4')) {
-                        throw new \RuntimeException("noneDB: the new key's directory for database '{$format['name']}' already exists", \noneDB::MAINTENANCE_BUSY);
-                    }
-                    $targets[] = ['name' => $format['name'], 'from' => $m[1], 'to' => $to, 'databaseId' => $format['databaseId'], 'done' => false];
-                }
-                $handles = $this->lockMaintenanceTargets(array_column($targets, 'name', 'from'));
-                $target = $store;
-                $target['keys'] = array_values(array_unique(array_merge(array_diff($store['keys'], [$oldCheck]), [\noneDB\Internal\Storage\StoreRecord::keyCheckOf($newKey)])));
-                sort($target['keys'], SORT_STRING);
-                $target['seq'] = $store['seq'] + 1;
-                $journal = ['op' => 'rotate', 'id' => bin2hex(random_bytes(8)), 'state' => 'STARTED', 'targets' => $targets,
-                    'store' => $target, 'clear' => array_column($targets, 'to')];
-                try {
-                    $this->writeJournal($journal);
-                    foreach ($targets as $t) {
-                        $this->markMaintenance($handles[$t['from']], true, $this->dbDir . $t['from'] . '.ndb4/LOCK');
-                    }
-                } finally {
-                    self::releaseMaintenanceTargets($handles);
-                }
-                return $this->resumeRotation($journal, $abort);
-            }, true);
-        } finally {
-            $this->maintenanceDepth--;
+        $journal = $this->readJournal();
+        if ($journal !== null) {
+            return $this->resumeRotation($journal, $abort);
         }
+        $this->settleTransactions();
+        $store = $this->store->loadStoreRecord();
+        $oldCheck = \noneDB\Internal\Storage\StoreRecord::keyCheckOf($oldKey);
+        if ($store === null || !in_array($oldCheck, $store['keys'], true)) {
+            throw new \RuntimeException("noneDB: the old key is not registered for the store in {$this->dbDir}", \noneDB::KEY_NOT_REGISTERED);
+        }
+
+        $targets = [];
+        foreach (@scandir($this->dbDir) ?: [] as $entry) {
+            if (preg_match('/^([0-9a-f]{32})\.ndb4$/', $entry, $m) !== 1 || is_link($this->dbDir . $entry)) {
+                continue;
+            }
+            $format = \noneDB\Internal\Storage\StoreRecord::openRecord(@file_get_contents($this->dbDir . $entry . '/FORMAT'), 'database');
+            if (!is_array($format) || !is_string($format['name'] ?? null) || \noneDB\Internal\Storage\StoreRecord::locatorOf($format['name'], $oldKey) !== $m[1]) {
+                continue;
+            }
+            $to = \noneDB\Internal\Storage\StoreRecord::locatorOf($format['name'], $newKey);
+            if (file_exists($this->dbDir . $to . '.ndb4')) {
+                throw new \RuntimeException("noneDB: the new key's directory for database '{$format['name']}' already exists", \noneDB::MAINTENANCE_BUSY);
+            }
+            $targets[] = ['name' => $format['name'], 'from' => $m[1], 'to' => $to, 'databaseId' => $format['databaseId'], 'done' => false];
+        }
+        $handles = $this->lockMaintenanceTargets(array_column($targets, 'name', 'from'));
+        $target = $store;
+        $target['keys'] = array_values(array_unique(array_merge(array_diff($store['keys'], [$oldCheck]), [\noneDB\Internal\Storage\StoreRecord::keyCheckOf($newKey)])));
+        sort($target['keys'], SORT_STRING);
+        $target['seq'] = $store['seq'] + 1;
+        $journal = ['op' => 'rotate', 'id' => bin2hex(random_bytes(8)), 'state' => 'STARTED', 'targets' => $targets,
+            'store' => $target, 'clear' => array_column($targets, 'to')];
+        try {
+            $this->writeJournal($journal);
+            foreach ($targets as $t) {
+                $this->markMaintenance($handles[$t['from']], true, $this->dbDir . $t['from'] . '.ndb4/LOCK');
+            }
+        } finally {
+            self::releaseMaintenanceTargets($handles);
+        }
+        return $this->resumeRotation($journal, $abort);
     }
 
 
@@ -13455,110 +13139,96 @@ final class KeyMaintenance
 
     private function addStoreKey($keyCheck)
     {
-        $this->maintenanceDepth++;
-        try {
-            return $this->store->withStoreLock(LOCK_EX, function () use ($keyCheck) {
-                $journal = $this->readJournal();
-                if ($journal !== null) {
-                    if ($journal['op'] !== 'register' || $journal['state'] !== 'COMMITTED') {
-                        throw new \RuntimeException("noneDB: another maintenance ({$journal['op']}) of the store in {$this->dbDir} is unfinished", \noneDB::MAINTENANCE_IN_PROGRESS);
-                    }
-                    return ['storeManifest' => $this->applyCommittedJournal($journal)];
-                }
-                $store = $this->store->loadStoreRecord();
-                if ($store === null || !in_array($this->store->keyCheck(), $store['keys'], true)) {
-                    throw new \RuntimeException("noneDB: the registered key is not registered for the store in {$this->dbDir}", \noneDB::KEY_NOT_REGISTERED);
-                }
-                if (in_array($keyCheck, $store['keys'], true)) {
-                    return ['storeManifest' => $store];
-                }
-                $this->settleTransactions();
-                $target = $store;
-                $target['keys'][] = $keyCheck;
-                sort($target['keys'], SORT_STRING);
-                $target['seq'] = $store['seq'] + 1;
-                $journal = ['op' => 'register', 'id' => bin2hex(random_bytes(8)), 'state' => 'COMMITTED', 'store' => $target, 'clear' => []];
-                $this->writeJournal($journal);
-                return ['storeManifest' => $this->applyCommittedJournal($journal)];
-            }, true);
-        } finally {
-            $this->maintenanceDepth--;
+        $journal = $this->readJournal();
+        if ($journal !== null) {
+            if ($journal['op'] !== 'register' || $journal['state'] !== 'COMMITTED') {
+                throw new \RuntimeException("noneDB: another maintenance ({$journal['op']}) of the store in {$this->dbDir} is unfinished", \noneDB::MAINTENANCE_IN_PROGRESS);
+            }
+            return ['storeManifest' => $this->applyCommittedJournal($journal)];
         }
+        $store = $this->store->loadStoreRecord();
+        if ($store === null || !in_array($this->store->keyCheck(), $store['keys'], true)) {
+            throw new \RuntimeException("noneDB: the registered key is not registered for the store in {$this->dbDir}", \noneDB::KEY_NOT_REGISTERED);
+        }
+        if (in_array($keyCheck, $store['keys'], true)) {
+            return ['storeManifest' => $store];
+        }
+        $this->settleTransactions();
+        $target = $store;
+        $target['keys'][] = $keyCheck;
+        sort($target['keys'], SORT_STRING);
+        $target['seq'] = $store['seq'] + 1;
+        $journal = ['op' => 'register', 'id' => bin2hex(random_bytes(8)), 'state' => 'COMMITTED', 'store' => $target, 'clear' => []];
+        $this->writeJournal($journal);
+        return ['storeManifest' => $this->applyCommittedJournal($journal)];
     }
 
     private function rebuildStoreRecord(array $keys, array $options)
     {
-        $this->maintenanceDepth++;
-        try {
-            return $this->store->withStoreLock(LOCK_EX, function () use ($keys, $options) {
-                $journal = $this->readJournal();
-                if ($journal !== null) {
-                    if ($journal['op'] !== 'repair-store' || $journal['state'] !== 'COMMITTED') {
-                        throw new \RuntimeException("noneDB: another maintenance ({$journal['op']}) of the store in {$this->dbDir} is unfinished", \noneDB::MAINTENANCE_IN_PROGRESS);
-                    }
-                    $store = $this->applyCommittedJournal($journal);
-                    return ['mode' => $journal['mode'], 'complete' => $journal['mode'] === 'manifest', 'storeManifest' => $store];
-                }
-                [, $copy1] = $this->store->readStoreCopy('STORE');
-                [, $copy2] = $this->store->readStoreCopy('STORE.2');
-                if ($copy1 !== null || $copy2 !== null) {
-                    throw new \RuntimeException("noneDB: a valid store record exists in {$this->dbDir}; it is repaired automatically, repairStore() is only for two invalid copies", \noneDB::FORMAT_DAMAGED);
-                }
-
-                $unattributed = [];
-                foreach (@scandir($this->dbDir) ?: [] as $entry) {
-                    if (preg_match('/^([0-9a-f]{32})\.ndb4$/', $entry, $m) !== 1 || is_link($this->dbDir . $entry)) {
-                        continue;
-                    }
-                    $format = \noneDB\Internal\Storage\StoreRecord::openRecord(@file_get_contents($this->dbDir . $entry . '/FORMAT'), 'database');
-                    $owned = false;
-                    foreach ($keys as $key) {
-                        if (is_array($format) && is_string($format['name'] ?? null) && \noneDB\Internal\Storage\StoreRecord::locatorOf($format['name'], $key) === $m[1]) {
-                            $owned = true;
-                            break;
-                        }
-                    }
-                    if (!$owned) {
-                        $unattributed[] = $entry;
-                    }
-                }
-                if (!empty($unattributed)) {
-                    throw new \RuntimeException("noneDB: these databases belong to none of the given keys: " . implode(', ', $unattributed) . "; give every key of the store", \noneDB::FORMAT_DAMAGED);
-                }
-                $keyChecks = array_map([\noneDB\Internal\Storage\StoreRecord::class, 'keyCheckOf'], $keys);
-                if (isset($options['manifest'])) {
-
-
-                    $source = $options['manifest'];
-                    $raw = is_array($source) ? json_encode($source, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION) . "\n"
-                        : (is_string($source) ? @file_get_contents($source) : false);
-                    $manifest = \noneDB\Internal\Storage\StoreRecord::openRecord($raw, 'store');
-                    if ($manifest === null || ($manifest['storageFormat'] ?? null) !== \noneDB::STORAGE_FORMAT || !is_array($manifest['keys'] ?? null)
-                        || !is_int($manifest['seq'] ?? null) || !is_string($manifest['storeId'] ?? null)) {
-                        throw new \RuntimeException('noneDB: the store manifest' . (is_string($source) ? " {$source}" : '') . ' is not a valid store record', \noneDB::FORMAT_DAMAGED);
-                    }
-                    $mode = 'manifest';
-                    $store = $manifest;
-                    $store['keys'] = array_values(array_unique(array_merge($manifest['keys'], $keyChecks)));
-                    $store['seq'] = (int)$manifest['seq'] + 1;
-                } elseif (!empty($options['confirmManualRebuild'])) {
-                    $mode = 'manual';
-                    $store = ['magic' => 'NONEDB4', 'kind' => 'store', 'storageFormat' => \noneDB::STORAGE_FORMAT, 'storeId' => \noneDB\Internal\Storage\StoreRecord::uuid4(),
-                        'seq' => 1, 'keys' => array_values(array_unique($keyChecks))];
-                } else {
-                    throw new \RuntimeException("noneDB: without a verified store manifest the record can only be rebuilt by hand: pass ['confirmManualRebuild' => true] (keys without databases that were registered are not restored)", \noneDB::FORMAT_DAMAGED);
-                }
-                sort($store['keys'], SORT_STRING);
-                unset($store['checksum']);
-                $journal = ['op' => 'repair-store', 'id' => bin2hex(random_bytes(8)), 'state' => 'COMMITTED', 'mode' => $mode, 'store' => $store, 'clear' => []];
-                $this->writeJournal($journal);
-                $store = $this->applyCommittedJournal($journal);
-                $this->store->logStoreEvent(['action' => $mode === 'manual' ? 'manual-store-rebuild' : 'store-restored-from-manifest', 'keys' => count($store['keys'])]);
-                return ['mode' => $mode, 'complete' => $mode === 'manifest', 'storeManifest' => $store];
-            }, true);
-        } finally {
-            $this->maintenanceDepth--;
+        $journal = $this->readJournal();
+        if ($journal !== null) {
+            if ($journal['op'] !== 'repair-store' || $journal['state'] !== 'COMMITTED') {
+                throw new \RuntimeException("noneDB: another maintenance ({$journal['op']}) of the store in {$this->dbDir} is unfinished", \noneDB::MAINTENANCE_IN_PROGRESS);
+            }
+            $store = $this->applyCommittedJournal($journal);
+            return ['mode' => $journal['mode'], 'complete' => $journal['mode'] === 'manifest', 'storeManifest' => $store];
         }
+        [, $copy1] = $this->store->readStoreCopy('STORE');
+        [, $copy2] = $this->store->readStoreCopy('STORE.2');
+        if ($copy1 !== null || $copy2 !== null) {
+            throw new \RuntimeException("noneDB: a valid store record exists in {$this->dbDir}; it is repaired automatically, repairStore() is only for two invalid copies", \noneDB::FORMAT_DAMAGED);
+        }
+
+        $unattributed = [];
+        foreach (@scandir($this->dbDir) ?: [] as $entry) {
+            if (preg_match('/^([0-9a-f]{32})\.ndb4$/', $entry, $m) !== 1 || is_link($this->dbDir . $entry)) {
+                continue;
+            }
+            $format = \noneDB\Internal\Storage\StoreRecord::openRecord(@file_get_contents($this->dbDir . $entry . '/FORMAT'), 'database');
+            $owned = false;
+            foreach ($keys as $key) {
+                if (is_array($format) && is_string($format['name'] ?? null) && \noneDB\Internal\Storage\StoreRecord::locatorOf($format['name'], $key) === $m[1]) {
+                    $owned = true;
+                    break;
+                }
+            }
+            if (!$owned) {
+                $unattributed[] = $entry;
+            }
+        }
+        if (!empty($unattributed)) {
+            throw new \RuntimeException("noneDB: these databases belong to none of the given keys: " . implode(', ', $unattributed) . "; give every key of the store", \noneDB::FORMAT_DAMAGED);
+        }
+        $keyChecks = array_map([\noneDB\Internal\Storage\StoreRecord::class, 'keyCheckOf'], $keys);
+        if (isset($options['manifest'])) {
+
+
+            $source = $options['manifest'];
+            $raw = is_array($source) ? json_encode($source, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION) . "\n"
+                : (is_string($source) ? @file_get_contents($source) : false);
+            $manifest = \noneDB\Internal\Storage\StoreRecord::openRecord($raw, 'store');
+            if ($manifest === null || ($manifest['storageFormat'] ?? null) !== \noneDB::STORAGE_FORMAT || !is_array($manifest['keys'] ?? null)
+                || !is_int($manifest['seq'] ?? null) || !is_string($manifest['storeId'] ?? null)) {
+                throw new \RuntimeException('noneDB: the store manifest' . (is_string($source) ? " {$source}" : '') . ' is not a valid store record', \noneDB::FORMAT_DAMAGED);
+            }
+            $mode = 'manifest';
+            $store = $manifest;
+            $store['keys'] = array_values(array_unique(array_merge($manifest['keys'], $keyChecks)));
+            $store['seq'] = (int)$manifest['seq'] + 1;
+        } elseif (!empty($options['confirmManualRebuild'])) {
+            $mode = 'manual';
+            $store = ['magic' => 'NONEDB4', 'kind' => 'store', 'storageFormat' => \noneDB::STORAGE_FORMAT, 'storeId' => \noneDB\Internal\Storage\StoreRecord::uuid4(),
+                'seq' => 1, 'keys' => array_values(array_unique($keyChecks))];
+        } else {
+            throw new \RuntimeException("noneDB: without a verified store manifest the record can only be rebuilt by hand: pass ['confirmManualRebuild' => true] (keys without databases that were registered are not restored)", \noneDB::FORMAT_DAMAGED);
+        }
+        sort($store['keys'], SORT_STRING);
+        unset($store['checksum']);
+        $journal = ['op' => 'repair-store', 'id' => bin2hex(random_bytes(8)), 'state' => 'COMMITTED', 'mode' => $mode, 'store' => $store, 'clear' => []];
+        $this->writeJournal($journal);
+        $store = $this->applyCommittedJournal($journal);
+        $this->store->logStoreEvent(['action' => $mode === 'manual' ? 'manual-store-rebuild' : 'store-restored-from-manifest', 'keys' => count($store['keys'])]);
+        return ['mode' => $mode, 'complete' => $mode === 'manifest', 'storeManifest' => $store];
     }
 }
 }
@@ -13667,14 +13337,8 @@ final class Maintenance
     {
         $dbname = $this->layout->normalizeDbName($dbname);
         return $this->locks->withLock($dbname, true, function () use ($dbname) {
-            return $this->flushUnlocked($dbname);
+            return ['success' => true, 'flushed' => $this->buffer->flushPendingBuffers($dbname), 'error' => null];
         }, 'flush');
-    }
-
-    private function flushUnlocked($dbname)
-    {
-        $flushed = $this->buffer->flushPendingBuffers($dbname);
-        return ['success' => true, 'flushed' => $flushed, 'error' => null];
     }
 
 
@@ -13697,8 +13361,7 @@ final class Maintenance
         }
         $total = 0;
         foreach (array_keys($names) as $dbname) {
-            $result = $this->flush((string)$dbname);
-            $total += $result['flushed'];
+            $total += $this->flush((string)$dbname)['flushed'];
         }
         return ['databases' => count($names), 'flushed' => $total];
     }
@@ -13711,32 +13374,22 @@ final class Maintenance
     public function getBufferInfo($dbname)
     {
         $dbname = $this->layout->normalizeDbName($dbname);
-        $fn = function () use ($dbname) {
-            return $this->getBufferInfoUnlocked($dbname);
-        };
-        return $this->locks->withLock($dbname, false, $fn);
-    }
-
-    private function getBufferInfoUnlocked($dbname)
-    {
-        $info = [
-            'enabled' => $this->bufferEnabled,
-            'sizeLimit' => $this->bufferSizeLimit,
-            'countLimit' => $this->bufferCountLimit,
-            'flushInterval' => $this->bufferFlushInterval,
-            'buffers' => []
-        ];
-        $describe = function ($path) {
+        return $this->locks->withLock($dbname, false, function () use ($dbname) {
+            $path = $this->buffer->getBufferPath($dbname);
             clearstatcache(true, $path);
             $exists = file_exists($path) && filesize($path) > 0;
             return [
-                'exists' => $exists,
-                'size' => $exists ? (int)filesize($path) : 0,
-                'records' => $exists ? $this->buffer->getBufferRecordCount($path) : 0
+                'enabled' => $this->bufferEnabled,
+                'sizeLimit' => $this->bufferSizeLimit,
+                'countLimit' => $this->bufferCountLimit,
+                'flushInterval' => $this->bufferFlushInterval,
+                'buffers' => ['main' => [
+                    'exists' => $exists,
+                    'size' => $exists ? (int)filesize($path) : 0,
+                    'records' => $exists ? $this->buffer->getBufferRecordCount($path) : 0
+                ]]
             ];
-        };
-        $info['buffers']['main'] = $describe($this->buffer->getBufferPath($dbname));
-        return $info;
+        });
     }
 
 
@@ -13795,53 +13448,43 @@ final class Maintenance
         $dbname = $this->layout->normalizeDbName($dbname);
         return $this->locks->withLock($dbname, true, function () use ($dbname) {
             $this->scope->refuseInUncommittedWrite($dbname, 'compact');
-            return $this->compactUnlocked($dbname);
-        }, 'compact');
-    }
+            $this->buffer->flushPendingBuffers($dbname);
+            if (!$this->segments->dbExists($dbname)) {
+                return ['success' => false, 'freedSlots' => 0, 'status' => 'database_not_found'];
+            }
 
-    private function compactUnlocked($dbname)
-    {
-        $result = array("success" => false, "freedSlots" => 0);
-        $this->buffer->flushPendingBuffers($dbname);
-        if (!$this->segments->dbExists($dbname)) {
-            $result['status'] = 'database_not_found';
+            $sharded = $this->segments->isSharded($dbname);
+            $freed = 0;
+            if ($sharded) {
+                $meta = $this->shardMeta->getCachedMeta($dbname, true);
+                $freed = (int)($meta['deletedCount'] ?? 0);
+            }
+            $total = 0;
+            foreach ($this->segments->listSegments($dbname) as $segment) {
+                $compacted = $this->compaction->compactJsonl($dbname, $segment);
+                if (!$sharded) {
+                    $freed += $compacted['freed'];
+                }
+                $total += $compacted['compacted'];
+                $this->cache->evictBetweenSegments();
+            }
+            if ($sharded) {
+                $this->removeEmptyShards($dbname);
+                $meta = $this->shardMeta->getCachedMeta($dbname, true);
+                foreach ($meta['shards'] as $i => $shard) {
+                    $meta['shards'][$i]['deleted'] = 0;
+                }
+                $meta['deletedCount'] = 0;
+                $meta['totalRecords'] = $total;
+                $this->shardMeta->writeMeta($dbname, $meta);
+            }
+
+            $result = ['success' => true, 'freedSlots' => $freed, 'totalRecords' => $total, 'sharded' => $sharded];
+            if ($sharded) {
+                $result['newShardCount'] = count($this->segments->listSegments($dbname));
+            }
             return $result;
-        }
-
-        $sharded = $this->segments->isSharded($dbname);
-        $freed = 0;
-        if ($sharded) {
-            $meta = $this->shardMeta->getCachedMeta($dbname, true);
-            $freed = (int)($meta['deletedCount'] ?? 0);
-        }
-        $total = 0;
-        foreach ($this->segments->listSegments($dbname) as $segment) {
-            $compacted = $this->compaction->compactJsonl($dbname, $segment);
-            if (!$sharded) {
-                $freed += $compacted['freed'];
-            }
-            $total += $compacted['compacted'];
-            $this->cache->evictBetweenSegments();
-        }
-        if ($sharded) {
-            $this->removeEmptyShards($dbname);
-            $meta = $this->shardMeta->getCachedMeta($dbname, true);
-            foreach ($meta['shards'] as $i => $shard) {
-                $meta['shards'][$i]['deleted'] = 0;
-            }
-            $meta['deletedCount'] = 0;
-            $meta['totalRecords'] = $total;
-            $this->shardMeta->writeMeta($dbname, $meta);
-        }
-
-        $result['success'] = true;
-        $result['freedSlots'] = $freed;
-        $result['totalRecords'] = $total;
-        $result['sharded'] = $sharded;
-        if ($sharded) {
-            $result['newShardCount'] = count($this->segments->listSegments($dbname));
-        }
-        return $result;
+        }, 'compact');
     }
 
 
@@ -13865,7 +13508,7 @@ final class Maintenance
             $done = true;
             $shardId = (int)$shard['id'];
             $index = $this->checkpoints->readJsonlIndex($dbname, $shardId);
-            if ($shardId !== $lastShard && ($index === null || \noneDB\Internal\Storage\KeyIndex::count($index) === 0)) {
+            if ($shardId !== $lastShard && ($index === null || $index['live'] === 0)) {
                 $removed[] = $shardId;
             } else {
                 $kept[] = $shard;
@@ -13881,7 +13524,7 @@ final class Maintenance
         $manifest = $this->fieldIndex->getIndexManifest($dbname);
         $this->locks->bumpEpoch($dbname);
         foreach ($removed as $shardId) {
-            $dataPath = $this->segments->getShardPath($dbname, $shardId);
+            $dataPath = $this->segments->segDataPath($dbname, $shardId);
             foreach ($manifest['fields'] as $field) {
                 $this->fieldIndex->deleteFieldIndexFile($dbname, $field, $shardId);
             }
@@ -13912,28 +13555,23 @@ final class Maintenance
         $dbname = $this->layout->normalizeDbName($dbname);
         return $this->locks->withLock($dbname, true, function () use ($dbname) {
             $this->scope->refuseInUncommittedWrite($dbname, 'convertToSharded');
-            return $this->convertToShardedUnlocked($dbname);
+            if ($this->segments->isSharded($dbname)) {
+                return array("success" => true, "status" => "already_sharded");
+            }
+            $this->buffer->flushPendingBuffers($dbname);
+            if ($this->segments->isSharded($dbname)) {
+                return array("success" => true, "status" => "converted");
+            }
+            $dataPath = $this->segments->segDataPath($dbname, null);
+            clearstatcache(true, $dataPath);
+            if (!file_exists($dataPath)) {
+                return array("success" => false, "status" => "database_not_found");
+            }
+            if ($this->layoutSwitch->convertToSharded($dbname)) {
+                return array("success" => true, "status" => "converted");
+            }
+            return array("success" => false, "status" => "conversion_failed");
         }, 'convertToSharded');
-    }
-
-    private function convertToShardedUnlocked($dbname)
-    {
-        if ($this->segments->isSharded($dbname)) {
-            return array("success" => true, "status" => "already_sharded");
-        }
-        $this->buffer->flushPendingBuffers($dbname);
-        if ($this->segments->isSharded($dbname)) {
-            return array("success" => true, "status" => "converted");
-        }
-        $dataPath = $this->segments->getDataPath($dbname);
-        clearstatcache(true, $dataPath);
-        if (!file_exists($dataPath)) {
-            return array("success" => false, "status" => "database_not_found");
-        }
-        if ($this->layoutSwitch->convertToSharded($dbname)) {
-            return array("success" => true, "status" => "converted");
-        }
-        return array("success" => false, "status" => "conversion_failed");
     }
 
 
@@ -14069,8 +13707,6 @@ final class Aggregation
 
     private $k;
 
-    private $rt;
-
     private $layout;
     private $locks;
     private $planner;
@@ -14078,7 +13714,6 @@ final class Aggregation
     public function __construct(\noneDB\Internal\Core\Kernel $k)
     {
         $this->k = $k;
-        $this->rt = $k->rt;
         unset($this->layout, $this->locks, $this->planner);
     }
 
@@ -14107,7 +13742,6 @@ final class Aggregation
         $this->locks = null;
         $this->planner = null;
         $this->k = null;
-        $this->rt = null;
     }
 
 
@@ -14123,29 +13757,25 @@ final class Aggregation
 
     public function sum($dbname, $field, $filter = 0)
     {
-        $dbname = $this->layout->normalizeDbName($dbname);
-        return $this->locks->withReadLock($dbname, function () use ($dbname, $field, $filter) {
-            return $this->sumUnlocked($dbname, $field, $filter);
-        });
-    }
-
-    private function sumUnlocked($dbname, $field, $filter = 0)
-    {
         return $this->total($dbname, $field, $filter)->sum();
     }
 
 
 
 
+
     private function total($dbname, $field, $filter)
     {
-        $total = new Accumulator();
-        $this->planner->eachMatch($dbname, $filter, function (array $records) use ($field, $total) {
-            foreach ($records as $record) {
-                $total->add(Values::fieldValue($record, $field));
-            }
-        }, true);
-        return $total;
+        $dbname = $this->layout->normalizeDbName($dbname);
+        return $this->locks->withReadLock($dbname, function () use ($dbname, $field, $filter) {
+            $total = new Accumulator();
+            $this->planner->eachMatch($dbname, $filter, function (array $records) use ($field, $total) {
+                foreach ($records as $record) {
+                    $total->add(Values::fieldValue($record, $field));
+                }
+            }, true);
+            return $total;
+        });
     }
 
 
@@ -14156,14 +13786,6 @@ final class Aggregation
 
 
     public function avg($dbname, $field, $filter = 0)
-    {
-        $dbname = $this->layout->normalizeDbName($dbname);
-        return $this->locks->withReadLock($dbname, function () use ($dbname, $field, $filter) {
-            return $this->avgUnlocked($dbname, $field, $filter);
-        });
-    }
-
-    private function avgUnlocked($dbname, $field, $filter = 0)
     {
         return $this->total($dbname, $field, $filter)->avg();
     }
@@ -14177,25 +13799,7 @@ final class Aggregation
 
     public function min($dbname, $field, $filter = 0)
     {
-        $dbname = $this->layout->normalizeDbName($dbname);
-        return $this->locks->withReadLock($dbname, function () use ($dbname, $field, $filter) {
-            return $this->minUnlocked($dbname, $field, $filter);
-        });
-    }
-
-    private function minUnlocked($dbname, $field, $filter = 0)
-    {
-
-        $min = null;
-        $this->planner->eachMatch($dbname, $filter, function (array $records) use ($field, &$min) {
-            foreach ($records as $record) {
-                $value = Values::fieldValue($record, $field);
-                if ($value !== null && ($min === null || Values::compareSortValues($value, $min) < 0)) {
-                    $min = $value;
-                }
-            }
-        }, true);
-        return $min;
+        return $this->extreme($dbname, $field, $filter, -1);
     }
 
 
@@ -14207,24 +13811,30 @@ final class Aggregation
 
     public function max($dbname, $field, $filter = 0)
     {
-        $dbname = $this->layout->normalizeDbName($dbname);
-        return $this->locks->withReadLock($dbname, function () use ($dbname, $field, $filter) {
-            return $this->maxUnlocked($dbname, $field, $filter);
-        });
+        return $this->extreme($dbname, $field, $filter, 1);
     }
 
-    private function maxUnlocked($dbname, $field, $filter = 0)
+
+
+
+
+    private function extreme($dbname, $field, $filter, int $sign)
     {
-        $max = null;
-        $this->planner->eachMatch($dbname, $filter, function (array $records) use ($field, &$max) {
-            foreach ($records as $record) {
-                $value = Values::fieldValue($record, $field);
-                if ($value !== null && ($max === null || Values::compareSortValues($value, $max) > 0)) {
-                    $max = $value;
+        $dbname = $this->layout->normalizeDbName($dbname);
+        return $this->locks->withReadLock($dbname, function () use ($dbname, $field, $filter, $sign) {
+
+            $best = null;
+            $this->planner->eachMatch($dbname, $filter, function (array $records) use ($field, $sign, &$best) {
+                foreach ($records as $record) {
+                    $value = Values::fieldValue($record, $field);
+
+                    if ($value !== null && ($best === null || Values::compareSortValues($value, $best) === $sign)) {
+                        $best = $value;
+                    }
                 }
-            }
-        }, true);
-        return $max;
+            }, true);
+            return $best;
+        });
     }
 }
 }
@@ -14243,8 +13853,6 @@ final class FindFilter
 
     private $k;
 
-    private $rt;
-
     private $cache;
     private $checkpoints;
     private $fieldIndex;
@@ -14256,7 +13864,6 @@ final class FindFilter
     public function __construct(\noneDB\Internal\Core\Kernel $k)
     {
         $this->k = $k;
-        $this->rt = $k->rt;
         unset($this->cache, $this->checkpoints, $this->fieldIndex, $this->globalFieldIndex, $this->planner, $this->records, $this->segments);
     }
 
@@ -14289,7 +13896,6 @@ final class FindFilter
         $this->records = null;
         $this->segments = null;
         $this->k = null;
-        $this->rt = null;
     }
 
 
@@ -14972,10 +14578,8 @@ final class Matcher
                     $fieldValue = (int)$fieldValue;
                 }
                 return is_int($fieldValue) && ($operand[0] === -1 ? 0 : $fieldValue % $operand[0]) === $operand[1];
-            case '$not':
-                return !self::matchesSpec($record, $field, $operand);
             default:
-                throw new \InvalidArgumentException("noneDB: unknown operator '{$operator}' (supported: " . implode(', ', self::OPERATORS) . ')');
+                return !self::matchesSpec($record, $field, $operand);
         }
     }
 
@@ -15386,7 +14990,7 @@ final class Planner
 
     public function scanRecords($dbname, array $plan, callable $visit, $whole = false)
     {
-        $stats = ['segments' => 0, 'skipped' => 0, 'indexed' => 0, 'scanned' => 0, 'recordsRead' => 0, 'plan' => []];
+        $stats = ['segments' => 0, 'skipped' => 0, 'recordsRead' => 0];
         $shards = $this->planShards($dbname, $plan);
         if ($shards === []) {
             return $stats;
@@ -15405,25 +15009,17 @@ final class Planner
             $stats['segments']++;
             if ($shards !== null && !isset($shards[$segment])) {
                 $stats['skipped']++;
-                if (count($stats['plan']) < 50) {
-                    $stats['plan'][] = ['segment' => $segment, 'access' => 'skip', 'candidates' => 0];
-                }
                 continue;
             }
             $keys = $this->planCandidates($dbname, $segment, $plan);
             $access = $keys === null ? 'scan' : 'index';
             if ($keys === null) {
-                $stats['scanned']++;
                 $index = $this->checkpoints->readJsonlIndex($dbname, $segment);
-                $count = $index === null ? 0 : \noneDB\Internal\Storage\KeyIndex::count($index);
+                $count = $index === null ? 0 : $index['live'];
 
                 $keys = $whole || $count === 0 ? null : \noneDB\Internal\Storage\KeyIndex::keys($index);
             } else {
-                $stats['indexed']++;
                 $count = count($keys);
-            }
-            if (count($stats['plan']) < 50) {
-                $stats['plan'][] = ['segment' => $segment, 'access' => $access, 'candidates' => $count];
             }
             if ($count === 0) {
                 continue;
@@ -15496,7 +15092,7 @@ final class Planner
                     if ($keys === null) {
                         $out['segments']['scanned']++;
                         $index = $this->checkpoints->readJsonlIndex($dbname, $segment);
-                        $entry = ['segment' => $segment, 'access' => 'scan', 'candidates' => $index === null ? 0 : \noneDB\Internal\Storage\KeyIndex::count($index)];
+                        $entry = ['segment' => $segment, 'access' => 'scan', 'candidates' => $index === null ? 0 : $index['live']];
                     } else {
                         $out['segments']['indexed']++;
                         $entry = ['segment' => $segment, 'access' => 'index', 'candidates' => count($keys)];
@@ -15581,8 +15177,6 @@ final class QueryMethods
 
     private $k;
 
-    private $rt;
-
     private $checkpoints;
     private $findFilter;
     private $layout;
@@ -15594,7 +15188,6 @@ final class QueryMethods
     public function __construct(\noneDB\Internal\Core\Kernel $k)
     {
         $this->k = $k;
-        $this->rt = $k->rt;
         unset($this->checkpoints, $this->findFilter, $this->layout, $this->locks, $this->planner, $this->segments, $this->shardMeta);
     }
 
@@ -15627,7 +15220,6 @@ final class QueryMethods
         $this->segments = null;
         $this->shardMeta = null;
         $this->k = null;
-        $this->rt = null;
     }
 
 
@@ -15644,18 +15236,13 @@ final class QueryMethods
     {
         $dbname = $this->layout->normalizeDbName($dbname);
         return $this->locks->withReadLock($dbname, function () use ($dbname, $field) {
-            return $this->distinctUnlocked($dbname, $field);
+            $seen = [];
+            $values = [];
+            $found = $this->planner->eachMatch($dbname, [], function (array $records) use ($field, &$seen, &$values) {
+                \noneDB\Internal\Query\Values::collectUnique($records, $field, $seen, $values);
+            }, true);
+            return $found ? $values : false;
         });
-    }
-
-    private function distinctUnlocked($dbname, $field)
-    {
-        $seen = [];
-        $values = [];
-        $found = $this->planner->eachMatch($dbname, [], function (array $records) use ($field, &$seen, &$values) {
-            \noneDB\Internal\Query\Values::collectUnique($records, $field, $seen, $values);
-        }, true);
-        return $found ? $values : false;
     }
 
 
@@ -15698,25 +15285,20 @@ final class QueryMethods
     {
         $dbname = $this->layout->normalizeDbName($dbname);
         return $this->locks->withReadLock($dbname, function () use ($dbname, $filter) {
-            return $this->countUnlocked($dbname, $filter);
+            $filters = $this->findFilter->normalizeFilter($filter);
+            if ($filters === null) {
+                return 0;
+            }
+
+            if (empty($filters)) {
+                return $this->countFast($dbname);
+            }
+            $count = 0;
+            $this->planner->eachMatch($dbname, $filters, function (array $records) use (&$count) {
+                $count += count($records);
+            }, true);
+            return $count;
         });
-    }
-
-    private function countUnlocked($dbname, $filter = 0)
-    {
-        $filters = $this->findFilter->normalizeFilter($filter);
-        if ($filters === null) {
-            return 0;
-        }
-
-        if (empty($filters)) {
-            return $this->countFast($dbname);
-        }
-        $count = 0;
-        $this->planner->eachMatch($dbname, $filters, function (array $records) use (&$count) {
-            $count += count($records);
-        }, true);
-        return $count;
     }
 
 
@@ -15734,7 +15316,7 @@ final class QueryMethods
             return $meta !== null ? (int)($meta['totalRecords'] ?? 0) : 0;
         }
         $index = $this->checkpoints->readJsonlIndex($dbname, null);
-        return $index !== null ? \noneDB\Internal\Storage\KeyIndex::count($index) : 0;
+        return $index !== null ? $index['live'] : 0;
     }
 
 
@@ -15748,27 +15330,22 @@ final class QueryMethods
     {
         $dbname = $this->layout->normalizeDbName($dbname);
         return $this->locks->withReadLock($dbname, function () use ($dbname, $field, $pattern) {
-            return $this->likeUnlocked($dbname, $field, $pattern);
-        });
-    }
-
-    private function likeUnlocked($dbname, $field, $pattern)
-    {
-        if (!is_scalar($pattern)) {
-            return false;
-        }
-        $result = [];
-        $like = \noneDB\Internal\Query\Values::compileLike((string)$pattern);
-        $found = $this->planner->eachMatch($dbname, [], function (array $records) use ($field, $like, &$result) {
-            foreach ($records as $record) {
-                $value = Values::fieldValue($record, $field);
-
-                if (is_scalar($value) && !is_bool($value) && \noneDB\Internal\Query\Values::likeMatch($like, (string)$value)) {
-                    $result[] = $record;
-                }
+            if (!is_scalar($pattern)) {
+                return false;
             }
-        }, true);
-        return $found ? $result : false;
+            $result = [];
+            $like = \noneDB\Internal\Query\Values::compileLike((string)$pattern);
+            $found = $this->planner->eachMatch($dbname, [], function (array $records) use ($field, $like, &$result) {
+                foreach ($records as $record) {
+                    $value = Values::fieldValue($record, $field);
+
+                    if (is_scalar($value) && !is_bool($value) && \noneDB\Internal\Query\Values::likeMatch($like, (string)$value)) {
+                        $result[] = $record;
+                    }
+                }
+            }, true);
+            return $found ? $result : false;
+        });
     }
 }
 }
@@ -15788,8 +15365,6 @@ final class SpatialQueries
 
     private $k;
 
-    private $rt;
-
     private $indexedCandidates;
     private $spatialIndexEnabled;
     private $cache;
@@ -15806,7 +15381,6 @@ final class SpatialQueries
     public function __construct(\noneDB\Internal\Core\Kernel $k)
     {
         $this->k = $k;
-        $this->rt = $k->rt;
         unset($this->cache, $this->fieldIndex, $this->geoJson, $this->geometry, $this->layout, $this->locks, $this->queryMethods, $this->records, $this->rtree, $this->segments);
     }
 
@@ -15845,7 +15419,6 @@ final class SpatialQueries
         $this->rtree = null;
         $this->segments = null;
         $this->k = null;
-        $this->rt = null;
     }
 
 
@@ -15878,7 +15451,7 @@ final class SpatialQueries
                 $keys = null;
 
 
-                if ($indexed && $global !== null && $this->rtree->globalSpatialSkips($dbname, $field, $segment, $global, $boxes)) {
+                if ($global !== null && $this->rtree->globalSpatialSkips($dbname, $field, $segment, $global, $boxes)) {
                     continue;
                 }
                 if ($indexed) {
@@ -16174,45 +15747,40 @@ final class SpatialQueries
     {
         $dbname = $this->layout->normalizeDbName($dbname);
         return $this->locks->withReadLock($dbname, function () use ($dbname, $field, $minLon, $minLat, $maxLon, $maxLat) {
-            return $this->withinBBoxUnlocked($dbname, $field, $minLon, $minLat, $maxLon, $maxLat);
-        });
-    }
-
-    private function withinBBoxUnlocked(string $dbname, string $field, float $minLon, float $minLat, float $maxLon, float $maxLat): array
-    {
-        if (is_nan($minLon) || is_nan($minLat) || is_nan($maxLon) || is_nan($maxLat)) {
-            return [];
-        }
-
-        $minLon = max(-180.0, min(180.0, $minLon));
-        $maxLon = max(-180.0, min(180.0, $maxLon));
-        $minLat = max(-90.0, min(90.0, $minLat));
-        $maxLat = max(-90.0, min(90.0, $maxLat));
-        if ($minLat > $maxLat) {
-            [$minLat, $maxLat] = [$maxLat, $minLat];
-        }
-        $boxes = $minLon <= $maxLon
-            ? [[$minLon, $minLat, $maxLon, $maxLat]]
-            : [[$minLon, $minLat, 180.0, $maxLat], [-180.0, $minLat, $maxLon, $maxLat]];
-
-        $results = [];
-        foreach ($this->spatialCandidates($dbname, $field, $boxes) as $record) {
-            $geometry = $record[$field] ?? null;
-            if (!isset($this->indexedCandidates[$record['key']]) && (!is_array($geometry) || !$this->geoJson->validateGeoJSON($geometry)['valid'])) {
-                continue;
+            if (is_nan($minLon) || is_nan($minLat) || is_nan($maxLon) || is_nan($maxLat)) {
+                return [];
             }
-            $recordMBR = $this->geometry->calculateMBR($geometry);
-            if ($recordMBR === null) {
-                continue;
+
+            $minLon = max(-180.0, min(180.0, $minLon));
+            $maxLon = max(-180.0, min(180.0, $maxLon));
+            $minLat = max(-90.0, min(90.0, $minLat));
+            $maxLat = max(-90.0, min(90.0, $maxLat));
+            if ($minLat > $maxLat) {
+                [$minLat, $maxLat] = [$maxLat, $minLat];
             }
-            foreach ($boxes as $box) {
-                if ($this->geometry->mbrOverlaps($recordMBR, $box)) {
-                    $results[] = $record;
-                    break;
+            $boxes = $minLon <= $maxLon
+                ? [[$minLon, $minLat, $maxLon, $maxLat]]
+                : [[$minLon, $minLat, 180.0, $maxLat], [-180.0, $minLat, $maxLon, $maxLat]];
+
+            $results = [];
+            foreach ($this->spatialCandidates($dbname, $field, $boxes) as $record) {
+                $geometry = $record[$field] ?? null;
+                if (!isset($this->indexedCandidates[$record['key']]) && (!is_array($geometry) || !$this->geoJson->validateGeoJSON($geometry)['valid'])) {
+                    continue;
+                }
+                $recordMBR = $this->geometry->calculateMBR($geometry);
+                if ($recordMBR === null) {
+                    continue;
+                }
+                foreach ($boxes as $box) {
+                    if ($this->geometry->mbrOverlaps($recordMBR, $box)) {
+                        $results[] = $record;
+                        break;
+                    }
                 }
             }
-        }
-        return $results;
+            return $results;
+        });
     }
 
 
@@ -16228,7 +15796,7 @@ final class SpatialQueries
     public function nearest(string $dbname, string $field, float $lon, float $lat, int $k, array $options = []): array
     {
         \noneDB\Internal\Config\Configuration::checkNames($options, ['maxDistance', 'includeDistance'], 'option', ' of nearest()');
-        if (array_key_exists('maxDistance', $options) && $options['maxDistance'] !== null && !is_int($options['maxDistance']) && !is_float($options['maxDistance'])) {
+        if (isset($options['maxDistance']) && !is_int($options['maxDistance']) && !is_float($options['maxDistance'])) {
             throw new \InvalidArgumentException("noneDB: 'maxDistance' must be a number of meters or null");
         }
         if (array_key_exists('includeDistance', $options)) {
@@ -16236,7 +15804,69 @@ final class SpatialQueries
         }
         $dbname = $this->layout->normalizeDbName($dbname);
         return $this->locks->withReadLock($dbname, function () use ($dbname, $field, $lon, $lat, $k, $options) {
-            return $this->nearestUnlocked($dbname, $field, $lon, $lat, $k, $options);
+            $maxDistance = isset($options['maxDistance']) ? (float)$options['maxDistance'] : null;
+            $includeDistance = $options['includeDistance'] ?? true;
+
+            if ($k <= 0 || !is_finite($lon) || !is_finite($lat) || ($maxDistance !== null && is_nan($maxDistance)) || !$this->segments->dbExists($dbname)) {
+                return [];
+            }
+
+            $indexed = $this->spatialIndexEnabled && in_array($field, $this->fieldIndex->getIndexManifest($dbname)['spatial'], true);
+
+            $limit = min($maxDistance ?? self::EARTH_HALF_CIRCUMFERENCE, self::EARTH_HALF_CIRCUMFERENCE);
+            $results = [];
+
+            if ($indexed && $k < $this->queryMethods->countFast($dbname)) {
+
+
+
+                $radius = 1000.0;
+                while (true) {
+                    $radius = min($radius, $limit);
+                    $found = $this->withinDistanceUnlocked($dbname, $field, $lon, $lat, $radius, ['includeDistance' => true]);
+                    if ($radius >= $limit || (count($found) >= $k && $found[$k - 1]['_distance'] < round($radius, 2))) {
+                        $results = $found;
+                        break;
+                    }
+                    $radius *= 4;
+                }
+            } else {
+
+                $order = function ($a, $b) {
+                    return $a['_distance'] <=> $b['_distance'] ?: $a['key'] <=> $b['key'];
+                };
+                $prune = max(4 * $k, 1024);
+                foreach ($this->segments->listSegments($dbname) as $segment) {
+                    foreach ($this->records->eachSegmentBatch($dbname, $segment) as $batch) {
+                        foreach ($batch as $record) {
+                            $geometry = $record[$field] ?? null;
+                            if (!is_array($geometry) || !$this->geoJson->validateGeoJSON($geometry)['valid']) {
+                                continue;
+                            }
+                            $distance = $this->distanceToGeometry($lon, $lat, $geometry);
+                            if (is_finite($distance) && ($maxDistance === null || $distance <= $maxDistance)) {
+                                $record['_distance'] = round($distance, 2);
+                                $results[] = $record;
+                                if (count($results) > $prune) {
+                                    usort($results, $order);
+                                    $results = array_slice($results, 0, $k);
+                                }
+                            }
+                        }
+                    }
+                    $this->cache->evictBetweenSegments();
+                }
+                usort($results, $order);
+            }
+
+            $results = array_slice($results, 0, $k);
+            if (!$includeDistance) {
+                foreach ($results as &$r) {
+                    unset($r['_distance']);
+                }
+                unset($r);
+            }
+            return $results;
         });
     }
 
@@ -16252,73 +15882,6 @@ final class SpatialQueries
         });
     }
 
-    private function nearestUnlocked(string $dbname, string $field, float $lon, float $lat, int $k, array $options = []): array
-    {
-        $maxDistance = isset($options['maxDistance']) ? (float)$options['maxDistance'] : null;
-        $includeDistance = $options['includeDistance'] ?? true;
-
-        if ($k <= 0 || !is_finite($lon) || !is_finite($lat) || ($maxDistance !== null && is_nan($maxDistance)) || !$this->segments->dbExists($dbname)) {
-            return [];
-        }
-
-        $indexed = $this->spatialIndexEnabled && in_array($field, $this->fieldIndex->getIndexManifest($dbname)['spatial'], true);
-
-        $limit = min($maxDistance ?? self::EARTH_HALF_CIRCUMFERENCE, self::EARTH_HALF_CIRCUMFERENCE);
-        $results = [];
-
-        if ($indexed && $k < $this->queryMethods->countFast($dbname)) {
-
-
-
-            $radius = 1000.0;
-            while (true) {
-                $radius = min($radius, $limit);
-                $found = $this->withinDistanceUnlocked($dbname, $field, $lon, $lat, $radius, ['includeDistance' => true]);
-                if ($radius >= $limit || (count($found) >= $k && $found[$k - 1]['_distance'] < round($radius, 2))) {
-                    $results = $found;
-                    break;
-                }
-                $radius *= 4;
-            }
-        } else {
-
-            $order = function ($a, $b) {
-                return $a['_distance'] <=> $b['_distance'] ?: $a['key'] <=> $b['key'];
-            };
-            $prune = max(4 * $k, 1024);
-            foreach ($this->segments->listSegments($dbname) as $segment) {
-                foreach ($this->records->eachSegmentBatch($dbname, $segment) as $batch) {
-                    foreach ($batch as $record) {
-                        $geometry = $record[$field] ?? null;
-                        if (!is_array($geometry) || !$this->geoJson->validateGeoJSON($geometry)['valid']) {
-                            continue;
-                        }
-                        $distance = $this->distanceToGeometry($lon, $lat, $geometry);
-                        if (is_finite($distance) && ($maxDistance === null || $distance <= $maxDistance)) {
-                            $record['_distance'] = round($distance, 2);
-                            $results[] = $record;
-                            if (count($results) > $prune) {
-                                usort($results, $order);
-                                $results = array_slice($results, 0, $k);
-                            }
-                        }
-                    }
-                }
-                $this->cache->evictBetweenSegments();
-            }
-            usort($results, $order);
-        }
-
-        $results = array_slice($results, 0, $k);
-        if (!$includeDistance) {
-            foreach ($results as &$r) {
-                unset($r['_distance']);
-            }
-            unset($r);
-        }
-        return $results;
-    }
-
 
 
 
@@ -16330,46 +15893,37 @@ final class SpatialQueries
     {
         $dbname = $this->layout->normalizeDbName($dbname);
         return $this->locks->withReadLock($dbname, function () use ($dbname, $field, $polygon) {
-            return $this->withinPolygonUnlocked($dbname, $field, $polygon);
-        });
-    }
+            $validation = $this->geoJson->validateGeoJSON($polygon);
+            if (!$validation['valid'] || !in_array($validation['type'], ['Polygon', 'MultiPolygon'], true)) {
+                return [];
+            }
+            $polygons = $validation['type'] === 'Polygon' ? [$polygon['coordinates']] : $polygon['coordinates'];
+            $boxes = [];
+            $parts = [];
+            foreach ($polygons as $coords) {
+                $boxes[] = $this->geometry->mbrFromPoints($coords[0]);
+                $holePoints = [];
+                for ($h = 1; $h < count($coords); $h++) {
+                    $point = $this->pointInsideRing($coords[$h]);
+                    if ($point !== null) {
+                        $holePoints[] = $point;
+                    }
+                }
+                $parts[] = ['coords' => $coords, 'holePoints' => $holePoints];
+            }
 
-    private function withinPolygonUnlocked(string $dbname, string $field, array $polygon): array
-    {
-        $validation = $this->geoJson->validateGeoJSON($polygon);
-        if (!$validation['valid'] || !in_array($validation['type'], ['Polygon', 'MultiPolygon'], true)) {
-            return [];
-        }
-        $polygons = $validation['type'] === 'Polygon' ? [$polygon['coordinates']] : $polygon['coordinates'];
-        $boxes = [];
-        foreach ($polygons as $coords) {
-            $boxes[] = $this->geometry->mbrFromPoints($coords[0]);
-        }
-
-
-        $parts = [];
-        foreach ($polygons as $coords) {
-            $holePoints = [];
-            for ($h = 1; $h < count($coords); $h++) {
-                $point = $this->pointInsideRing($coords[$h]);
-                if ($point !== null) {
-                    $holePoints[] = $point;
+            $results = [];
+            foreach ($this->spatialCandidates($dbname, $field, $boxes) as $record) {
+                $geometry = $record[$field] ?? null;
+                if (!isset($this->indexedCandidates[$record['key']]) && (!is_array($geometry) || !$this->geoJson->validateGeoJSON($geometry)['valid'])) {
+                    continue;
+                }
+                if ($this->geometryWithinParts($geometry, $parts)) {
+                    $results[] = $record;
                 }
             }
-            $parts[] = ['coords' => $coords, 'holePoints' => $holePoints];
-        }
-
-        $results = [];
-        foreach ($this->spatialCandidates($dbname, $field, $boxes) as $record) {
-            $geometry = $record[$field] ?? null;
-            if (!isset($this->indexedCandidates[$record['key']]) && (!is_array($geometry) || !$this->geoJson->validateGeoJSON($geometry)['valid'])) {
-                continue;
-            }
-            if ($this->geometryWithinParts($geometry, $parts)) {
-                $results[] = $record;
-            }
-        }
-        return $results;
+            return $results;
+        });
     }
 
 
@@ -16380,20 +15934,13 @@ final class SpatialQueries
     private function geometryWithinParts(array $geometry, array $parts): bool
     {
         $type = $geometry['type'] ?? '';
-        $coords = $geometry['coordinates'] ?? [];
         $components = null;
-        if ($type === 'MultiPoint') {
-            $components = array_map(function ($p) {
-                return ['type' => 'Point', 'coordinates' => $p];
-            }, $coords);
-        } elseif ($type === 'MultiLineString') {
-            $components = array_map(function ($l) {
-                return ['type' => 'LineString', 'coordinates' => $l];
-            }, $coords);
-        } elseif ($type === 'MultiPolygon') {
-            $components = array_map(function ($p) {
-                return ['type' => 'Polygon', 'coordinates' => $p];
-            }, $coords);
+        $part = ['MultiPoint' => 'Point', 'MultiLineString' => 'LineString', 'MultiPolygon' => 'Polygon'][$type] ?? null;
+        if ($part !== null) {
+            $components = [];
+            foreach ($geometry['coordinates'] ?? [] as $c) {
+                $components[] = ['type' => $part, 'coordinates' => $c];
+            }
         } elseif ($type === 'GeometryCollection') {
 
             $components = array_values(array_filter($geometry['geometries'] ?? [], function ($g) {
@@ -16491,11 +16038,11 @@ final class SpatialQueries
 
     private function pointInPolygonClosed(float $lon, float $lat, array $polygonCoords): bool
     {
-        if (!$this->geoJson->pointOnRing($lon, $lat, $polygonCoords[0]) && !$this->geometry->pointInRing($lon, $lat, $polygonCoords[0])) {
+        if (!$this->geometry->pointOnRing($lon, $lat, $polygonCoords[0]) && !$this->geometry->pointInRing($lon, $lat, $polygonCoords[0])) {
             return false;
         }
         for ($i = 1; $i < count($polygonCoords); $i++) {
-            if ($this->geometry->pointInRing($lon, $lat, $polygonCoords[$i]) && !$this->geoJson->pointOnRing($lon, $lat, $polygonCoords[$i])) {
+            if ($this->geometry->pointInRing($lon, $lat, $polygonCoords[$i]) && !$this->geometry->pointOnRing($lon, $lat, $polygonCoords[$i])) {
                 return false;
             }
         }
@@ -17023,8 +16570,6 @@ final class Utility
 
     private $k;
 
-    private $rt;
-
     private $fieldIndexEnabled;
     private $cache;
     private $fieldIndex;
@@ -17038,7 +16583,6 @@ final class Utility
     public function __construct(\noneDB\Internal\Core\Kernel $k)
     {
         $this->k = $k;
-        $this->rt = $k->rt;
         unset($this->cache, $this->fieldIndex, $this->findFilter, $this->layout, $this->locks, $this->planner, $this->records, $this->segments);
     }
 
@@ -17073,7 +16617,6 @@ final class Utility
         $this->records = null;
         $this->segments = null;
         $this->k = null;
-        $this->rt = null;
     }
 
 
@@ -17090,18 +16633,13 @@ final class Utility
     {
         $dbname = $this->layout->normalizeDbName($dbname);
         return $this->locks->withReadLock($dbname, function () use ($dbname, $filter) {
-            return $this->firstUnlocked($dbname, $filter);
+            $first = null;
+            $this->planner->eachMatch($dbname, $filter, function (array $records) use (&$first) {
+                $first = reset($records);
+                return false;
+            });
+            return $first;
         });
-    }
-
-    private function firstUnlocked($dbname, $filter = 0)
-    {
-        $first = null;
-        $this->planner->eachMatch($dbname, $filter, function (array $records) use (&$first) {
-            $first = reset($records);
-            return false;
-        });
-        return $first;
     }
 
 
@@ -17114,17 +16652,12 @@ final class Utility
     {
         $dbname = $this->layout->normalizeDbName($dbname);
         return $this->locks->withReadLock($dbname, function () use ($dbname, $filter) {
-            return $this->lastUnlocked($dbname, $filter);
+            $last = null;
+            $this->planner->eachMatch($dbname, $filter, function (array $records) use (&$last) {
+                $last = end($records);
+            }, true);
+            return $last;
         });
-    }
-
-    private function lastUnlocked($dbname, $filter = 0)
-    {
-        $last = null;
-        $this->planner->eachMatch($dbname, $filter, function (array $records) use (&$last) {
-            $last = end($records);
-        }, true);
-        return $last;
     }
 
 
@@ -17137,18 +16670,13 @@ final class Utility
     {
         $dbname = $this->layout->normalizeDbName($dbname);
         return $this->locks->withReadLock($dbname, function () use ($dbname, $filter) {
-            return $this->existsUnlocked($dbname, $filter);
+            $found = false;
+            $this->planner->eachMatch($dbname, $filter, function () use (&$found) {
+                $found = true;
+                return false;
+            });
+            return $found;
         });
-    }
-
-    private function existsUnlocked($dbname, $filter)
-    {
-        $found = false;
-        $this->planner->eachMatch($dbname, $filter, function () use (&$found) {
-            $found = true;
-            return false;
-        });
-        return $found;
     }
 
 
@@ -17164,38 +16692,33 @@ final class Utility
     {
         $dbname = $this->layout->normalizeDbName($dbname);
         return $this->locks->withReadLock($dbname, function () use ($dbname, $field, $min, $max, $filter) {
-            return $this->betweenUnlocked($dbname, $field, $min, $max, $filter);
-        });
-    }
-
-    private function betweenUnlocked($dbname, $field, $min, $max, $filter = 0)
-    {
 
 
-        $result = [];
-        $collect = function (array $records) use ($field, $min, $max, &$result) {
-            foreach ($records as $record) {
-                if (array_key_exists($field, $record)) {
-                    $value = $record[$field];
-                } else {
-                    $value = Values::fieldValue($record, $field, $has);
-                    if (!$has) {
-                        continue;
+            $result = [];
+            $collect = function (array $records) use ($field, $min, $max, &$result) {
+                foreach ($records as $record) {
+                    if (array_key_exists($field, $record)) {
+                        $value = $record[$field];
+                    } else {
+                        $value = Values::fieldValue($record, $field, $has);
+                        if (!$has) {
+                            continue;
+                        }
+                    }
+                    $lo = Values::compareValues($value, $min);
+                    $hi = Values::compareValues($value, $max);
+                    if ($lo !== null && $hi !== null && $lo >= 0 && $hi <= 0) {
+                        $result[] = $record;
                     }
                 }
-                $lo = Values::compareValues($value, $min);
-                $hi = Values::compareValues($value, $max);
-                if ($lo !== null && $hi !== null && $lo >= 0 && $hi <= 0) {
-                    $result[] = $record;
-                }
-            }
-        };
+            };
 
-        if (!$this->eachRangeCandidate($dbname, $field, ['$gte' => $min, '$lte' => $max], $filter, $collect)
-            && !$this->planner->eachMatch($dbname, $filter, $collect, true)) {
-            return false;
-        }
-        return $result;
+            if (!$this->eachRangeCandidate($dbname, $field, ['$gte' => $min, '$lte' => $max], $filter, $collect)
+                && !$this->planner->eachMatch($dbname, $filter, $collect, true)) {
+                return false;
+            }
+            return $result;
+        });
     }
 
 
@@ -17256,22 +16779,6 @@ final class Values
 {
 
     public const TYPES = ['string', 'int', 'float', 'number', 'bool', 'null', 'array', 'object'];
-
-
-
-
-
-    public function bind(): void
-    {
-    }
-
-
-
-
-    public function unbind(): void
-    {
-    }
-
 
 
 
@@ -17351,15 +16858,6 @@ final class Values
             }
         }
         return false;
-    }
-
-
-
-
-
-    public function valueKeyFunction()
-    {
-        return \Closure::fromCallable([self::class, 'valueKey']);
     }
 
 
@@ -17455,14 +16953,6 @@ final class Values
         return [5, (string)json_encode($v)];
     }
 
-
-
-
-
-    public function sortKeyFunction()
-    {
-        return \Closure::fromCallable([self::class, 'sortKey']);
-    }
 
 
 
@@ -17688,8 +17178,7 @@ final class Recovery
 
             $this->shardMeta->recountMeta($dbname);
         }
-        unset($this->lockRegistry[$path]['flags']['j']);
-        $this->locks->saveLockState($path);
+        $this->locks->closePendingIndexes($path);
     }
 
 
@@ -18007,7 +17496,7 @@ final class RecoveryLog
     public function getRecoveryLog($dbname, $limit = 100)
     {
         $dbname = $this->layout->normalizeDbName($dbname);
-        $read = function () use ($dbname, $limit) {
+        return $this->locks->withLock($dbname, false, function () use ($dbname, $limit) {
 
             $pending = [];
             foreach ($this->pendingRecoveryEvents[$this->locks->getLockPath($dbname)] ?? [] as $event) {
@@ -18015,8 +17504,7 @@ final class RecoveryLog
             }
             $limit = max(0, (int)$limit);
             return $limit === 0 ? [] : array_slice(array_merge($this->getRecoveryLogEntries($dbname), $pending), -$limit);
-        };
-        return $this->locks->withLock($dbname, false, $read);
+        });
     }
 }
 }
@@ -18043,7 +17531,6 @@ final class RollbackScope
     private $checkpoints;
     private $io;
     private $locks;
-    private $recovery;
     private $recoveryLog;
     private $segments;
     private $shardMeta;
@@ -18054,7 +17541,7 @@ final class RollbackScope
     {
         $this->k = $k;
         $this->rt = $k->rt;
-        unset($this->cache, $this->checkpoints, $this->io, $this->locks, $this->recovery, $this->recoveryLog, $this->segments, $this->shardMeta, $this->sync, $this->txnJournal);
+        unset($this->cache, $this->checkpoints, $this->io, $this->locks, $this->recoveryLog, $this->segments, $this->shardMeta, $this->sync, $this->txnJournal);
     }
 
 
@@ -18088,7 +17575,6 @@ final class RollbackScope
         $this->checkpoints = null;
         $this->io = null;
         $this->locks = null;
-        $this->recovery = null;
         $this->recoveryLog = null;
         $this->segments = null;
         $this->shardMeta = null;
@@ -18532,11 +18018,11 @@ final class RollbackScope
 
 
 
-    public function deferAfterCommit($dbname, $job, callable $work)
+    public function deferAfterCommit($dbname, callable $work)
     {
         $path = $this->locks->getLockPath($dbname);
-        if (isset($this->lockRegistry[$path]['scope']) && !isset($this->lockRegistry[$path]['scope']['after'][$job])) {
-            $this->lockRegistry[$path]['scope']['after'][$job] = $work;
+        if (isset($this->lockRegistry[$path]['scope']) && !isset($this->lockRegistry[$path]['scope']['after']['ttl'])) {
+            $this->lockRegistry[$path]['scope']['after']['ttl'] = $work;
         }
     }
 
@@ -18711,12 +18197,6 @@ final class TxnJournal
     }
 
 
-    public static function derivedLine(string $id, string $path): string
-    {
-        return self::line(substr($id, 0, 8) . " d {$path}");
-    }
-
-
 
 
 
@@ -18818,7 +18298,7 @@ final class TxnJournal
 
     public function noteDerived($dbname, $lock, $path): void
     {
-        $this->extend($dbname, $lock, self::derivedLine($this->lockRegistry[$lock]['scope']['journal']['id'], substr($path, strlen($this->layout->genDir($dbname)))));
+        $this->extend($dbname, $lock, self::line(substr($this->lockRegistry[$lock]['scope']['journal']['id'], 0, 8) . ' d ' . substr($path, strlen($this->layout->genDir($dbname)))));
     }
 
 
@@ -18854,7 +18334,11 @@ final class TxnJournal
         }
         $this->lockRegistry[$lock]['scope']['journal']['committing'] = true;
         $this->writeEnd($lock, false);
-        $this->committed($lock);
+
+        $this->lockRegistry[$lock]['scope']['marks'] = [];
+        $this->lockRegistry[$lock]['scope']['derived'] = [];
+        $this->lockRegistry[$lock]['scope']['counters'] = null;
+        $this->lockRegistry[$lock]['scope']['journal'] = null;
         if ($this->durable) {
             $this->locks->syncLockState($lock);
         }
@@ -18882,15 +18366,6 @@ final class TxnJournal
         foreach ($created as $dir => $unused) {
             $this->sync->requireSync(null, $dir, 'dir');
         }
-    }
-
-
-    public function committed($lock): void
-    {
-        $this->lockRegistry[$lock]['scope']['marks'] = [];
-        $this->lockRegistry[$lock]['scope']['derived'] = [];
-        $this->lockRegistry[$lock]['scope']['counters'] = null;
-        $this->lockRegistry[$lock]['scope']['journal'] = null;
     }
 
 
@@ -19507,16 +18982,6 @@ final class TxnJournal
 
 
 
-    public static function openLockFile(string $path)
-    {
-        return is_file($path) ? @fopen($path, 'rb') : false;
-    }
-
-
-
-
-
-
 
 
     public function headerThrough($fp)
@@ -19559,8 +19024,6 @@ final class Rules
 
     private $k;
 
-    private $rt;
-
     private $autoCreateDB;
     private $metaCache;
     private $buffer;
@@ -19578,7 +19041,6 @@ final class Rules
     public function __construct(\noneDB\Internal\Core\Kernel $k)
     {
         $this->k = $k;
-        $this->rt = $k->rt;
         unset($this->buffer, $this->db, $this->fieldIndex, $this->fieldIndexApi, $this->io, $this->layout, $this->locks, $this->records, $this->segments, $this->ttl, $this->unique);
     }
 
@@ -19618,7 +19080,6 @@ final class Rules
         $this->ttl = null;
         $this->unique = null;
         $this->k = null;
-        $this->rt = null;
     }
 
 
@@ -19960,7 +19421,6 @@ final class Schema
             if (!in_array($name, self::CONSTRAINTS, true)) {
                 throw new \InvalidArgumentException("noneDB: unknown constraint '{$name}' of '{$path}' (the constraints are: " . implode(', ', self::CONSTRAINTS) . ')');
             }
-            $valid = true;
             switch ($name) {
                 case 'type':
                     $types = is_array($value) ? $value : [$value];
@@ -20172,7 +19632,6 @@ final class Ttl
             if ($ttl === null) {
                 return ['n' => 0];
             }
-            $this->buffer->flushPendingBuffers($dbname);
             return ['n' => $this->purge($dbname, $ttl, PHP_INT_MAX)];
         }, 'purgeExpired');
     }
@@ -20202,7 +19661,7 @@ final class Ttl
 
     private function purgeAfterCommit($dbname): void
     {
-        $this->scope->deferAfterCommit($dbname, 'ttl', function () use ($dbname) {
+        $this->scope->deferAfterCommit($dbname, function () use ($dbname) {
             $ttl = $this->rules->rulesOf($dbname)['ttl'];
             $due = $this->due($dbname);
             if ($ttl !== null && ($due === false || ($due !== null && $due <= time()))) {
@@ -20329,8 +19788,6 @@ final class Unique
 
     private $k;
 
-    private $rt;
-
     private $cache;
     private $checkpoints;
     private $fieldIndex;
@@ -20341,7 +19798,6 @@ final class Unique
     public function __construct(\noneDB\Internal\Core\Kernel $k)
     {
         $this->k = $k;
-        $this->rt = $k->rt;
         unset($this->cache, $this->checkpoints, $this->fieldIndex, $this->globalFieldIndex, $this->records, $this->segments);
     }
 
@@ -20373,7 +19829,6 @@ final class Unique
         $this->records = null;
         $this->segments = null;
         $this->k = null;
-        $this->rt = null;
     }
 
 
@@ -20479,7 +19934,7 @@ final class Unique
             $live = 0;
             foreach ($this->segments->listSegments($dbname) as $segment) {
                 $index = $this->checkpoints->readJsonlIndex($dbname, $segment);
-                $live += $index === null ? 0 : \noneDB\Internal\Storage\KeyIndex::count($index);
+                $live += $index === null ? 0 : $index['live'];
             }
 
 
@@ -20547,8 +20002,6 @@ final class LayoutSwitch
 
     private $k;
 
-    private $rt;
-
     private $buffer;
     private $checkpoints;
     private $fieldIndex;
@@ -20556,15 +20009,13 @@ final class LayoutSwitch
     private $layout;
     private $locks;
     private $records;
-    private $recovery;
     private $scope;
     private $segments;
 
     public function __construct(\noneDB\Internal\Core\Kernel $k)
     {
         $this->k = $k;
-        $this->rt = $k->rt;
-        unset($this->buffer, $this->checkpoints, $this->fieldIndex, $this->io, $this->layout, $this->locks, $this->records, $this->recovery, $this->scope, $this->segments);
+        unset($this->buffer, $this->checkpoints, $this->fieldIndex, $this->io, $this->layout, $this->locks, $this->records, $this->scope, $this->segments);
     }
 
 
@@ -20595,11 +20046,9 @@ final class LayoutSwitch
         $this->layout = null;
         $this->locks = null;
         $this->records = null;
-        $this->recovery = null;
         $this->scope = null;
         $this->segments = null;
         $this->k = null;
-        $this->rt = null;
     }
 
 
@@ -20616,7 +20065,7 @@ final class LayoutSwitch
             if ($this->segments->isSharded($dbname)) {
                 return true;
             }
-            $singlePath = $this->segments->getDataPath($dbname);
+            $singlePath = $this->segments->segDataPath($dbname, null);
             $this->scope->refuseUncommittedFile($singlePath, 'The switch to shards');
             $this->buffer->flushPendingBuffers($dbname);
 
@@ -20624,11 +20073,11 @@ final class LayoutSwitch
             if ($index === null) {
                 return false;
             }
-            $live = \noneDB\Internal\Storage\KeyIndex::count($index);
+            $live = $index['live'];
             $maxKey = \noneDB\Internal\Storage\KeyIndex::maxKey($index);
             $size = $this->segments->shardSizeOf($dbname);
             $nextKey = max((int)$index['n'], $maxKey + 1);
-            $numShards = max(1, intdiv(max($nextKey, 1) - 1, $size) + 1);
+            $numShards = intdiv(max($nextKey, 1) - 1, $size) + 1;
             $manifest = $this->fieldIndex->getIndexManifest($dbname);
             $format = $this->layout->readFormatRecord($dbname);
 
@@ -20646,7 +20095,7 @@ final class LayoutSwitch
                     $base = $shardId * $size;
                     $limit = min($nextKey, $base + $size);
                     $count = 0;
-                    $shardIndex = $this->checkpoints->newJsonlIndex();
+                    $shardIndex = \noneDB\Internal\Storage\KeyIndex::emptyIndex();
                     $buffer = $this->io->withExactFloats(function () use ($dbname, $base, $limit, &$shardIndex, &$count) {
                         $buffer = '';
                         $offset = 0;
@@ -20659,10 +20108,8 @@ final class LayoutSwitch
                                 $offset += strlen($json) + 1;
                                 $count++;
                             }
-                            if ($batch !== []) {
 
-                                $shardIndex['n'] = max($shardIndex['n'], max(array_keys($batch)) - $base + 1);
-                            }
+                            $shardIndex['n'] = max($shardIndex['n'], max(array_keys($batch)) - $base + 1);
                         }
                         return $buffer;
                     });
@@ -20701,7 +20148,7 @@ final class LayoutSwitch
                 if (!empty($manifest['fields']) || !empty($manifest['spatial'])) {
                     $list = ['kind' => 'indexes', 'v' => 1, 'fields' => $manifest['fields'], 'spatial' => $manifest['spatial'],
                         'spatialOptions' => array_intersect_key($manifest['spatialOptions'], array_flip($manifest['spatial']))];
-                    if (!$this->io->atomicWrite($dir . 'indexes.json', $list, false, 'durable')) {
+                    if (!$this->io->atomicWrite($dir . 'indexes.json', $list)) {
                         throw new \RuntimeException("noneDB: the switch of database '{$dbname}' to shards could not write its index list");
                     }
                 }
@@ -20743,8 +20190,6 @@ final class ShardInfo
 
     private $k;
 
-    private $rt;
-
     private $checkpoints;
     private $layout;
     private $locks;
@@ -20754,7 +20199,6 @@ final class ShardInfo
     public function __construct(\noneDB\Internal\Core\Kernel $k)
     {
         $this->k = $k;
-        $this->rt = $k->rt;
         unset($this->checkpoints, $this->layout, $this->locks, $this->segments, $this->shardMeta);
     }
 
@@ -20785,7 +20229,6 @@ final class ShardInfo
         $this->segments = null;
         $this->shardMeta = null;
         $this->k = null;
-        $this->rt = null;
     }
 
 
@@ -20821,7 +20264,7 @@ final class ShardInfo
             return array(
                 "sharded" => false,
                 "shards" => 0,
-                "totalRecords" => \noneDB\Internal\Storage\KeyIndex::count($index),
+                "totalRecords" => $index['live'],
                 "shardSize" => $this->segments->shardSizeOf($dbname),
                 "nextKey" => (int)$index['n']
             );
@@ -20967,7 +20410,7 @@ final class ShardMeta
                         $meta = $this->deriveShardMeta($dbname);
                         foreach ($meta['shards'] as $i => $shard) {
                             $index = $this->checkpoints->readJsonlIndex($dbname, (int)$shard['id']);
-                            $meta['shards'][$i]['count'] = $index === null ? 0 : \noneDB\Internal\Storage\KeyIndex::count($index);
+                            $meta['shards'][$i]['count'] = $index === null ? 0 : $index['live'];
                             $meta['totalRecords'] += $meta['shards'][$i]['count'];
                             unset($index);
                             $this->cache->evictBetweenSegments();
@@ -21065,7 +20508,6 @@ final class ShardMeta
 
 
 
-
     public function writeMeta($dbname, $meta, $sync = false)
     {
         $path = $this->getMetaPath($dbname);
@@ -21074,7 +20516,6 @@ final class ShardMeta
             throw new \RuntimeException("noneDB: failed to write metadata of database '{$dbname}'");
         }
         $this->metaCache[$path] = $meta;
-        return true;
     }
 
 
@@ -21102,7 +20543,7 @@ final class ShardMeta
                 continue;
             }
             $index = $this->checkpoints->readJsonlIndex($dbname, (int)$shard['id']);
-            $count = $index === null ? 0 : \noneDB\Internal\Storage\KeyIndex::count($index);
+            $count = $index === null ? 0 : $index['live'];
             $meta['shards'][$i]['count'] = $count;
             $total += $count;
             if ($index !== null) {
@@ -21137,8 +20578,6 @@ final class ShardRouter
 
     private $k;
 
-    private $rt;
-
     private $fieldIndexCache;
     private $indexCache;
     private $shardFilesUpTo;
@@ -21148,15 +20587,13 @@ final class ShardRouter
     private $layout;
     private $locks;
     private $records;
-    private $recovery;
     private $segments;
     private $shardMeta;
 
     public function __construct(\noneDB\Internal\Core\Kernel $k)
     {
         $this->k = $k;
-        $this->rt = $k->rt;
-        unset($this->checkpoints, $this->io, $this->layout, $this->locks, $this->records, $this->recovery, $this->segments, $this->shardMeta);
+        unset($this->checkpoints, $this->io, $this->layout, $this->locks, $this->records, $this->segments, $this->shardMeta);
     }
 
 
@@ -21190,11 +20627,9 @@ final class ShardRouter
         $this->layout = null;
         $this->locks = null;
         $this->records = null;
-        $this->recovery = null;
         $this->segments = null;
         $this->shardMeta = null;
         $this->k = null;
-        $this->rt = null;
     }
 
 
@@ -21228,7 +20663,6 @@ final class ShardRouter
                 $keys[] = $key;
             }
             $nextKey = max($nextKey, (int)$endKey);
-            $items = $keyed;
         } else {
             foreach ($items as $item) {
                 $byShard[intdiv($nextKey, $size)][$nextKey] = $item;
@@ -21252,10 +20686,10 @@ final class ShardRouter
         }
 
         foreach (array_keys($byShard) as $shardId) {
-            $this->locks->markIndexesPending($dbname, $shardId, false, true);
+            $this->locks->markIndexesPending($dbname, $shardId, true);
         }
         $meta['nextKey'] = $nextKey;
-        $meta['totalRecords'] = (int)$meta['totalRecords'] + count($items);
+        $meta['totalRecords'] = (int)$meta['totalRecords'] + count($keys);
         $this->shardMeta->writeMeta($dbname, $meta);
 
 
@@ -21290,12 +20724,12 @@ final class ShardRouter
 
 
         $base = $this->layout->genDir($dbname) . 'segments/s';
-        $upTo = max(array_map('intval', $shardIds));
-        if (isset($this->shardFilesUpTo[$base]) && min(array_map('intval', $shardIds)) > $this->shardFilesUpTo[$base]) {
+        $upTo = max($shardIds);
+        if (isset($this->shardFilesUpTo[$base]) && min($shardIds) > $this->shardFilesUpTo[$base]) {
             $this->shardFilesUpTo[$base] = $upTo;
             return;
         }
-        $wanted = array_flip(array_map('intval', $shardIds));
+        $wanted = array_flip($shardIds);
         $files = [];
         foreach ($this->segments->listFilesWithPrefix($base, '/^\d+\./') as $file) {
             $shardId = (int)substr($file, strlen($base));
@@ -21326,7 +20760,7 @@ final class ShardRouter
 namespace noneDB\Internal\Storage {
 
 use function basename, clearstatcache, count, dirname, fclose, fgets, file_exists, filesize, fopen, implode, is_array,
-json_decode, max, preg_match, register_shutdown_function, strlen, substr, time, trim;
+json_decode, preg_match, register_shutdown_function, strlen, substr, time, trim;
 
 
 
@@ -21339,7 +20773,6 @@ final class Buffer
     private $rt;
 
     private $autoCreateDB;
-    private $bufferAutoFlushOnShutdown;
     private $bufferCountLimit;
     private $bufferFlushInterval;
     private $bufferLastFlush;
@@ -21378,7 +20811,6 @@ final class Buffer
         $k = $this->k;
         $rt = $this->rt;
         $this->autoCreateDB = &$k->autoCreateDB;
-        $this->bufferAutoFlushOnShutdown = &$k->bufferAutoFlushOnShutdown;
         $this->bufferCountLimit = &$k->bufferCountLimit;
         $this->bufferFlushInterval = &$k->bufferFlushInterval;
         $this->bufferLastFlush = &$k->bufferLastFlush;
@@ -21507,11 +20939,8 @@ final class Buffer
 
     private function repairBufferTail($dbname, $bufferPath, $size)
     {
-        $last = $this->checkpoints->lastNewlineIn($bufferPath, max(0, $size - 65536), $size);
+        $last = $this->checkpoints->lastNewlineIn($bufferPath, 0, $size);
         if ($last !== $size - 1) {
-            if ($last < 0) {
-                $last = $this->checkpoints->lastNewlineIn($bufferPath, 0, $size);
-            }
             $this->recovery->quarantineAndCut($dbname, 'b', $bufferPath, $last + 1, $size);
             unset($this->bufferCounts[$bufferPath]);
         }
@@ -21582,46 +21011,44 @@ final class Buffer
 
     private function flushPendingBuffersLocked($dbname)
     {
-        {
-            $flushed = 0;
-            $bufferPath = $this->getBufferPath($dbname);
+        $flushed = 0;
+        $bufferPath = $this->getBufferPath($dbname);
 
 
-            foreach ($this->flushingFiles($dbname) as $file) {
-                preg_match('/flushing\.(\d+)\.jsonl$/', $file, $m);
-                $flushed += $this->flushBufferFile($dbname, $file, (int)$m[1]);
-            }
-            if ($this->hasBuffer($bufferPath)) {
-                if (!$this->segments->dbExists($dbname)) {
-                    $this->db->createDBUnlocked($dbname);
-                }
-                $startKey = $this->nextKeyOf($dbname);
-                $flushingPath = dirname($bufferPath) . '/flushing.' . $startKey . '.jsonl';
-                $renamed = $this->sync->renameWithRetry($bufferPath, $flushingPath);
-                try {
-                    if (!$renamed) {
-                        throw new \RuntimeException("noneDB: could not flush the write buffer of database '{$dbname}'");
-                    }
-                    $this->bufferEnds[$bufferPath] = 0;
-
-                    $this->sync->requireSync(null, dirname($bufferPath), 'dir');
-                    $flushed += $this->flushBufferFile($dbname, $flushingPath, $startKey);
-                } catch (\Throwable $e) {
-                    if (file_exists($flushingPath)) {
-
-
-
-
-                        $this->locks->noteWrite($flushingPath);
-                    }
-                    throw $e;
-                }
-            }
-            unset($this->bufferCounts[$bufferPath]);
-            $this->locks->setBufferFlag($dbname, false);
-            $this->bufferLastFlush[$dbname] = time();
-            return $flushed;
+        foreach ($this->flushingFiles($dbname) as $file) {
+            preg_match('/flushing\.(\d+)\.jsonl$/', $file, $m);
+            $flushed += $this->flushBufferFile($dbname, $file, (int)$m[1]);
         }
+        if ($this->hasBuffer($bufferPath)) {
+            if (!$this->segments->dbExists($dbname)) {
+                $this->db->createDBUnlocked($dbname);
+            }
+            $startKey = $this->nextKeyOf($dbname);
+            $flushingPath = dirname($bufferPath) . '/flushing.' . $startKey . '.jsonl';
+            $renamed = $this->sync->renameWithRetry($bufferPath, $flushingPath);
+            try {
+                if (!$renamed) {
+                    throw new \RuntimeException("noneDB: could not flush the write buffer of database '{$dbname}'");
+                }
+                $this->bufferEnds[$bufferPath] = 0;
+
+                $this->sync->requireSync(null, dirname($bufferPath), 'dir');
+                $flushed += $this->flushBufferFile($dbname, $flushingPath, $startKey);
+            } catch (\Throwable $e) {
+                if (file_exists($flushingPath)) {
+
+
+
+
+                    $this->locks->noteWrite($flushingPath);
+                }
+                throw $e;
+            }
+        }
+        unset($this->bufferCounts[$bufferPath]);
+        $this->locks->setBufferFlag($dbname, false);
+        $this->bufferLastFlush[$dbname] = time();
+        return $flushed;
     }
 
 
@@ -21726,7 +21153,7 @@ final class Buffer
 
 
 
-    private function shouldFlushBuffer($bufferPath, $flushKey, $size, $count = null)
+    private function shouldFlushBuffer($bufferPath, $flushKey, $size, $count)
     {
         if ($size >= $this->bufferSizeLimit) {
             return true;
@@ -21751,22 +21178,20 @@ final class Buffer
         if ($this->shutdownHandlerRegistered) {
             return;
         }
-        if ($this->bufferAutoFlushOnShutdown) {
 
-            $ref = \WeakReference::create($this->k);
-            register_shutdown_function(static function () use ($ref) {
-                $db = $ref->get();
-                if ($db !== null) {
-                    try {
-                        $db->maintenance->flushAllBuffers();
-                    } catch (\Throwable $e) {
+        $ref = \WeakReference::create($this->k);
+        register_shutdown_function(static function () use ($ref) {
+            $db = $ref->get();
+            if ($db !== null) {
+                try {
+                    $db->maintenance->flushAllBuffers();
+                } catch (\Throwable $e) {
 
 
-                    }
                 }
-            });
-            $this->shutdownHandlerRegistered = true;
-        }
+            }
+        });
+        $this->shutdownHandlerRegistered = true;
     }
 }
 }
@@ -21900,7 +21325,7 @@ final class Checkpoints
 
 
 
-    public function getJsonlIndexPath($dbname, $shardId = null)
+    public function getJsonlIndexPath($dbname, $shardId)
     {
 
         $k = $shardId ?? -1;
@@ -21926,10 +21351,6 @@ final class Checkpoints
         return self::$ckptPaths[$dataPath] = substr($dataPath, 0, -6) . '.kix';
     }
 
-    public function newJsonlIndex()
-    {
-        return KeyIndex::emptyIndex();
-    }
 
 
 
@@ -21937,8 +21358,7 @@ final class Checkpoints
 
 
 
-
-    public function readJsonlIndex($dbname, $shardId = null, $path = null)
+    public function readJsonlIndex($dbname, $shardId, $path = null)
     {
         $path = $path ?? $this->getJsonlIndexPath($dbname, $shardId);
 
@@ -22015,7 +21435,7 @@ final class Checkpoints
             $index = KeyIndex::fromFile($checkpoint[0], $checkpoint[1]);
             $index['ckh'] = $checkpoint[0]['h'];
         } else {
-            $index = $this->newJsonlIndex();
+            $index = KeyIndex::emptyIndex();
         }
         $this->replaySegment($dbname, $shardId, $index, $size);
         $index['ses'] = $this->sessionCounter;
@@ -22038,7 +21458,7 @@ final class Checkpoints
             if (strlen($this->indexCache[$path]['kb']) <= self::DECODE_AT_FIRST_USE && $this->sessionCounter >= 2) {
                 $this->decodeKeyIndex($path);
             }
-            if (isset($this->indexCache[$path]) && $this->indexCache[$path]['kb'] !== '') {
+            if ($this->indexCache[$path]['kb'] !== '') {
                 $this->decodeDue[$this->locks->getLockPath($dbname)][$path] = true;
             }
         }
@@ -22063,7 +21483,7 @@ final class Checkpoints
     public function segmentCrc($dataPath, $offset)
     {
         if ($offset === 0) {
-            return sprintf('%08x', crc32(''));
+            return '00000000';
         }
         $fp = @fopen($dataPath, 'rb');
         if ($fp === false) {
@@ -22562,10 +21982,9 @@ final class Checkpoints
 
 
 
-
-    public function repairSegmentIndex($dbname, $shardId, $secondaries = true)
+    public function repairSegmentIndex($dbname, $shardId)
     {
-        return $this->locks->withLock($dbname, true, function () use ($dbname, $shardId, $secondaries) {
+        return $this->locks->withLock($dbname, true, function () use ($dbname, $shardId) {
             $dataPath = $this->segments->segDataPath($dbname, $shardId);
             $path = self::ckptPath($dataPath);
             unset($this->indexCache[$path], $this->verifiedIndexes[$path], $this->writableIndexes[$path]);
@@ -22576,17 +21995,14 @@ final class Checkpoints
             if (!is_file($dataPath)) {
                 throw new \RuntimeException("noneDB: data file of database '{$dbname}' is not a regular file: " . basename($dataPath));
             }
-            $old = $this->checkpointOnDisk($path);
-            $index = $this->rebuildSegmentIndexFromData($dbname, $shardId, $old);
+            $index = $this->rebuildSegmentIndexFromData($dbname, $shardId);
             if ($shardId !== null) {
                 $this->shardMeta->recountMeta($dbname);
             }
 
 
 
-            if ($secondaries) {
-                $this->rebuildSecondaryIndexes($dbname, [$shardId]);
-            }
+            $this->rebuildSecondaryIndexes($dbname, [$shardId]);
             return $index;
         }, 'rebuildIndex');
     }
@@ -22648,7 +22064,7 @@ final class Checkpoints
                         $dbname,
                         $field,
                         $shardId,
-                        isset($manifest['spatialOptions'][$field]['nodeSize']) ? ['nodeSize' => $manifest['spatialOptions'][$field]['nodeSize']] : []
+                        $manifest['spatialOptions'][$field]['nodeSize'] ?? null
                     );
                     $this->rtree->writeSpatialIndex($dbname, $field, $tree, $shardId);
                     if ($shardId !== null) {
@@ -22716,14 +22132,12 @@ final class Checkpoints
 
 
 
-
-    public function rebuildSegmentIndexFromData($dbname, $shardId, $old = null)
+    public function rebuildSegmentIndexFromData($dbname, $shardId)
     {
         $dataPath = $this->segments->segDataPath($dbname, $shardId);
-        if ($old === null) {
-            $old = $this->checkpointOnDisk(self::ckptPath($dataPath));
-        }
-        $index = $this->newJsonlIndex();
+        $path = self::ckptPath($dataPath);
+        $old = $this->checkpointOnDisk($path);
+        $index = KeyIndex::emptyIndex();
         if ($old !== null) {
             $index['created'] = $old['created'] ?? $index['created'];
             if ($shardId === null && isset($old['n'])) {
@@ -22734,7 +22148,6 @@ final class Checkpoints
         $this->replaySegment($dbname, $shardId, $index, (int)@filesize($dataPath), $old);
         $this->locks->bumpEpoch($dbname);
         $index['e'] = bin2hex(random_bytes(4));
-        $path = self::ckptPath($dataPath);
         $this->indexCache[$path] = $index;
         $this->verifiedIndexes[$path] = true;
         $this->writeCheckpoint($dbname, $shardId, $index);
@@ -22876,9 +22289,9 @@ final class Checkpoints
         if ($index === null || $index['kb'] === '') {
             return $index;
         }
-        $path = self::ckptPath($this->segments->segDataPath($dbname, $shardId));
+        $path = $this->getJsonlIndexPath($dbname, $shardId);
         $this->decodeKeyIndex($path);
-        return $this->indexCache[$path] ?? $index;
+        return $this->indexCache[$path];
     }
 
 
@@ -22991,11 +22404,6 @@ final class KeyIndex
         return isset($index['p'][$key]) || ($index['kb'] !== '' && !isset($index['x'][$key]) && self::baseGet($index, $key) !== null);
     }
 
-    public static function count(array $index): int
-    {
-        return $index['live'];
-    }
-
 
 
 
@@ -23067,34 +22475,23 @@ final class KeyIndex
                 }
             }
             unset($p, $l);
-            $index['live'] -= $removed;
-            return $removed;
-        }
-        foreach ($keys as $key) {
-            if (self::remove($index, (int)$key)) {
-                $removed++;
+        } else {
+            foreach ($keys as $key) {
+                $key = (int)$key;
+                if (isset($index['p'][$key])) {
+                    unset($index['p'][$key], $index['l'][$key]);
+                    if (self::baseGet($index, $key) !== null) {
+                        $index['x'][$key] = true;
+                    }
+                    $removed++;
+                } elseif (!isset($index['x'][$key]) && self::baseGet($index, $key) !== null) {
+                    $index['x'][$key] = true;
+                    $removed++;
+                }
             }
         }
+        $index['live'] -= $removed;
         return $removed;
-    }
-
-
-    public static function remove(array &$index, int $key): bool
-    {
-        if (isset($index['p'][$key])) {
-            unset($index['p'][$key], $index['l'][$key]);
-            if (self::baseGet($index, $key) !== null) {
-                $index['x'][$key] = true;
-            }
-            $index['live']--;
-            return true;
-        }
-        if (isset($index['x'][$key]) || self::baseGet($index, $key) === null) {
-            return false;
-        }
-        $index['x'][$key] = true;
-        $index['live']--;
-        return true;
     }
 
 
@@ -23115,9 +22512,6 @@ final class KeyIndex
     {
         if ($index['kb'] === '') {
             return array_keys($index['p']);
-        }
-        if (empty($index['p']) && empty($index['x'])) {
-            return self::baseKeys($index);
         }
 
         $live = self::bodyArrays($index)[1];
@@ -23241,14 +22635,6 @@ final class KeyIndex
 
 
 
-    private static function baseKeys(array $index): array
-    {
-        return array_keys(self::bodyArrays($index)[1]);
-    }
-
-
-
-
 
     public static function encodeBody(array $index, int $base): array
     {
@@ -23295,19 +22681,7 @@ final class KeyIndex
 
     private static function allArrays(array $index): array
     {
-        if ($index['kb'] === '') {
-            $p = $index['p'];
-            $l = $index['l'];
-        } else {
-            [$p, $l] = self::bodyArrays($index);
-            foreach ($index['x'] as $key => $unused) {
-                unset($p[$key], $l[$key]);
-            }
-            foreach ($index['p'] as $key => $offset) {
-                $p[$key] = $offset;
-                $l[$key] = $index['l'][$key];
-            }
-        }
+        ['p' => $p, 'l' => $l] = self::materialize($index);
 
         $previous = PHP_INT_MIN;
         foreach ($p as $key => $unused) {
@@ -23355,7 +22729,7 @@ final class KeyIndex
 
     public static function decodeFile($raw): ?array
     {
-        if (!is_string($raw) || strlen($raw) < self::HEADER) {
+        if (!is_string($raw)) {
             return null;
         }
         $header = self::headerOf(substr($raw, 0, self::HEADER));
@@ -23584,7 +22958,6 @@ final class Layout
     private $cache;
     private $io;
     private $locks;
-    private $recovery;
     private $recoveryLog;
     private $store;
     private $sync;
@@ -23594,7 +22967,7 @@ final class Layout
     {
         $this->k = $k;
         $this->rt = $k->rt;
-        unset($this->cache, $this->io, $this->locks, $this->recovery, $this->recoveryLog, $this->store, $this->sync, $this->txnJournal);
+        unset($this->cache, $this->io, $this->locks, $this->recoveryLog, $this->store, $this->sync, $this->txnJournal);
     }
 
 
@@ -23635,7 +23008,6 @@ final class Layout
         $this->cache = null;
         $this->io = null;
         $this->locks = null;
-        $this->recovery = null;
         $this->recoveryLog = null;
         $this->store = null;
         $this->sync = null;
@@ -23806,28 +23178,29 @@ final class Layout
 
     public function writeGenerationMetadata($dbname, $generation, array $identity, $layout)
     {
-        $record = ['magic' => 'NONEDB4', 'kind' => 'generation'] + $identity + ['generation' => $generation, 'layout' => $layout];
-        if (!$this->io->writeFileAtomic($this->dbHome($dbname) . 'generations/' . $generation . '/metadata', \noneDB\Internal\Storage\StoreRecord::sealRecord($record), 'durable')) {
-            throw new \RuntimeException("noneDB: cannot write the metadata of generation {$generation} of database '{$dbname}'");
-        }
+        $this->writeRecord($dbname, 'generations/' . $generation . '/metadata', ['magic' => 'NONEDB4', 'kind' => 'generation'] + $identity + ['generation' => $generation, 'layout' => $layout], "the metadata of generation {$generation}");
     }
 
     private function writeCurrentRecord($dbname, $databaseId, $generation)
     {
-        $record = ['magic' => 'NONEDB4', 'kind' => 'current', 'databaseId' => $databaseId, 'generation' => $generation];
-        if (!$this->io->writeFileAtomic($this->dbHome($dbname) . 'CURRENT', \noneDB\Internal\Storage\StoreRecord::sealRecord($record), 'durable')) {
-            throw new \RuntimeException("noneDB: cannot write CURRENT of database '{$dbname}'");
-        }
+        $this->writeRecord($dbname, 'CURRENT', ['magic' => 'NONEDB4', 'kind' => 'current', 'databaseId' => $databaseId, 'generation' => $generation], 'CURRENT');
         $this->currentGenerations[$this->locks->getLockPath($dbname)] = $generation;
     }
 
     private function writeFormatRecord($dbname, array $identity)
     {
-        $record = ['magic' => 'NONEDB4', 'kind' => 'database'] + $identity;
-        if (!$this->io->writeFileAtomic($this->dbHome($dbname) . 'FORMAT', \noneDB\Internal\Storage\StoreRecord::sealRecord($record), 'durable')) {
-            throw new \RuntimeException("noneDB: cannot write FORMAT of database '{$dbname}'");
+        $sealed = $this->writeRecord($dbname, 'FORMAT', ['magic' => 'NONEDB4', 'kind' => 'database'] + $identity, 'FORMAT');
+        $this->formatRecords[$this->locks->getLockPath($dbname)] = \noneDB\Internal\Storage\StoreRecord::openRecord($sealed, 'database');
+    }
+
+
+    private function writeRecord($dbname, $file, array $record, $what)
+    {
+        $sealed = \noneDB\Internal\Storage\StoreRecord::sealRecord($record);
+        if (!$this->io->writeFileAtomic($this->dbHome($dbname) . $file, $sealed, 'durable')) {
+            throw new \RuntimeException("noneDB: cannot write {$what} of database '{$dbname}'");
         }
-        $this->formatRecords[$this->locks->getLockPath($dbname)] = \noneDB\Internal\Storage\StoreRecord::openRecord(\noneDB\Internal\Storage\StoreRecord::sealRecord($record), 'database');
+        return $sealed;
     }
 
 
@@ -24551,7 +23924,7 @@ final class RecordIO
         if ($index === null) {
             return [];
         }
-        if (($keys === null ? KeyIndex::count($index) : count($keys)) <= self::BATCH) {
+        if (($keys === null ? $index['live'] : count($keys)) <= self::BATCH) {
             $records = $this->readSegmentRecords($dbname, $shardId, $keys, $index);
             return empty($records) ? [] : [$records];
         }
@@ -24586,10 +23959,10 @@ final class RecordIO
 
 
 
-    public function readSegmentRecords($dbname, $shardId, $keys = null, $index = null)
+    public function readSegmentRecords($dbname, $shardId, $keys, $index = null)
     {
         for ($attempt = 0; $attempt < 2; $attempt++) {
-            $index = $attempt > 0 ? $this->checkpoints->repairSegmentIndex($dbname, $shardId, true)
+            $index = $attempt > 0 ? $this->checkpoints->repairSegmentIndex($dbname, $shardId)
                 : ($index ?? ($keys === null ? $this->checkpoints->decodedIndex($dbname, $shardId) : $this->checkpoints->readJsonlIndex($dbname, $shardId)));
             if ($index === null) {
                 return [];
@@ -24737,7 +24110,7 @@ final class RecordIO
         $this->locks->markIndexesPending($dbname, $shardId);
         $buffer = implode("\n", $lines) . "\n";
         $dataPath = $this->segments->segDataPath($dbname, $shardId);
-        $offset = $this->io->appendToFile($dataPath, $buffer, $dbname, $index['s'] ?? null, $shardId);
+        $offset = $this->io->appendToFile($dataPath, $buffer, $dbname, $index['s'], $shardId);
         if ($offset === false) {
             $this->failedAppend($dbname, $shardId);
         }
@@ -24759,7 +24132,7 @@ final class RecordIO
         foreach ($keys as $key) {
             $buffer .= '{"__nonedb_deleted":' . (int)$key . "}\n";
         }
-        $offset = $this->io->appendToFile($this->segments->segDataPath($dbname, $shardId), $buffer, $dbname, $index['s'] ?? null, $shardId);
+        $offset = $this->io->appendToFile($this->segments->segDataPath($dbname, $shardId), $buffer, $dbname, $index['s'], $shardId);
         if ($offset === false) {
             $this->failedAppend($dbname, $shardId);
         }
@@ -24789,22 +24162,20 @@ final class RecordIO
 
 
 
-
-    public function createJsonlDatabase($dbname, $shardId = null)
+    public function createJsonlDatabase($dbname, $shardId)
     {
         $path = $this->segments->segDataPath($dbname, $shardId);
         clearstatcache(true, $path);
         if (!file_exists($path) && !$this->io->fsTouch($path)) {
             throw new \RuntimeException("noneDB: cannot create data file of database '{$dbname}'");
         }
-        $index = $this->checkpoints->newJsonlIndex();
+        $index = KeyIndex::emptyIndex();
         $index['e'] = bin2hex(random_bytes(4));
         $this->indexCache[\noneDB\Internal\Storage\Checkpoints::ckptPath($path)] = $index;
         $this->verifiedIndexes[\noneDB\Internal\Storage\Checkpoints::ckptPath($path)] = true;
 
 
         $this->lockRegistry[$this->locks->getLockPath($dbname)]['touched'][$shardId === null ? 'main' : $shardId] = $shardId;
-        return true;
     }
 }
 }
@@ -24877,10 +24248,6 @@ final class Segments
 
 
 
-    public function getDataPath($dbname)
-    {
-        return $this->segDataPath($dbname, null);
-    }
 
 
 
@@ -24898,10 +24265,7 @@ final class Segments
 
 
 
-
-
-
-    public function listFilesWithPrefix($prefix, $regex = null)
+    public function listFilesWithPrefix($prefix, $regex)
     {
         $slash = strrpos($prefix, '/');
         $dir = substr($prefix, 0, $slash + 1);
@@ -24910,19 +24274,11 @@ final class Segments
         $files = [];
         foreach (@scandir($dir) ?: [] as $file) {
             if ($file !== '.' && $file !== '..' && strncmp($file, $start, $length) === 0
-                && ($regex === null || preg_match($regex, substr($file, $length)) === 1)) {
+                && preg_match($regex, substr($file, $length)) === 1) {
                 $files[] = $dir . $file;
             }
         }
         return $files;
-    }
-
-
-
-
-    public function getShardPath($dbname, $shardId)
-    {
-        return $this->segDataPath($dbname, (int)$shardId);
     }
 
 
@@ -25472,7 +24828,7 @@ final class StoreRecord
 
     public function keyCheck()
     {
-        return substr(hash_hmac('sha256', 'nonedb4/key', (string)$this->config->getSecretKey()), 0, 32);
+        return self::keyCheckOf($this->config->getSecretKey());
     }
 
     public static function keyCheckOf($key)
@@ -25708,11 +25064,11 @@ final class StoreRecord
         }
         $created = !is_file($dir . 'STORE.LOCK');
         $fp = @fopen($dir . 'STORE.LOCK', 'c+be');
-        if ($fp !== false && $created) {
-            $this->io->setPermissions($dir . 'STORE.LOCK');
-        }
         if ($fp === false) {
             throw new \RuntimeException("noneDB: cannot open the store lock in {$dir}", \noneDB::LOCK_FAILED);
+        }
+        if ($created) {
+            $this->io->setPermissions($dir . 'STORE.LOCK');
         }
         try {
             if ($nonBlocking) {
@@ -25939,8 +25295,6 @@ final class Writer
 
     private $k;
 
-    private $rt;
-
     private $autoCreateDB;
     private $shardingEnabled;
     private $checkpoints;
@@ -25958,7 +25312,6 @@ final class Writer
     public function __construct(\noneDB\Internal\Core\Kernel $k)
     {
         $this->k = $k;
-        $this->rt = $k->rt;
         unset($this->checkpoints, $this->compaction, $this->db, $this->findFilter, $this->layoutSwitch, $this->records, $this->rules, $this->scope, $this->segments, $this->shardMeta, $this->shardRouter);
     }
 
@@ -25998,7 +25351,6 @@ final class Writer
         $this->shardMeta = null;
         $this->shardRouter = null;
         $this->k = null;
-        $this->rt = null;
     }
 
 
@@ -27466,7 +26818,7 @@ class noneDBQuery {
      */
     public function like(string $field, string $pattern): self
     {
-        $this->likeFilters[] = ['field' => $field, 'pattern' => $pattern, 'like' => \noneDB\Internal\Query\Matcher::likeSpec($pattern)];
+        $this->likeFilters[] = ['field' => $field, 'like' => \noneDB\Internal\Query\Matcher::likeSpec($pattern)];
         return $this;
     }
 
@@ -27560,7 +26912,8 @@ class noneDBQuery {
      */
     public function whereIn(string $field, array $values): self
     {
-        $this->whereInFilters[] = ['field' => $field, 'values' => \noneDB\Internal\Query\Matcher::membership(array_values($values)), 'raw' => array_values($values)];
+        $values = array_values($values);
+        $this->whereInFilters[] = ['field' => $field, 'values' => \noneDB\Internal\Query\Matcher::membership($values), 'raw' => $values];
         return $this;
     }
 
@@ -27603,7 +26956,7 @@ class noneDBQuery {
      */
     public function notLike(string $field, string $pattern): self
     {
-        $this->notLikeFilters[] = ['field' => $field, 'pattern' => $pattern, 'like' => \noneDB\Internal\Query\Matcher::likeSpec($pattern)];
+        $this->notLikeFilters[] = ['field' => $field, 'like' => \noneDB\Internal\Query\Matcher::likeSpec($pattern)];
         return $this;
     }
 
@@ -27815,8 +27168,6 @@ class noneDBQuery {
                 case 'withinPolygon':
                     $rows = $this->db->withinPolygon($this->dbname, $filter['field'], $filter['polygon']);
                     break;
-                default:
-                    $rows = [];
             }
             $keyed = [];
             foreach ($rows as $row) {
@@ -27864,7 +27215,7 @@ class noneDBQuery {
         }
         $and = $node === null ? [] : [$node];
         foreach ($this->whereInFilters as $filter) {
-            $and[] = \noneDB\Internal\Query\Planner::inPlan($filter['field'], $filter['raw'] ?? []);
+            $and[] = \noneDB\Internal\Query\Planner::inPlan($filter['field'], $filter['raw']);
         }
         foreach ($this->betweenFilters as $between) {
             $and[] = ['range', $between['field'], '$gte', $between['min']];
@@ -28238,10 +27589,9 @@ class noneDBQuery {
     {
         $groups = [];
         // Exact identity (as distinct()): json_encode() followed serialize_precision and split -0.0 from 0.0
-        $valueKey = $this->kernel()->values->valueKeyFunction();
         foreach ($records as $record) {
             $value = \noneDB\Internal\Query\Values::fieldValue($record, $this->groupByField);
-            $groupKey = $valueKey($value);
+            $groupKey = \noneDB\Internal\Query\Values::valueKey($value);
             if (!isset($groups[$groupKey])) {
                 $groups[$groupKey] = ['_group' => $value, '_items' => [], '_count' => 0];
             }
@@ -28277,14 +27627,13 @@ class noneDBQuery {
         // array_multisort with the same comparison as <=>. The original position is the last column,
         // so records that compare equal keep their order (a stable sort on every PHP version).
         $records = array_values($records);
-        $sortKey = $this->kernel()->values->sortKeyFunction();
         $columns = [];
         foreach ($this->sortKeys as $sk) {
             $kinds = [];
             $values = [];
             $field = $sk['field'];
             foreach ($records as $record) {
-                [$kinds[], $values[]] = $sortKey(is_array($record) ? ($record[$field] ?? \noneDB\Internal\Query\Values::fieldValue($record, $field)) : null);
+                [$kinds[], $values[]] = \noneDB\Internal\Query\Values::sortKey($record[$field] ?? \noneDB\Internal\Query\Values::fieldValue($record, $field));
             }
             $order = $sk['order'] === 'desc' ? SORT_DESC : SORT_ASC;
             array_push($columns, $kinds, $order, SORT_REGULAR, $values, $order, SORT_REGULAR);
@@ -28568,16 +27917,6 @@ class noneDBQuery {
     }
 
     /**
-     * Run a write under the database's exclusive lock, so selecting and writing are one atomic step
-     * ($op: the operation, for getDurability())
-     */
-    private function withWriteLock(callable $fn, string $op)
-    {
-        $dbname = $this->kernel()->layout->normalizeDbName($this->dbname);
-        return $this->kernel()->locks->withLock($dbname, true, $fn, $op);
-    }
-
-    /**
      * Get first matching record
      * @return array|null
      */
@@ -28720,12 +28059,10 @@ class noneDBQuery {
     public function min(string $field)
     {
         $min = null;
-        $found = false;
-        $this->eachResult(function (array $record) use ($field, &$min, &$found) {
+        $this->eachResult(function (array $record) use ($field, &$min) {
             $value = \noneDB\Internal\Query\Values::fieldValue($record, $field);
-            if ($value !== null && (!$found || \noneDB\Internal\Query\Values::compareSortValues($value, $min) < 0)) {
+            if ($value !== null && ($min === null || \noneDB\Internal\Query\Values::compareSortValues($value, $min) < 0)) {
                 $min = $value;
-                $found = true;
             }
         });
         return $min;
@@ -28739,12 +28076,10 @@ class noneDBQuery {
     public function max(string $field)
     {
         $max = null;
-        $found = false;
-        $this->eachResult(function (array $record) use ($field, &$max, &$found) {
+        $this->eachResult(function (array $record) use ($field, &$max) {
             $value = \noneDB\Internal\Query\Values::fieldValue($record, $field);
-            if ($value !== null && (!$found || \noneDB\Internal\Query\Values::compareSortValues($value, $max) > 0)) {
+            if ($value !== null && ($max === null || \noneDB\Internal\Query\Values::compareSortValues($value, $max) > 0)) {
                 $max = $value;
-                $found = true;
             }
         });
         return $max;
@@ -28950,7 +28285,7 @@ class noneDBQuery {
             return;
         }
         $top = $kernel->locks->withReadLock($dbname, function () use ($kernel, $dbname) {
-            $info = $kernel->segments->dbExists($dbname) ? $kernel->shardInfo->getShardInfoUnlocked($dbname) : false;
+            $info = $kernel->shardInfo->getShardInfoUnlocked($dbname);
             return $info === false ? -1 : $info['nextKey'] - 1;
         });
         // Windows of keys: each one costs its width, so the whole cursor costs the keys once
@@ -29293,7 +28628,9 @@ class noneDBQuery {
                 return $this->delete();
             });
         }
-        return $this->withWriteLock(function () {
+        // Under the database's exclusive lock: selecting and writing are one atomic step
+        $dbname = $this->kernel()->layout->normalizeDbName($this->dbname);
+        return $this->kernel()->locks->withLock($dbname, true, function () {
             $n = 0;
             $this->eachTargetSegment(function (string $dbname, ?int $segment, array $records) use (&$n) {
                 $n += $this->kernel()->writer->deleteSegmentRecords($dbname, $segment, $records);

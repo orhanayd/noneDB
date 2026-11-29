@@ -77,8 +77,6 @@ final class Kernel
     public $spatialIndexApi;
     /** @var \noneDB\Internal\Query\FindFilter */
     public $findFilter;
-    /** @var \noneDB\Internal\Query\Values */
-    public $values;
     /** @var \noneDB\Internal\Query\Planner */
     public $planner;
     /** @var \noneDB\Internal\Query\QueryMethods */
@@ -133,7 +131,6 @@ final class Kernel
     public $bufferSizeLimit = 1048576;         // 1MB buffer size limit per buffer
     public $bufferCountLimit = 10000;          // Max records per buffer (safety limit)
     public $bufferFlushInterval = 30;          // Seconds between auto-flush (0 = disabled)
-    public $bufferAutoFlushOnShutdown = true;  // Register shutdown handler for flush
 
     // Buffer state tracking (runtime)
     public $bufferLastFlush = [];              // Track last flush time per DB/shard
@@ -168,7 +165,6 @@ final class Kernel
     public $spatialIndexEnabled = true;      // Enable spatial R-tree indexing
     public $spatialIndexCache = [];          // spatial index path -> index
     public $globalSpatialIndexCache = [];    // global spatial index path -> index
-    public $rtreeNodeSize = 32;              // Max entries per R-tree node
     public $appendMismatch = false;          // appendToFile(): the file didn't have the expected size
     public $dataSizes = [];                  // data path -> size, until another process writes (global index skips)
     public $dataEpochs = [];                 // data path -> segment epoch read from its checkpoint (global index entries)
@@ -235,7 +231,6 @@ final class Kernel
         'rtree' => \noneDB\Internal\Index\Spatial\RTree::class,
         'spatialIndexApi' => \noneDB\Internal\Index\Spatial\SpatialIndexApi::class,
         'findFilter' => \noneDB\Internal\Query\FindFilter::class,
-        'values' => \noneDB\Internal\Query\Values::class,
         'planner' => \noneDB\Internal\Query\Planner::class,
         'queryMethods' => \noneDB\Internal\Query\QueryMethods::class,
         'aggregation' => \noneDB\Internal\Query\Aggregation::class,
@@ -258,7 +253,7 @@ final class Kernel
     public function __construct($config = null)
     {
         $this->rt = Runtime::get();
-        unset($this->config, $this->cache, $this->store, $this->layout, $this->segments, $this->checkpoints, $this->records, $this->writer, $this->buffer, $this->locks, $this->snapshot, $this->scope, $this->recoveryLog, $this->recovery, $this->txnJournal, $this->io, $this->sync, $this->shardMeta, $this->shardRouter, $this->layoutSwitch, $this->shardInfo, $this->secondary, $this->fieldIndex, $this->globalFieldIndex, $this->fieldIndexApi, $this->geoJson, $this->geometry, $this->rtree, $this->spatialIndexApi, $this->findFilter, $this->values, $this->planner, $this->queryMethods, $this->aggregation, $this->utility, $this->spatialQueries, $this->crud, $this->transaction, $this->db, $this->integrity, $this->metrics, $this->maintenance, $this->compaction, $this->keyMaintenance, $this->backupRestore, $this->rules, $this->unique, $this->ttl);
+        $this->unsetServices();
         $this->linkCaches();
         $this->config->initialize($config);
     }
@@ -310,7 +305,7 @@ final class Kernel
 
     private function unsetServices(): void
     {
-        unset($this->config, $this->cache, $this->store, $this->layout, $this->segments, $this->checkpoints, $this->records, $this->writer, $this->buffer, $this->locks, $this->snapshot, $this->scope, $this->recoveryLog, $this->recovery, $this->txnJournal, $this->io, $this->sync, $this->shardMeta, $this->shardRouter, $this->layoutSwitch, $this->shardInfo, $this->secondary, $this->fieldIndex, $this->globalFieldIndex, $this->fieldIndexApi, $this->geoJson, $this->geometry, $this->rtree, $this->spatialIndexApi, $this->findFilter, $this->values, $this->planner, $this->queryMethods, $this->aggregation, $this->utility, $this->spatialQueries, $this->crud, $this->transaction, $this->db, $this->integrity, $this->metrics, $this->maintenance, $this->compaction, $this->keyMaintenance, $this->backupRestore, $this->rules, $this->unique, $this->ttl);
+        unset($this->config, $this->cache, $this->store, $this->layout, $this->segments, $this->checkpoints, $this->records, $this->writer, $this->buffer, $this->locks, $this->snapshot, $this->scope, $this->recoveryLog, $this->recovery, $this->txnJournal, $this->io, $this->sync, $this->shardMeta, $this->shardRouter, $this->layoutSwitch, $this->shardInfo, $this->secondary, $this->fieldIndex, $this->globalFieldIndex, $this->fieldIndexApi, $this->geoJson, $this->geometry, $this->rtree, $this->spatialIndexApi, $this->findFilter, $this->planner, $this->queryMethods, $this->aggregation, $this->utility, $this->spatialQueries, $this->crud, $this->transaction, $this->db, $this->integrity, $this->metrics, $this->maintenance, $this->compaction, $this->keyMaintenance, $this->backupRestore, $this->rules, $this->unique, $this->ttl);
     }
 
     /**
