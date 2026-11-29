@@ -800,6 +800,16 @@ final class Formats
     }
 
     /** The open header of a transaction: bytes 128–255 of LOCK, space padded */
+    /**
+     * The id of a transaction over the databases of $locators (STORAGE_FORMAT.md §7.4): 16 hex digits of its own, then
+     * the first 16 hex digits of the sha256 of "nonedb4/txn/" and the locators, sorted, separated by spaces
+     */
+    public static function transactionId(array $locators, string $own = '5f1c0a2be7d94c36'): string
+    {
+        sort($locators, SORT_STRING);
+        return $own . substr(hash('sha256', 'nonedb4/txn/' . implode(' ', $locators)), 0, 16);
+    }
+
     public static function transactionHeader(string $id, string $epoch, int $generation): string
     {
         $text = "T1 $id $epoch $generation";

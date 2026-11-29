@@ -403,6 +403,37 @@ class TransactionFailureTest extends RegressionTestCase
     }
 
     /**
+     * @test STORAGE_FORMAT.md §7.4: the id of a transaction is 16 hex digits of its own and the digest of the databases
+     * named in transaction(); two transactions over the same databases have ids of their own
+     */
+    public function theIdOfATransactionIsItsOwnAndMadeOfItsDatabases(): void
+    {
+        $db = $this->db(['shardingEnabled' => false]);
+        $this->seed($db, 'a', 2);
+        $this->seed($db, 'b', 2);
+        $ids = [];
+        $this->setFaultHook(function ($point, $context) use (&$ids) {
+            if ($point === 'txn:begin') {
+                $ids[] = $context['id'];
+            }
+        });
+        foreach ([1, 2] as $round) {
+            $db->transaction(['b', 'a'], function (\noneDB $t) use ($round) {
+                $t->update('a', [['key' => 0], ['set' => ['w' => $round]]]);
+                $t->update('b', [['key' => 0], ['set' => ['w' => $round]]]);
+            });
+        }
+        $this->setFaultHook(null);
+        $this->assertCount(4, $ids, 'each transaction begins in both databases');
+        $this->assertSame([$ids[0], $ids[2]], [$ids[1], $ids[3]], 'one id per transaction');
+        $this->assertNotSame($ids[0], $ids[2], 'two transactions, two ids');
+        $named = [$this->locatorOf('a'), $this->locatorOf('b')];
+        foreach ([$ids[0], $ids[2]] as $id) {
+            $this->assertSame(Formats::transactionId($named, substr($id, 0, 16)), $id, 'the id is made of the named databases');
+        }
+    }
+
+    /**
      * @test STORAGE_FORMAT.md §7.4: the temp file of the marker is closed before its rename (Windows renames no open
      * file), and the rename takes it whole
      */

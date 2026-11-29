@@ -2225,6 +2225,25 @@ final class LockManager
 
 
 
+    public function readWhileHeld(callable $read, string $what)
+    {
+        $until = microtime(true) + ($this->lockTimeout > 0 ? $this->lockTimeout : 5.0);
+        while (($value = $read()) === false) {
+            if (microtime(true) >= $until) {
+                $this->metrics['lockTimeouts']++;
+                throw new \RuntimeException("noneDB: timed out reading {$what}: another process holds it, or it can't be read", \noneDB::LOCK_FAILED);
+            }
+            usleep($this->lockRetryDelay);
+        }
+        return $value;
+    }
+
+
+
+
+
+
+
 
 
 
@@ -3797,7 +3816,7 @@ namespace noneDB\Internal\Core {
 
 use noneDB\Internal\Cache\Runtime;
 
-use function array_values, bin2hex, count, is_array, ksort, microtime, random_bytes;
+use function array_keys, array_values, count, is_array, ksort, microtime;
 
 use const LOCK_SH, SORT_STRING;
 
@@ -3908,7 +3927,7 @@ final class Transaction
             $this->store->openStore(true);
         }
         $this->txn = [
-            'id' => bin2hex(random_bytes(16)), 'locks' => $locks, 'dbs' => $declared, 'durable' => $this->durable,
+            'id' => \noneDB\Internal\Recovery\TxnJournal::transactionId(array_keys($locks)), 'locks' => $locks, 'dbs' => $declared, 'durable' => $this->durable,
 
             'state' => 'open',
             'failed' => null,
@@ -18572,9 +18591,9 @@ final class RollbackScope
 }
 namespace noneDB\Internal\Recovery {
 
-use function basename, bin2hex, clearstatcache, crc32, dirname, fclose, file_exists, file_get_contents, filesize, fopen,
-fflush, fread, fseek, fstat, is_array, is_file, is_string, max, min, preg_match, random_bytes, scandir, sprintf,
-str_pad, str_repeat, strlen, strpos, strrpos, substr, unlink;
+use function array_diff, array_keys, basename, bin2hex, clearstatcache, crc32, dirname, fclose, file_exists,
+file_get_contents, filesize, fopen, fflush, fread, fseek, fstat, hash, implode, is_array, is_file, is_string, max, min,
+preg_match, random_bytes, scandir, sprintf, str_pad, str_repeat, strlen, strpos, strrpos, substr, unlink;
 
 
 
@@ -18908,9 +18927,13 @@ final class TxnJournal
     {
         $databases = [];
         foreach ($writers as $lock => $dbname) {
-            $databases[] = ['locator' => substr(basename(dirname($lock)), 0, 32), 'databaseId' => $this->layout->readFormatRecord($dbname)['databaseId'] ?? null];
+            $databases[] = ['locator' => self::locatorOf($lock), 'databaseId' => $this->layout->readFormatRecord($dbname)['databaseId'] ?? null];
         }
-        $record = \noneDB\Internal\Storage\StoreRecord::sealRecord(['magic' => 'NONEDB4', 'kind' => 'txn', 'id' => $id, 'databases' => $databases]);
+        $declared = [];
+        foreach ($this->txn['locks'] as $lock => $dbname) {
+            $declared[] = self::locatorOf($lock);
+        }
+        $record = \noneDB\Internal\Storage\StoreRecord::sealRecord(['magic' => 'NONEDB4', 'kind' => 'txn', 'id' => $id, 'declared' => $declared, 'databases' => $databases]);
         $path = $this->markerPath($id);
         if (!$this->io->makeDirectory(dirname($path))) {
             throw new \RuntimeException('noneDB: cannot create ' . dirname($path));
@@ -19101,7 +19124,7 @@ final class TxnJournal
         if ($header['generation'] !== $generation) {
             throw new \RuntimeException("noneDB: database '{$dbname}' has a transaction of generation {$header['generation']} to undo, its generation is {$generation}", \noneDB::FORMAT_DAMAGED);
         }
-        $committed = $this->markerCommits($dbname, $id);
+        $committed = $this->markerCommits($dbname, $id, $lock);
         if ($committed && $this->durable) {
 
 
@@ -19237,6 +19260,31 @@ final class TxnJournal
 
 
 
+
+
+
+
+    public static function transactionId(array $locks): string
+    {
+        $locators = [];
+        foreach ($locks as $lock) {
+            $locators[] = self::locatorOf($lock);
+        }
+        return bin2hex(random_bytes(8)) . self::digestOf($locators);
+    }
+
+
+    private static function digestOf(array $locators): string
+    {
+        return substr(hash('sha256', 'nonedb4/txn/' . implode(' ', $locators)), 0, 16);
+    }
+
+    private static function locatorOf(string $lock): string
+    {
+        return substr(basename(dirname($lock)), 0, 32);
+    }
+
+
     public function markerPath(string $id): string
     {
         return $this->dbDir . '.nonedb-maintenance/txn/' . $id;
@@ -19251,7 +19299,9 @@ final class TxnJournal
 
 
 
-    private function markerCommits($dbname, string $id): bool
+
+
+    private function markerCommits($dbname, string $id, $lock): bool
     {
         $path = $this->markerPath($id);
         $raw = @file_get_contents($path);
@@ -19262,7 +19312,69 @@ final class TxnJournal
             }
             throw new \RuntimeException("noneDB: cannot read {$path}, the marker of the transaction database '{$dbname}' has to settle: nothing was changed");
         }
-        return self::markerRecord($raw, $id) !== null;
+        $record = self::markerRecord($raw, $id);
+        if ($record === null) {
+            return false;
+        }
+        $this->checkRecord($dbname, $id, $lock, $record);
+        return true;
+    }
+
+
+
+
+
+
+
+
+
+    private function checkRecord($dbname, string $id, $lock, array $record): void
+    {
+        $declared = self::declaredOf($record, $id);
+        $written = [];
+        foreach (is_array($record['databases'] ?? null) ? $record['databases'] : [] as $database) {
+            $written[(string)($database['locator'] ?? '')] = $database['databaseId'] ?? null;
+        }
+        $locator = self::locatorOf($lock);
+        $problem = null;
+        if ($declared === null) {
+            $problem = 'its list of the databases of the transaction is not the one of its id';
+        } elseif (array_diff(array_keys($written), $declared) !== []) {
+            $problem = 'it lists a database the transaction did not name';
+        } elseif (($written[$locator] ?? null) !== ($this->layout->readFormatRecord($dbname)['databaseId'] ?? null)) {
+            $problem = 'it does not list this database';
+        } else {
+            foreach (array_diff($declared, array_keys($written)) as $other) {
+                $header = $this->locks->readWhileHeld(function () use ($other) {
+                    return $this->lockHeader($this->dbDir . $other . '.ndb4/LOCK');
+                }, "the lock file of {$other}.ndb4, a database of the transaction database '{$dbname}' has to settle (nothing was changed)");
+                if (($header['id'] ?? null) === $id) {
+                    $problem = "{$other}.ndb4 holds the transaction, and it does not list it";
+                    break;
+                }
+            }
+        }
+        if ($problem !== null) {
+            throw new \RuntimeException("noneDB: the marker of the transaction database '{$dbname}' has to settle contradicts the databases: {$problem}; nothing was changed", \noneDB::FORMAT_DAMAGED);
+        }
+    }
+
+
+
+
+
+    private static function declaredOf(array $record, string $id): ?array
+    {
+        $declared = $record['declared'] ?? null;
+        if (!is_array($declared)) {
+            return null;
+        }
+        foreach ($declared as $locator) {
+            if (!is_string($locator) || preg_match('/^[0-9a-f]{32}$/D', $locator) !== 1) {
+                return null;
+            }
+        }
+        return self::digestOf($declared) === substr($id, 16) ? $declared : null;
     }
 
 
@@ -19303,6 +19415,7 @@ final class TxnJournal
 
 
 
+
     public function removeMarkerIfUnused(string $id, ?string $done = null): void
     {
         $raw = @file_get_contents($this->markerPath($id));
@@ -19310,14 +19423,16 @@ final class TxnJournal
             return;
         }
         $record = self::markerRecord($raw, $id);
-        $directories = [];
-        foreach (is_array($record['databases'] ?? null) ? $record['databases'] : [] as $database) {
-            $directories[] = ($database['locator'] ?? '') . '.ndb4';
-        }
-        foreach ($directories as $directory) {
-            $path = $this->dbDir . $directory . '/LOCK';
-            if (preg_match('/^[0-9a-f]{32}\.ndb4$/D', (string)$directory) === 1 && $path !== $done && !$this->needsNoMarker($id, $path)) {
+        if ($record !== null) {
+            $declared = self::declaredOf($record, $id);
+            if ($declared === null) {
                 return;
+            }
+            foreach ($declared as $locator) {
+                $path = $this->dbDir . $locator . '.ndb4/LOCK';
+                if ($path !== $done && !$this->needsNoMarker($id, $path)) {
+                    return;
+                }
             }
         }
         $this->removeMarker($id);
@@ -19330,22 +19445,41 @@ final class TxnJournal
 
     private function needsNoMarker(string $id, string $path): bool
     {
+        return $this->throughLockFile($path, true, function ($header, $fp) use ($id, $path) {
+            return $header !== false && ($header['id'] ?? null) !== $id && (!$this->durable || $this->sync->syncHandle($fp, $path) === true);
+        });
+    }
 
+
+    private function lockHeader(string $path)
+    {
+        return $this->throughLockFile($path, null, function ($header) {
+            return $header;
+        });
+    }
+
+
+
+
+
+
+
+    private function throughLockFile(string $path, $absent, callable $then)
+    {
         $fp = $this->lockRegistry[$path]['fp'] ?? null;
         $held = $fp !== null;
         if (!$held) {
             clearstatcache(true, $path);
             if (!is_file($path)) {
-                return true;
+                return $absent;
             }
             $fp = @fopen($path, 'rb');
             if ($fp === false) {
-                return false;
+                return $then(false, null);
             }
         }
         try {
-            $header = $this->headerThrough($fp);
-            return $header !== false && ($header['id'] ?? null) !== $id && (!$this->durable || $this->sync->syncHandle($fp, $path) === true);
+            return $then($this->headerThrough($fp), $fp);
         } finally {
             if (!$held) {
                 fclose($fp);

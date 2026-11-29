@@ -300,6 +300,20 @@ class PowerLossSimulationTest extends RegressionTestCase
 
     private const TXN = '5f1c0a2be7d94c36a8b1f0e2d3c4b5a6';
 
+    /**
+     * The id of the transaction a test leaves (leaveTransaction()) and whose marker it makes: TXN, or one made of the
+     * databases of a committed transaction (txnOf()), which its marker's record has to match (§7.4)
+     */
+    private $txn = self::TXN;
+
+    /** The id of a transaction over the databases $names of the key $key (§7.4), with TXN's first half */
+    private function txnOf(array $names, string $key = self::SECRET): string
+    {
+        return Formats::transactionId(array_map(function ($name) use ($key) {
+            return $this->locatorOf($name, $key);
+        }, $names), substr(self::TXN, 0, 16));
+    }
+
     /** Layouts of the databases the transaction states are put on: the settings, and the shard of key 1 and of key 12 */
     public static function transactionLayouts(): array
     {
@@ -333,7 +347,7 @@ class PowerLossSimulationTest extends RegressionTestCase
             if (!isset($files[$segment])) {
                 $size = filesize($data);
                 $files[$segment] = [$data, $size, ''];
-                $lines .= Formats::transactionFileLine(self::TXN, $segment, $size, hash('crc32b', (string)file_get_contents($data, false, null, max(0, $size - 256))), 0);
+                $lines .= Formats::transactionFileLine($this->txn, $segment, $size, hash('crc32b', (string)file_get_contents($data, false, null, max(0, $size - 256))), 0);
             }
             $files[$segment][2] .= $bytes;
             if (($with['appends'] ?? true) !== false) {
@@ -343,7 +357,7 @@ class PowerLossSimulationTest extends RegressionTestCase
         $state = $this->lockState($name);
         $generation = json_decode((string)file_get_contents($this->dbPath($name, 'current')), true)['generation'];
         $record = str_pad(rtrim($state['gen'] . ':' . $state['epoch'] . ' ' . ($with['record'] ?? 'm')), 128);
-        $header = $with['header'] ?? Formats::transactionHeader(self::TXN, $with['epoch'] ?? $state['epoch'], $with['generation'] ?? $generation);
+        $header = $with['header'] ?? Formats::transactionHeader($this->txn, $with['epoch'] ?? $state['epoch'], $with['generation'] ?? $generation);
         if (!empty($with['crc'])) {
             $this->assertSame(1, preg_match('/^(T1 [0-9a-f]{32} [0-9a-f]{8} [0-9]+ [0-9a-f]{7})([0-9a-f])( *)$/D', $header, $m));
             $header = $m[1] . ($m[2] === '0' ? '1' : '0') . $m[3];
@@ -390,8 +404,8 @@ class PowerLossSimulationTest extends RegressionTestCase
             // what a power loss can make of the appended bytes: a size that reached the disk without them
             'the appended bytes are NUL bytes' => ['nul' => true],
             // lines of an earlier, longer transaction stay in the file after the empty line that ends this one
-            'lines of an earlier transaction follow' => ['after' => Formats::transactionFileLine(self::TXN, $segments[0], 0, '00000000', 0)
-                . Formats::transactionDerivedLine(self::TXN, 'segments/' . $segments[0] . '.kix')],
+            'lines of an earlier transaction follow' => ['after' => Formats::transactionFileLine($this->txn, $segments[0], 0, '00000000', 0)
+                . Formats::transactionDerivedLine($this->txn, 'segments/' . $segments[0] . '.kix')],
             // a transaction over the flag of the write buffer and of the journal: the record keeps them
             'other flags in the record' => ['record' => 'b m'],
         ];
@@ -410,7 +424,7 @@ class PowerLossSimulationTest extends RegressionTestCase
             $this->assertState('pt', $config, "$case " . json_encode($config));
             $log = $this->db()->getRecoveryLog('pt');
             $this->assertSame(['transaction-rolled-back'], array_values(array_intersect(array_column($log, 'action'), ['transaction-rolled-back', 'transaction-completed', 'transaction-abandoned'])), $case);
-            $this->assertContains('txn.' . self::TXN, array_column($log, 'id'), $case);
+            $this->assertContains('txn.' . $this->txn, array_column($log, 'id'), $case);
             foreach ($files as $segment => [$data, $size, $bytes]) {
                 $kept = 'q.' . $segment . '.' . $size . '.' . strlen($bytes) . '.' . hash('sha256', $bytes) . '.bin';
                 $this->assertSame($bytes, (string)@file_get_contents($this->dbPath('pt', 'quarantine') . $kept), "$case: what was cut from $segment is kept");
@@ -451,13 +465,13 @@ class PowerLossSimulationTest extends RegressionTestCase
                 return Formats::transactionFileLine('0123456789abcdef0123456789abcdef', 'main', 0, '00000000', 0);
             },
             'a line that names a data file as derived' => function (string $line) use ($first) {
-                return Formats::transactionDerivedLine(self::TXN, 'segments/' . $first . '.jsonl');
+                return Formats::transactionDerivedLine($this->txn, 'segments/' . $first . '.jsonl');
             },
             'a line that names a file outside the generation' => function (string $line) {
-                return Formats::transactionDerivedLine(self::TXN, '../../FORMAT');
+                return Formats::transactionDerivedLine($this->txn, '../../FORMAT');
             },
             'a line of an unknown kind' => function (string $line) {
-                $text = substr(self::TXN, 0, 8) . ' x main 0';
+                $text = substr($this->txn, 0, 8) . ' x main 0';
                 return $text . ' ' . hash('crc32b', $text) . "\n";
             },
         ];
@@ -470,11 +484,11 @@ class PowerLossSimulationTest extends RegressionTestCase
             $data = $this->dbPath('pj', 'data', $shardOfKey1);
             clearstatcache();
             $size = filesize($data);
-            $good = Formats::transactionFileLine(self::TXN, $first, $size, hash('crc32b', (string)file_get_contents($data, false, null, max(0, $size - 256))), 0);
+            $good = Formats::transactionFileLine($this->txn, $first, $size, hash('crc32b', (string)file_get_contents($data, false, null, max(0, $size - 256))), 0);
             $other = $shardOfKey12 === null ? 'main' : 's' . $shardOfKey12;
             $this->leaveTransaction('pj', $shardOfKey1, $shardOfKey12, [
                 'appends' => false,
-                'lines' => $good . $tail($good) . Formats::transactionFileLine(self::TXN, $other === $first ? 'main' : $other, 0, '00000000', 0),
+                'lines' => $good . $tail($good) . Formats::transactionFileLine($this->txn, $other === $first ? 'main' : $other, 0, '00000000', 0),
             ]);
             file_put_contents($data, '{"n":1,"c":"TXN","loc":{"type":"Point","coordinates":[1,0.5]},"key":1}' . "\n", FILE_APPEND);
             $this->assertState('pj', $config, "$case " . json_encode($config));
@@ -491,7 +505,7 @@ class PowerLossSimulationTest extends RegressionTestCase
      */
     public function whatIsNoPendingTransactionIsNeverUndone(array $config, ?int $shardOfKey1, ?int $shardOfKey12): void
     {
-        $open = Formats::transactionHeader(self::TXN, '00000000', 1);
+        $open = Formats::transactionHeader($this->txn, '00000000', 1);
         $maintenance = [
             '"m" and a header of spaces' => ['header' => str_repeat(' ', 128)],
             '"m" and a header of NUL bytes' => ['header' => str_repeat("\0", 128)],
@@ -535,18 +549,18 @@ class PowerLossSimulationTest extends RegressionTestCase
         ksort($expected);
         $this->assertSame($expected, array_column($db->find('pm', 0), 'c', 'n'), 'abandoned: what the transaction wrote is read');
         $report = $db->checkIntegrity('pm');
-        $this->assertSame([false, false, ['id' => self::TXN, 'state' => 'abandoned']], [$report['ok'], $report['pendingRecovery'], $report['transaction']]);
+        $this->assertSame([false, false, ['id' => $this->txn, 'state' => 'abandoned']], [$report['ok'], $report['pendingRecovery'], $report['transaction']]);
         $this->assertSame([], array_merge($report['badLines'], $report['tornTail'], $report['indexMismatches']), 'abandoned: nothing else is wrong');
         $this->assertFalse($db->getMetrics('pm')['database']['state']['recoveryPending']);
         // a write that is not journaled leaves the header as it is
         $this->assertSame(1, $db->insert('pm', ['n' => 50, 'c' => 'c50', 'loc' => ['type' => 'Point', 'coordinates' => [50, 25]]])['n']);
-        $this->assertSame(['id' => self::TXN, 'state' => 'abandoned'], $db->checkIntegrity('pm')['transaction']);
+        $this->assertSame(['id' => $this->txn, 'state' => 'abandoned'], $db->checkIntegrity('pm')['transaction']);
         $this->assertNotContains('transaction-abandoned', array_column($db->getRecoveryLog('pm'), 'action'));
         // the next journaled write logs it and puts its own header in its place
         $this->assertCount(1, $db->bulkWrite('pm', [['update', ['n' => 50], ['set' => ['c' => 'c51']]]])['results']);
         $log = $db->getRecoveryLog('pm');
         $this->assertSame(['transaction-abandoned'], array_values(array_intersect(array_column($log, 'action'), ['transaction-abandoned', 'transaction-rolled-back', 'txn-undo'])));
-        $this->assertContains('txn.' . self::TXN, array_column($log, 'id'));
+        $this->assertContains('txn.' . $this->txn, array_column($log, 'id'));
         $report = $db->checkIntegrity('pm');
         $this->assertNull($report['transaction']);
         $this->assertTrue($report['ok'], json_encode($report));
@@ -636,6 +650,7 @@ class PowerLossSimulationTest extends RegressionTestCase
      */
     public function aPendingTransactionWhoseMarkerExistsIsCompleted(array $config, ?int $shardOfKey1, ?int $shardOfKey12): void
     {
+        $this->txn = $this->txnOf(['pc']); // a committed transaction over them (§7.4)
         foreach (['the record of its transaction'] as $case) {
             $this->cleanTestDirectory();
             $this->build('pc', $config);
@@ -670,12 +685,13 @@ class PowerLossSimulationTest extends RegressionTestCase
      */
     public function aMarkerStaysWhileADatabaseNamesIt(array $config, ?int $shardOfKey1, ?int $shardOfKey12): void
     {
+        $this->txn = $this->txnOf(['pa', 'pb']); // a committed transaction over them (§7.4)
         $contents = [
             'a marker that names its databases' => function () {
-                return $this->markerRecord(self::TXN, ['pa', 'pb']);
+                return $this->markerRecord($this->txn, ['pa', 'pb']);
             },
         ];
-        $marker = $this->testDbDir . '.nonedb-maintenance/txn/' . self::TXN;
+        $marker = $this->testDbDir . '.nonedb-maintenance/txn/' . $this->txn;
         $expected = [1 => 'TXN', 12 => 'TXN2'] + $this->expected();
         ksort($expected);
         foreach ($contents as $case => $content) {
@@ -702,7 +718,7 @@ class PowerLossSimulationTest extends RegressionTestCase
                 clearstatcache();
                 $this->assertFileExists($marker, "$at: {$order[1]} still names the marker");
                 $area = Formats::transactionArea($this->dbPath($order[1], 'lock'));
-                $this->assertSame(self::TXN, $area['header']['id'] ?? null, "$at: {$order[1]} is pending still");
+                $this->assertSame($this->txn, $area['header']['id'] ?? null, "$at: {$order[1]} is pending still");
 
                 \noneDB::clearStaticCache(); // the second database is completed by another process
                 $db = $this->db($config);
@@ -816,6 +832,7 @@ class PowerLossSimulationTest extends RegressionTestCase
      */
     public function aMarkerStaysWhileALockFileCannotBeRead(string $how): void
     {
+        $this->txn = $this->txnOf(['pa', 'pb']); // a committed transaction over them (§7.4)
         $config = ['shardingEnabled' => false];
         $expected = [1 => 'TXN', 12 => 'TXN2'] + $this->expected();
         ksort($expected);
@@ -880,7 +897,7 @@ class PowerLossSimulationTest extends RegressionTestCase
                 return $this->markerRecord('0123456789abcdef0123456789abcdef', ['pa', 'pb']);
             },
             'a record of another kind' => function (string $record) {
-                return $this->sealRecord(['magic' => 'NONEDB4', 'kind' => 'store', 'id' => self::TXN, 'databases' => []]);
+                return $this->sealRecord(['magic' => 'NONEDB4', 'kind' => 'store', 'id' => $this->txn, 'databases' => []]);
             },
             'no record' => function (string $record) {
                 return "no record\n";
@@ -892,10 +909,10 @@ class PowerLossSimulationTest extends RegressionTestCase
             $this->build('pb', $config);
             $this->leaveTransaction('pa', $shardOfKey1, $shardOfKey12);
             $this->leaveTransaction('pb', $shardOfKey1, $shardOfKey12);
-            $record = $this->markerRecord(self::TXN, ['pa', 'pb']);
-            $this->makeMarker(self::TXN . '.tmp0a1b2c3d', $record); // the whole record, never renamed
+            $record = $this->markerRecord($this->txn, ['pa', 'pb']);
+            $this->makeMarker($this->txn . '.tmp0a1b2c3d', $record); // the whole record, never renamed
             if ($content !== null) {
-                $this->makeMarker(self::TXN, $content($record));
+                $this->makeMarker($this->txn, $content($record));
             }
             \noneDB::clearStaticCache();
             $db = $this->db($config);
@@ -920,6 +937,7 @@ class PowerLossSimulationTest extends RegressionTestCase
      */
     public function aMarkerThatCannotBeReadDecidesNothing(): void
     {
+        $this->txn = $this->txnOf(['pa', 'pb']); // a committed transaction over them (§7.4)
         if (PHP_OS_FAMILY === 'Windows' || (function_exists('posix_geteuid') && posix_geteuid() === 0)) {
             $this->markTestSkipped('needs a file an unprivileged process can make unreadable');
         }
@@ -960,6 +978,7 @@ class PowerLossSimulationTest extends RegressionTestCase
      */
     public function aMarkerThatCannotBeReadAfterACompletionStays(): void
     {
+        $this->txn = $this->txnOf(['pa', 'pb']); // a committed transaction over them (§7.4)
         if (PHP_OS_FAMILY === 'Windows' || (function_exists('posix_geteuid') && posix_geteuid() === 0)) {
             $this->markTestSkipped('needs a file an unprivileged process can make unreadable');
         }
@@ -987,7 +1006,7 @@ class PowerLossSimulationTest extends RegressionTestCase
             chmod($this->markerOf(), 0640);
         }
         $this->assertSame(1, $made, 'the marker was made unreadable once');
-        $this->assertSame([self::TXN], $this->markerFiles(), 'the marker stays: it could not be read');
+        $this->assertSame([$this->txn], $this->markerFiles(), 'the marker stays: it could not be read');
         \noneDB::clearStaticCache(); // pb is completed by another process
         $db = $this->db($config);
         $this->assertSame($expected, array_column($db->find('pb', 0), 'c', 'n'), 'pb is completed too, not undone');
@@ -1006,7 +1025,7 @@ class PowerLossSimulationTest extends RegressionTestCase
         $this->build('pb', $config);
         $this->leaveTransaction('pa', null, null);
         $this->leaveTransaction('pb', null, null);
-        $this->makeMarker(self::TXN, '');
+        $this->makeMarker($this->txn, '');
         \noneDB::clearStaticCache();
         $removed = 0;
         $this->setFaultHook(function ($point, $context) use (&$removed) {
@@ -1036,24 +1055,229 @@ class PowerLossSimulationTest extends RegressionTestCase
         $config = ['shardingEnabled' => false];
         $this->build('pa', $config);
         $this->build('pb', $config);
-        $this->leaveTransaction('pa', null, null);
-        $this->leaveTransaction('pb', null, null);
         $gone = str_repeat('ab', 16);
         $this->assertTrue(mkdir($this->testDbDir . $gone . '.ndb4'));
-        $databases = [];
-        foreach (['pa', 'pb'] as $name) {
-            $databases[] = ['locator' => $this->locatorOf($name), 'databaseId' => json_decode((string)file_get_contents($this->dbPath($name, 'format')), true)['databaseId']];
-        }
-        $databases[] = ['locator' => $gone, 'databaseId' => 'x'];
-        $this->makeMarker(self::TXN, $this->sealRecord(['magic' => 'NONEDB4', 'kind' => 'txn', 'id' => self::TXN, 'databases' => $databases]));
+        $declared = [$this->locatorOf('pa'), $this->locatorOf('pb'), $gone];
+        $this->txn = Formats::transactionId($declared, substr(self::TXN, 0, 16));
+        $this->leaveTransaction('pa', null, null);
+        $this->leaveTransaction('pb', null, null);
+        $this->makeMarker($this->txn, $this->sealMarker($this->txn, $declared, array_merge($this->writtenTo(['pa', 'pb']), [['locator' => $gone, 'databaseId' => 'x']])));
         \noneDB::clearStaticCache();
         $db = $this->db($config);
         $expected = [1 => 'TXN', 12 => 'TXN2'] + $this->expected();
         ksort($expected);
         $this->assertSame($expected, array_column($db->find('pb', 0), 'c', 'n'), 'pb is completed');
-        $this->assertSame([self::TXN], $this->markerFiles(), 'pa still names the marker');
+        $this->assertSame([$this->txn], $this->markerFiles(), 'pa still names the marker');
         $this->assertSame($expected, array_column($db->find('pa', 0), 'c', 'n'), 'pa is completed');
         $this->assertSame([], $this->markerFiles(), 'the directory without a lock file names nothing: the marker goes');
+    }
+
+    /**
+     * @test §7.4 step 2: the marker's record is checked against what the databases of its transaction hold. Its list of
+     * the databases named in transaction() must be the one the id was made of, it must name the database that is
+     * settled (with the databaseId of its FORMAT), and every named database whose lock file holds the transaction must
+     * be one it names. A record that is sealed and valid and contradicts any of that (here: a record changed by hand,
+     * sealed again) decides nothing: every session of either database fails with FORMAT_DAMAGED, no file changes, the
+     * marker stays. Taken for a commit, the database it leaves out would be undone once the marker was gone, while the
+     * other one kept the transaction.
+     * @dataProvider transactionLayouts
+     */
+    public function aMarkerThatContradictsItsTransactionDecidesNothing(array $config, ?int $shardOfKey1, ?int $shardOfKey12): void
+    {
+        $this->txn = $this->txnOf(['pa', 'pb']);
+        $both = [$this->locatorOf('pa'), $this->locatorOf('pb')];
+        $cases = [
+            'it leaves out a database it wrote to' => function () use ($both) {
+                return $this->sealMarker($this->txn, $both, $this->writtenTo(['pa']));
+            },
+            'its list of the named databases is not the one of the id' => function () {
+                return $this->sealMarker($this->txn, [$this->locatorOf('pa')], $this->writtenTo(['pa']));
+            },
+            'it has no list of the named databases' => function () {
+                return $this->sealRecord(['magic' => 'NONEDB4', 'kind' => 'txn', 'id' => $this->txn, 'databases' => $this->writtenTo(['pa', 'pb'])]);
+            },
+            'it names a database with another identity' => function () use ($both) {
+                $written = $this->writtenTo(['pa', 'pb']);
+                $written[0]['databaseId'] = 'another';
+                $written[1]['databaseId'] = 'another';
+                return $this->sealMarker($this->txn, $both, $written);
+            },
+            'it names a database the transaction did not name' => function () use ($both) {
+                return $this->sealMarker($this->txn, $both, array_merge($this->writtenTo(['pa', 'pb']), [['locator' => str_repeat('cd', 16), 'databaseId' => 'x']]));
+            },
+        ];
+        foreach ($cases as $case => $record) {
+            $this->cleanTestDirectory();
+            $this->build('pa', $config);
+            $this->build('pb', $config);
+            $this->leaveTransaction('pa', $shardOfKey1, $shardOfKey12);
+            $this->leaveTransaction('pb', $shardOfKey1, $shardOfKey12);
+            $this->makeMarker($this->txn, $record());
+            $tree = $this->tree();
+            foreach (['pa', 'pb', 'pa'] as $name) {
+                $this->assertSame(\noneDB::FORMAT_DAMAGED, $this->codeOf(function () use ($config, $name) {
+                    $this->db($config)->find($name, 0);
+                }), "$case: $name");
+                $this->assertSame($tree, $this->tree(), "$case: $name: nothing was changed");
+            }
+            foreach (['pa', 'pb'] as $name) {
+                $area = Formats::transactionArea($this->dbPath($name, 'lock'));
+                $this->assertSame([['m'], $this->txn], [$area['flags'], $area['header']['id'] ?? null], "$case: $name stays pending");
+            }
+        }
+    }
+
+    /**
+     * @test §7.4 step 2: every entry of the record's list of named databases is a locator; no path is made of anything
+     * else (here an entry that would leave the store's directory, with an id made of the list as it is). Such a record
+     * decides nothing.
+     */
+    public function aListedNameThatIsNoLocatorDecidesNothing(): void
+    {
+        $config = ['shardingEnabled' => false];
+        $declared = ['../escape', $this->locatorOf('pa'), $this->locatorOf('pb')];
+        sort($declared, SORT_STRING);
+        $this->txn = Formats::transactionId($declared, substr(self::TXN, 0, 16));
+        $this->build('pa', $config);
+        $this->build('pb', $config);
+        $this->leaveTransaction('pa', null, null);
+        $this->leaveTransaction('pb', null, null);
+        $this->makeMarker($this->txn, $this->sealMarker($this->txn, $declared, $this->writtenTo(['pa', 'pb'])));
+        $tree = $this->tree();
+        foreach (['pa', 'pb'] as $name) {
+            $this->assertSame(\noneDB::FORMAT_DAMAGED, $this->codeOf(function () use ($config, $name) {
+                $this->db($config)->find($name, 0);
+            }), $name);
+        }
+        $this->assertSame($tree, $this->tree(), 'nothing was changed');
+    }
+
+    /**
+     * @test §7.4: a database named in transaction() and only read has no journal of the transaction; the marker does not
+     * list it among the databases written to, and it neither stops a decision nor keeps the marker. Nor does one that has
+     * no lock file at all (pd: no directory)
+     */
+    public function aNamedDatabaseThatWasOnlyReadDoesNotKeepAMarker(): void
+    {
+        $config = ['shardingEnabled' => false];
+        $this->txn = $this->txnOf(['pa', 'pb', 'pc', 'pd']);
+        foreach (['pa', 'pb', 'pc'] as $name) {
+            $this->build($name, $config);
+        }
+        $this->leaveTransaction('pa', null, null);
+        $this->leaveTransaction('pb', null, null);
+        $this->makeMarker($this->txn, $this->sealMarker($this->txn, [$this->locatorOf('pa'), $this->locatorOf('pb'), $this->locatorOf('pc'), $this->locatorOf('pd')], $this->writtenTo(['pa', 'pb'])));
+        $this->assertDirectoryDoesNotExist($this->testDbDir . $this->locatorOf('pd') . '.ndb4');
+        \noneDB::clearStaticCache();
+        $db = $this->db($config);
+        $expected = [1 => 'TXN', 12 => 'TXN2'] + $this->expected();
+        ksort($expected);
+        $this->assertSame($expected, array_column($db->find('pb', 0), 'c', 'n'), 'pb is completed');
+        $this->assertSame([$this->txn], $this->markerFiles(), 'pa still names the marker');
+        $this->assertSame($expected, array_column($db->find('pa', 0), 'c', 'n'), 'pa is completed');
+        $this->assertSame([], $this->markerFiles(), 'no database holds the transaction any more');
+        $this->assertSame($this->expected(), array_column($db->find('pc', 0), 'c', 'n'), 'pc is as it was');
+    }
+
+    /**
+     * @test §7.4 step 2: a database named in transaction() that the marker does not list as written to may still hold
+     * the transaction (that would contradict the marker), so its lock file is read; on Windows no other handle reads one
+     * that a process holds exclusively. While it can't be read it is read again after lockRetryDelay, as a lock is
+     * waited for: here it can be read again after two waits, and the databases are completed.
+     */
+    public function aNamedDatabaseWhoseLockFileCannotBeReadForAWhileIsWaitedFor(): void
+    {
+        if (PHP_OS_FAMILY === 'Windows' || (function_exists('posix_geteuid') && posix_geteuid() === 0)) {
+            $this->markTestSkipped('needs a file an unprivileged process can make unreadable');
+        }
+        $config = ['shardingEnabled' => false, 'lockTimeout' => 30];
+        $this->leaveTransactionWithAReadDatabase($config);
+        $lock = $this->dbPath('pc', 'lock');
+        $this->assertTrue(chmod($lock, 0));
+        $waits = 0;
+        Testing::set('sleepFn', function () use (&$waits, $lock) {
+            if (++$waits === 2) {
+                chmod($lock, 0640); // the other process lets go
+            }
+        });
+        try {
+            $db = $this->db($config);
+            $expected = [1 => 'TXN', 12 => 'TXN2'] + $this->expected();
+            ksort($expected);
+            $this->assertSame($expected, array_column($db->find('pa', 0), 'c', 'n'), 'pa is completed');
+        } finally {
+            Testing::set('sleepFn', null);
+            chmod($lock, 0640);
+        }
+        $this->assertSame(2, $waits, 'read again after each wait, until it could be read');
+        $this->assertSame($expected, array_column($db->find('pb', 0), 'c', 'n'), 'pb is completed');
+        $this->assertSame([], $this->markerFiles());
+    }
+
+    /**
+     * @test §7.4 step 2: a lock file of such a database that can't be read up to lockTimeout (5 s when it is 0: the session
+     * holds a lock the holder may wait for) decides nothing: the session fails with LOCK_FAILED, as when a lock can't be
+     * taken, a lock timeout is counted, and nothing has been changed. Once it can be read, the databases are completed.
+     * @dataProvider unreadableForLong
+     */
+    public function aNamedDatabaseWhoseLockFileCannotBeReadDecidesNothing(float $lockTimeout, float $waited): void
+    {
+        if (PHP_OS_FAMILY === 'Windows' || (function_exists('posix_geteuid') && posix_geteuid() === 0)) {
+            $this->markTestSkipped('needs a file an unprivileged process can make unreadable');
+        }
+        $config = ['shardingEnabled' => false, 'lockTimeout' => $lockTimeout];
+        $this->leaveTransactionWithAReadDatabase($config);
+        $tree = $this->tree();
+        $lock = $this->dbPath('pc', 'lock');
+        $this->assertTrue(chmod($lock, 0));
+        $db = $this->db($config);
+        $timeouts = $db->getMetrics()['process']['locks']['timeouts']; // (of the process)
+        $started = microtime(true);
+        try {
+            $db->find('pa', 0);
+            $thrown = null;
+        } catch (\RuntimeException $e) {
+            $thrown = $e;
+        } finally {
+            chmod($lock, 0640);
+        }
+        $this->assertNotNull($thrown, 'the session fails');
+        $this->assertSame(\noneDB::LOCK_FAILED, $thrown->getCode(), $thrown->getMessage());
+        $elapsed = microtime(true) - $started;
+        $this->assertGreaterThanOrEqual($waited, $elapsed, 'after lockTimeout');
+        $this->assertLessThan($waited + 3, $elapsed, 'not much longer');
+        $this->assertSame($timeouts + 1, $db->getMetrics()['process']['locks']['timeouts'], 'a lock timeout');
+        $this->assertSame($tree, $this->tree(), 'nothing was changed');
+        \noneDB::clearStaticCache();
+        $db = $this->db($config);
+        $expected = [1 => 'TXN', 12 => 'TXN2'] + $this->expected();
+        ksort($expected);
+        $this->assertSame($expected, array_column($db->find('pa', 0), 'c', 'n'));
+        $this->assertSame($expected, array_column($db->find('pb', 0), 'c', 'n'));
+        $this->assertSame([], $this->markerFiles());
+    }
+
+    public static function unreadableForLong(): array
+    {
+        return ['lockTimeout 0.2 s' => [0.2, 0.2], 'lockTimeout 0 (as long as it takes): 5 s' => [0.0, 5.0]];
+    }
+
+    /**
+     * pa and pb pending under a committed transaction that named pc too and only read it; pc's lock file is longer than
+     * its state record (a closed header of spaces: a journaled write was there), so it is read. The marker is in place.
+     */
+    private function leaveTransactionWithAReadDatabase(array $config): void
+    {
+        $this->txn = $this->txnOf(['pa', 'pb', 'pc']);
+        foreach (['pa', 'pb', 'pc'] as $name) {
+            $this->build($name, $config);
+        }
+        $this->leaveTransaction('pa', null, null);
+        $this->leaveTransaction('pb', null, null);
+        $lock = $this->dbPath('pc', 'lock');
+        file_put_contents($lock, substr((string)file_get_contents($lock), 0, 128) . str_repeat(' ', 128));
+        $this->makeMarker($this->txn, $this->sealMarker($this->txn, [$this->locatorOf('pa'), $this->locatorOf('pb'), $this->locatorOf('pc')], $this->writtenTo(['pa', 'pb'])));
+        \noneDB::clearStaticCache();
     }
 
     public static function lockFilesKeyMaintenanceCannotRead(): array
@@ -1069,12 +1293,13 @@ class PowerLossSimulationTest extends RegressionTestCase
      */
     public function keyMaintenanceKeepsAMarkerWhileALockFileCannotBeRead(string $how): void
     {
+        $this->txn = $this->txnOf(['pa']); // a committed transaction over them (§7.4)
         $config = ['shardingEnabled' => false];
         $this->build('pa', $config);
         $this->leaveTransaction('pa', null, null);
         $this->makeCommitMarker(['pa']);
-        $orphan = '0123456789abcdef0123456789abcdef';
-        $this->makeMarker($orphan, $this->sealRecord(['magic' => 'NONEDB4', 'kind' => 'txn', 'id' => $orphan, 'databases' => []]));
+        $orphan = Formats::transactionId([], '0123456789abcdef');
+        $this->makeMarker($orphan, $this->sealMarker($orphan, [], []));
         \noneDB::clearStaticCache();
         $restore = $this->makeLockUnreadable('pa', $how);
         try {
@@ -1087,7 +1312,7 @@ class PowerLossSimulationTest extends RegressionTestCase
         $this->assertFileExists($this->markerOf(), 'the lock file of pa could not be read: it may name the marker');
         $this->assertFileDoesNotExist($this->markerOf($orphan), 'the record of the other marker lists no database: no lock file is asked, it goes');
         $area = Formats::transactionArea($this->dbPath('pa', 'lock'));
-        $this->assertSame([['m'], self::TXN], [$area['flags'], $area['header']['id'] ?? null], 'pa was not settled: ' . $area['record']);
+        $this->assertSame([['m'], $this->txn], [$area['flags'], $area['header']['id'] ?? null], 'pa was not settled: ' . $area['record']);
 
         $expected = [1 => 'TXN', 12 => 'TXN2'] + $this->expected();
         ksort($expected);
@@ -1133,8 +1358,9 @@ class PowerLossSimulationTest extends RegressionTestCase
         return $files;
     }
 
-    private function markerOf(string $id = self::TXN): string
+    private function markerOf(?string $id = null): string
     {
+        $id = $id ?? $this->txn;
         return $this->testDbDir . '.nonedb-maintenance/txn/' . $id;
     }
 
@@ -1148,20 +1374,39 @@ class PowerLossSimulationTest extends RegressionTestCase
     }
 
     /** The marker that commits transaction $id over the databases $names of the key $key: its sealed record (§7.4) */
-    private function makeCommitMarker(array $names, string $id = self::TXN, string $key = self::SECRET): void
+    private function makeCommitMarker(array $names, ?string $id = null, string $key = self::SECRET): void
     {
+        $id = $id ?? $this->txn;
         $this->makeMarker($id, $this->markerRecord($id, $names, $key));
     }
 
-    /** The sealed record of the marker of transaction $id over the databases $names of the key $key (§7.4) */
+    /**
+     * The sealed record of the marker of transaction $id over the databases $names of the key $key (§7.4): every one of
+     * them named in transaction() (`declared`) and written to (`databases`)
+     */
     private function markerRecord(string $id, array $names, string $key = self::SECRET): string
+    {
+        return $this->sealMarker($id, array_map(function ($name) use ($key) {
+            return $this->locatorOf($name, $key);
+        }, $names), $this->writtenTo($names, $key));
+    }
+
+    /** The marker's entries of the databases $names of the key $key: locator and databaseId (of their FORMAT) */
+    private function writtenTo(array $names, string $key = self::SECRET): array
     {
         $databases = [];
         foreach ($names as $name) {
             $format = $this->testDbDir . $this->locatorOf($name, $key) . '.ndb4/FORMAT';
             $databases[] = ['locator' => $this->locatorOf($name, $key), 'databaseId' => json_decode((string)file_get_contents($format), true)['databaseId']];
         }
-        return $this->sealRecord(['magic' => 'NONEDB4', 'kind' => 'txn', 'id' => $id, 'databases' => $databases]);
+        return $databases;
+    }
+
+    /** A sealed record of the kind txn: the id, the locators named in transaction(), the databases written to */
+    private function sealMarker(string $id, array $declared, array $databases): string
+    {
+        sort($declared, SORT_STRING);
+        return $this->sealRecord(['magic' => 'NONEDB4', 'kind' => 'txn', 'id' => $id, 'declared' => $declared, 'databases' => $databases]);
     }
 
     /** The names of the files in the directory of the markers */
@@ -1190,6 +1435,7 @@ class PowerLossSimulationTest extends RegressionTestCase
      */
     public function keyMaintenanceSettlesTheTransactionsOfItsDatabasesFirst(array $config, ?int $shardOfKey1, ?int $shardOfKey12): void
     {
+        $this->txn = $this->txnOf(['km']); // a committed transaction over them (§7.4)
         $new = 'a_new_secret_key_for_these_tests';
         foreach (['migrateKey', 'registerKey'] as $operation) {
             foreach ($this->transactionStates() as $case => [$with, $linesStay, $marker]) {
@@ -1270,17 +1516,31 @@ class PowerLossSimulationTest extends RegressionTestCase
         unset($other);
         \noneDB::clearStaticCache();
         // The database of the other key is pending under a transaction that was committed: its marker exists
-        $named = 'aaaaaaaabbbbccccddddeeeeeeeeeeee';
+        $named = Formats::transactionId([$this->locatorOf('theirs', self::OTHER_KEY)], 'aaaaaaaabbbbcccc');
         $lock = $this->testDbDir . $this->locatorOf('theirs', self::OTHER_KEY) . '.ndb4/LOCK';
         $area = Formats::transactionArea($lock);
         file_put_contents($lock, str_pad(substr($area['record'], 0, strpos($area['record'] . ' ', ' ')) . ' m', 128) . Formats::transactionHeader($named, $area['epoch'], 1) . "\n");
         $this->makeCommitMarker(['theirs'], $named, self::OTHER_KEY);
-        // ... and three markers nothing names: an empty one, one with a record, one that is no record
-        $orphans = ['0123456789abcdef0123456789abcdef', 'fedcba9876543210fedcba9876543210', '00000000000000000000000000000001'];
+        // ... and three markers nothing names: an empty one, the record of a transaction over "mine", one that is no
+        // record; and one whose record contradicts its id (its list of databases is not the one the id was made of):
+        // nothing is decided on it, it stays (§7.4)
+        $mine = [$this->locatorOf('mine')];
+        $orphans = ['0123456789abcdef0123456789abcdef', Formats::transactionId($mine, 'fedcba9876543210'), '00000000000000000000000000000001',
+            Formats::transactionId($mine, '1111111111111111')];
         $this->makeMarker($orphans[0], '');
-        $this->makeMarker($orphans[1], $this->sealRecord(['magic' => 'NONEDB4', 'kind' => 'txn', 'id' => $orphans[1],
-            'databases' => [['locator' => $this->locatorOf('mine'), 'databaseId' => 'x']]]));
+        $this->makeMarker($orphans[1], $this->sealMarker($orphans[1], $mine, [['locator' => $mine[0], 'databaseId' => 'x']]));
         $this->makeMarker($orphans[2], "no record\n");
+        $this->makeMarker($orphans[3], $this->sealMarker($orphans[3], [], [['locator' => $mine[0], 'databaseId' => 'x']]));
+        // ... and one whose record leaves out a database of the other key that holds its transaction: it stays too
+        $other = new \noneDB(['secretKey' => self::OTHER_KEY, 'dbDir' => $this->testDbDir, 'autoCreateDB' => true] + $config);
+        $other->insert('left', [['n' => 0]]);
+        unset($other);
+        \noneDB::clearStaticCache();
+        $leftOut = Formats::transactionId([$this->locatorOf('left', self::OTHER_KEY)], '2222222222222222');
+        $lockOfLeft = $this->testDbDir . $this->locatorOf('left', self::OTHER_KEY) . '.ndb4/LOCK';
+        $areaOfLeft = Formats::transactionArea($lockOfLeft);
+        file_put_contents($lockOfLeft, str_pad(substr($areaOfLeft['record'], 0, strpos($areaOfLeft['record'] . ' ', ' ')) . ' m', 128) . Formats::transactionHeader($leftOut, $areaOfLeft['epoch'], 1) . "\n");
+        $this->makeMarker($leftOut, $this->sealMarker($leftOut, [$this->locatorOf('left', self::OTHER_KEY)], []));
         // ... and the temp file of a marker that was never renamed, whose transaction no database names any more
         $this->makeMarker($orphans[0] . '.tmp0a1b2c3d', $this->sealRecord(['magic' => 'NONEDB4', 'kind' => 'txn', 'id' => $orphans[0], 'databases' => []]));
         file_put_contents(dirname($this->markerOf()) . '/note.txt', 'not a marker'); // nothing of the engine's
@@ -1292,7 +1552,9 @@ class PowerLossSimulationTest extends RegressionTestCase
         $this->assertSame($databases, glob($this->testDbDir . '*.ndb4'), 'the maintenance makes no database');
         $left = array_values(array_diff(scandir(dirname($this->markerOf())), ['.', '..']));
         sort($left);
-        $this->assertSame([$named, 'note.txt'], $left, 'the markers nothing names and the temp file are gone; the one a database names stays');
+        $kept = [$named, $orphans[3], $leftOut, 'note.txt'];
+        sort($kept);
+        $this->assertSame($kept, $left, 'the markers nothing names and the temp file are gone; the one a database names and the one that contradicts its id stay');
 
         $other = new \noneDB(['secretKey' => self::OTHER_KEY, 'dbDir' => $this->testDbDir, 'autoCreateDB' => true] + $config);
         $this->assertSame([0, 1], array_column($other->find('theirs', 0), 'n'));
@@ -1341,6 +1603,7 @@ class PowerLossSimulationTest extends RegressionTestCase
      */
     public function aBackupIsTakenOfTheRecoveredDatabase(array $config, ?int $shardOfKey1, ?int $shardOfKey12): void
     {
+        $this->txn = $this->txnOf(['pb']); // a committed transaction over them (§7.4)
         foreach (['pending' => false, 'pending, and its marker exists' => true] as $case => $committed) {
             $this->cleanTestDirectory();
             $this->build('pb', $config);
@@ -1442,7 +1705,7 @@ class PowerLossSimulationTest extends RegressionTestCase
             $this->assertSame([[], null], [$area['flags'], $area['header']], "$case: nothing is marked, the header is closed: " . $area['record']);
             $this->assertSame($this->expected(), array_column($db->find('pr', 0), 'c', 'n'), "$case: the records of the backup");
             $log = $db->getRecoveryLog('pr');
-            $this->assertContains('txn.' . self::TXN, array_column(array_filter($log, function ($event) {
+            $this->assertContains('txn.' . $this->txn, array_column(array_filter($log, function ($event) {
                 return $event['action'] === 'transaction-discarded';
             }), 'id'), "$case: " . json_encode(array_column($log, 'action')));
             $this->assertSame([], array_values(array_intersect(array_column($log, 'action'), ['txn-undo', 'transaction-rolled-back', 'transaction-completed'])), "$case: nothing was cut on a guess");
@@ -1629,6 +1892,7 @@ class PowerLossSimulationTest extends RegressionTestCase
      */
     public function aDroppedDatabaseKeepsNoTransactionHeader(array $config, ?int $shardOfKey1, ?int $shardOfKey12): void
     {
+        $this->txn = $this->txnOf(['pz']); // a committed transaction over them (§7.4)
         foreach ($this->transactionStates() as $case => [$with, $linesStay, $marker]) {
             $this->cleanTestDirectory();
             $this->build('pz', $config);

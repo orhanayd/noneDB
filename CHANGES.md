@@ -30,6 +30,10 @@ take turns on the same files in `tests/Differential/Release40CompatibilityTest.p
    say `v` 2. Every other index file is used as it is (a global spatial index is written again once, with the member
    `lv`: "Storage format and durability" below).
 3. **Changed behaviour:**
+   - **A process without opcache needs a `memory_limit` of at least `16M`** (OPERATIONS.md §10): 4.1.0 is larger,
+     and PHP compiles the whole file at its first `require`. A `find()` and a `sum()` over 10,000 records in shards of
+     100 ran at `12M` with 4.0.0; with 4.1.0 they need `14M` (the compiling of the file needs a seventh chunk of 2 MiB).
+     With opcache, the process that compiles the file needs `22M`.
    - **The facade's filters take operators.** A value whose keys all start with `$` is a set of operators:
      `find("users", ["age" => ['$gte' => 18]])` used to look for the array `['$gte' => 18]`. To find such an array,
      write `['$eq' => [...]]`. An unknown operator, or an array that mixes `$` keys with others, throws

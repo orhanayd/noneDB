@@ -7,7 +7,7 @@ namespace noneDB\Internal\Core;
 
 use noneDB\Internal\Cache\Runtime;
 
-use function array_values, bin2hex, count, is_array, ksort, microtime, random_bytes;
+use function array_keys, array_values, count, is_array, ksort, microtime;
 
 use const LOCK_SH, SORT_STRING;
 
@@ -118,7 +118,7 @@ final class Transaction
             $this->store->openStore(true);
         }
         $this->txn = [
-            'id' => bin2hex(random_bytes(16)), 'locks' => $locks, 'dbs' => $declared, 'durable' => $this->durable,
+            'id' => \noneDB\Internal\Recovery\TxnJournal::transactionId(array_keys($locks)), 'locks' => $locks, 'dbs' => $declared, 'durable' => $this->durable,
             // open, or committed: the one database that was written has its End write, or the marker of several exists
             'state' => 'open',
             'failed' => null,   // the first failure of a write of records: the transaction can only be rolled back

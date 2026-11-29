@@ -5,9 +5,9 @@
 
 namespace noneDB\Internal\Recovery;
 
-use function basename, bin2hex, clearstatcache, crc32, dirname, fclose, file_exists, file_get_contents, filesize, fopen,
-fflush, fread, fseek, fstat, is_array, is_file, is_string, max, min, preg_match, random_bytes, scandir, sprintf,
-str_pad, str_repeat, strlen, strpos, strrpos, substr, unlink;
+use function array_diff, array_keys, basename, bin2hex, clearstatcache, crc32, dirname, fclose, file_exists,
+file_get_contents, filesize, fopen, fflush, fread, fseek, fstat, hash, implode, is_array, is_file, is_string, max, min,
+preg_match, random_bytes, scandir, sprintf, str_pad, str_repeat, strlen, strpos, strrpos, substr, unlink;
 
 /**
  * A journaled write (bulkWrite(), every database of a transaction()) writes, before its first append, the state
@@ -367,9 +367,13 @@ final class TxnJournal
     {
         $databases = [];
         foreach ($writers as $lock => $dbname) {
-            $databases[] = ['locator' => substr(basename(dirname($lock)), 0, 32), 'databaseId' => $this->layout->readFormatRecord($dbname)['databaseId'] ?? null];
+            $databases[] = ['locator' => self::locatorOf($lock), 'databaseId' => $this->layout->readFormatRecord($dbname)['databaseId'] ?? null];
         }
-        $record = \noneDB\Internal\Storage\StoreRecord::sealRecord(['magic' => 'NONEDB4', 'kind' => 'txn', 'id' => $id, 'databases' => $databases]);
+        $declared = [];
+        foreach ($this->txn['locks'] as $lock => $dbname) {
+            $declared[] = self::locatorOf($lock); // (in the order of the lock paths: sorted)
+        }
+        $record = \noneDB\Internal\Storage\StoreRecord::sealRecord(['magic' => 'NONEDB4', 'kind' => 'txn', 'id' => $id, 'declared' => $declared, 'databases' => $databases]);
         $path = $this->markerPath($id);
         if (!$this->io->makeDirectory(dirname($path))) {
             throw new \RuntimeException('noneDB: cannot create ' . dirname($path));
@@ -581,7 +585,7 @@ final class TxnJournal
         if ($header['generation'] !== $generation) {
             throw new \RuntimeException("noneDB: database '{$dbname}' has a transaction of generation {$header['generation']} to undo, its generation is {$generation}", \noneDB::FORMAT_DAMAGED);
         }
-        $committed = $this->markerCommits($dbname, $id);
+        $committed = $this->markerCommits($dbname, $id, $lock);
         if ($this->faultHook !== null) { // @test
             $this->recovery->fault('txn-recovery:read', ['db' => $dbname, 'committed' => $committed]); // @test
         } // @test
@@ -737,6 +741,31 @@ final class TxnJournal
 
     // ------------------------------------------------------------------ the marker of a transaction over several databases
 
+    /**
+     * The id of a transaction over the databases whose lock files are $locks, sorted (§7.4): 16 hex digits of its own,
+     * then the digest of their locators (in the same order: one directory). Every database of the transaction holds it
+     * in its header, and the marker's record has to list what it was made of.
+     */
+    public static function transactionId(array $locks): string
+    {
+        $locators = [];
+        foreach ($locks as $lock) {
+            $locators[] = self::locatorOf($lock);
+        }
+        return bin2hex(random_bytes(8)) . self::digestOf($locators);
+    }
+
+    /** The digest of the sorted locators of the databases named in transaction() */
+    private static function digestOf(array $locators): string
+    {
+        return substr(hash('sha256', 'nonedb4/txn/' . implode(' ', $locators)), 0, 16);
+    }
+
+    private static function locatorOf(string $lock): string
+    {
+        return substr(basename(dirname($lock)), 0, 32);
+    }
+
     /** .nonedb-maintenance/txn/{id}: its record is the commit of every database of the transaction */
     public function markerPath(string $id): string
     {
@@ -750,9 +779,11 @@ final class TxnJournal
      * nothing can make it a commit any more. Such a marker goes with the first undo of a database of its transaction
      * (removeMarkerIfUnused()), which may come from another process while this one reads it: a marker that can't be
      * read because it isn't there (any more) commits nothing either.
-     * @throws \RuntimeException the marker is there and can't be read: nothing is decided
+     * A record of the transaction commits only when it agrees with the databases of the transaction (checkRecord()).
+     * @throws \RuntimeException the marker is there and can't be read: nothing is decided; FORMAT_DAMAGED: its record
+     *                           contradicts the databases
      */
-    private function markerCommits($dbname, string $id): bool
+    private function markerCommits($dbname, string $id, $lock): bool
     {
         $path = $this->markerPath($id);
         if ($this->faultHook !== null) { // @test
@@ -766,7 +797,69 @@ final class TxnJournal
             }
             throw new \RuntimeException("noneDB: cannot read {$path}, the marker of the transaction database '{$dbname}' has to settle: nothing was changed");
         }
-        return self::markerRecord($raw, $id) !== null;
+        $record = self::markerRecord($raw, $id);
+        if ($record === null) {
+            return false;
+        }
+        $this->checkRecord($dbname, $id, $lock, $record);
+        return true;
+    }
+
+    /**
+     * A record of the marker of transaction $id agrees with the databases of the transaction (§7.4 step 2): its list of
+     * the databases named in transaction() is the one the id was made of, it lists the database of $lock among those
+     * written to with the databaseId of its FORMAT, it lists no database that was not named, and no named database it
+     * does not list holds the transaction in its lock file. Anything else decides nothing.
+     * @throws \RuntimeException FORMAT_DAMAGED when the record contradicts the databases; LOCK_FAILED when a lock file
+     *                           of a named database it does not list can't be read up to lockTimeout
+     */
+    private function checkRecord($dbname, string $id, $lock, array $record): void
+    {
+        $declared = self::declaredOf($record, $id);
+        $written = [];
+        foreach (is_array($record['databases'] ?? null) ? $record['databases'] : [] as $database) {
+            $written[(string)($database['locator'] ?? '')] = $database['databaseId'] ?? null;
+        }
+        $locator = self::locatorOf($lock);
+        $problem = null;
+        if ($declared === null) {
+            $problem = 'its list of the databases of the transaction is not the one of its id';
+        } elseif (array_diff(array_keys($written), $declared) !== []) {
+            $problem = 'it lists a database the transaction did not name';
+        } elseif (($written[$locator] ?? null) !== ($this->layout->readFormatRecord($dbname)['databaseId'] ?? null)) {
+            $problem = 'it does not list this database';
+        } else {
+            foreach (array_diff($declared, array_keys($written)) as $other) {
+                $header = $this->locks->readWhileHeld(function () use ($other) {
+                    return $this->lockHeader($this->dbDir . $other . '.ndb4/LOCK');
+                }, "the lock file of {$other}.ndb4, a database of the transaction database '{$dbname}' has to settle (nothing was changed)");
+                if (($header['id'] ?? null) === $id) {
+                    $problem = "{$other}.ndb4 holds the transaction, and it does not list it";
+                    break;
+                }
+            }
+        }
+        if ($problem !== null) {
+            throw new \RuntimeException("noneDB: the marker of the transaction database '{$dbname}' has to settle contradicts the databases: {$problem}; nothing was changed", \noneDB::FORMAT_DAMAGED);
+        }
+    }
+
+    /**
+     * The locators of the databases named in transaction() that a record of transaction $id lists, when they are the
+     * ones its id was made of (transactionId()); else null
+     */
+    private static function declaredOf(array $record, string $id): ?array
+    {
+        $declared = $record['declared'] ?? null;
+        if (!is_array($declared)) {
+            return null;
+        }
+        foreach ($declared as $locator) {
+            if (!is_string($locator) || preg_match('/^[0-9a-f]{32}$/D', $locator) !== 1) {
+                return null;
+            }
+        }
+        return self::digestOf($declared) === substr($id, 16) ? $declared : null;
     }
 
     /** The sealed record of transaction $id that the bytes of its marker hold, or null (§7.4) */
@@ -799,11 +892,12 @@ final class TxnJournal
     }
 
     /**
-     * Remove the marker of a transaction once no database needs it any more (§7.4 step 6): none has an open header of
-     * its id, and in durable mode the lock file that says so is synced. The marker's record says which databases to
-     * look at. The lock files are read without their locks: a database that is being completed right now keeps the
-     * marker, and removes it itself. A marker that can't be read stays; one that holds no record of its transaction
-     * commits nothing (markerCommits()) and goes.
+     * Remove the marker of a transaction once no database needs it any more (§7.4 step 6): none of the databases named
+     * in transaction() has an open header of its id, and in durable mode the lock file that says so is synced. The
+     * lock files are read without their locks: a database that is being completed right now keeps the marker, and
+     * removes it itself. A marker that can't be read stays, and so does one whose list of the named databases is not
+     * the one of its id (nothing is decided on it); one that holds no record of its transaction commits nothing
+     * (markerCommits()) and goes.
      * @param string|null $done The lock file of the database this session has just completed (its End write is
      *                          synced, where that is asked for)
      */
@@ -814,14 +908,16 @@ final class TxnJournal
             return; // gone, or it can't be read: any database may still need it
         }
         $record = self::markerRecord($raw, $id);
-        $directories = [];
-        foreach (is_array($record['databases'] ?? null) ? $record['databases'] : [] as $database) {
-            $directories[] = ($database['locator'] ?? '') . '.ndb4';
-        }
-        foreach ($directories as $directory) {
-            $path = $this->dbDir . $directory . '/LOCK';
-            if (preg_match('/^[0-9a-f]{32}\.ndb4$/D', (string)$directory) === 1 && $path !== $done && !$this->needsNoMarker($id, $path)) {
+        if ($record !== null) {
+            $declared = self::declaredOf($record, $id);
+            if ($declared === null) {
                 return;
+            }
+            foreach ($declared as $locator) {
+                $path = $this->dbDir . $locator . '.ndb4/LOCK';
+                if ($path !== $done && !$this->needsNoMarker($id, $path)) {
+                    return;
+                }
             }
         }
         $this->removeMarker($id);
@@ -834,22 +930,41 @@ final class TxnJournal
      */
     private function needsNoMarker(string $id, string $path): bool
     {
-        // A lock this process holds is read through the handle that holds it (no other handle reads it on Windows)
+        return $this->throughLockFile($path, true, function ($header, $fp) use ($id, $path) {
+            return $header !== false && ($header['id'] ?? null) !== $id && (!$this->durable || $this->sync->syncHandle($fp, $path) === true);
+        });
+    }
+
+    /** The open transaction header of the lock file $path, read without its lock: null (none, or no file), false (it can't be read) */
+    private function lockHeader(string $path)
+    {
+        return $this->throughLockFile($path, null, function ($header) {
+            return $header;
+        });
+    }
+
+    /**
+     * $then(what the lock file $path says, read without its lock (headerThrough()), and the handle it was read through);
+     * false and no handle when it can't be opened; $absent when there is no lock file (or what is no file: a directory
+     * opens too). A lock this process holds is read through the handle that holds it (no other handle reads it on
+     * Windows).
+     */
+    private function throughLockFile(string $path, $absent, callable $then)
+    {
         $fp = $this->lockRegistry[$path]['fp'] ?? null;
         $held = $fp !== null;
         if (!$held) {
             clearstatcache(true, $path);
             if (!is_file($path)) {
-                return true; // no lock file there (or what is no file: a directory opens too): no transaction
+                return $absent;
             }
             $fp = @fopen($path, 'rb');
             if ($fp === false) {
-                return false;
+                return $then(false, null);
             }
         }
         try {
-            $header = $this->headerThrough($fp);
-            return $header !== false && ($header['id'] ?? null) !== $id && (!$this->durable || $this->sync->syncHandle($fp, $path) === true);
+            return $then($this->headerThrough($fp), $fp);
         } finally {
             if (!$held) {
                 fclose($fp);

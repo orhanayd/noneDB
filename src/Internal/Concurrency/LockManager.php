@@ -1142,6 +1142,26 @@ final class LockManager
     }
 
     /**
+     * What $read() reads of a lock file that another process may hold exclusively (on Windows no other handle reads it
+     * then): read again after lockRetryDelay while it can't be (false), as a lock is waited for, up to lockTimeout, and
+     * 5 s when that is 0: the caller holds a lock of its own, which the holder may wait for. LOCK_FAILED when it never
+     * could be read.
+     */
+    public function readWhileHeld(callable $read, string $what)
+    {
+        $until = microtime(true) + ($this->lockTimeout > 0 ? $this->lockTimeout : 5.0);
+        while (($value = $read()) === false) {
+            if (microtime(true) >= $until) {
+                $this->metrics['lockTimeouts']++;
+                throw new \RuntimeException("noneDB: timed out reading {$what}: another process holds it, or it can't be read", \noneDB::LOCK_FAILED);
+            }
+            usleep($this->lockRetryDelay); // @prod
+            $this->rt->sleepFn !== null ? ($this->rt->sleepFn)($this->lockRetryDelay) : usleep($this->lockRetryDelay); // @test
+        }
+        return $value;
+    }
+
+    /**
      * A file is about to be written: the first write of an exclusive session bumps the generation of the
      * database the file belongs to (see saveLockState). A database file written without its database's
      * exclusive lock is a bug: LogicException. Files of no database (dbDir housekeeping) pass.

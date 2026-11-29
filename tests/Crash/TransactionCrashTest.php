@@ -2489,6 +2489,11 @@ class TransactionCrashTest extends RegressionTestCase
                 sort($written);
                 sort($listed);
                 $this->assertSame([$id, $written], [$record['id'] ?? null, $listed], "$at: the record of $file");
+                // every database named in transaction(), sorted; the id is made of them (§7.4)
+                $named = array_map([$this, 'locatorOf'], $txn['declared']);
+                sort($named);
+                $this->assertSame($named, $record['declared'] ?? null, "$at: the named databases in the record of $file");
+                $this->assertSame(Formats::transactionId($named, substr($id, 0, 16)), $id, "$at: the id is made of the named databases");
             }
             // The first sessions of another process, the databases in another order from point to point
             foreach ($i % 2 === 0 ? $dbs : array_reverse($dbs) as $db) {
