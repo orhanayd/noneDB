@@ -612,7 +612,7 @@ final class TxnJournal
             $this->recovery->fault('txn-recovery:ended', ['db' => $dbname]); // @test
         } // @test
         $this->recoveryLog->logRecoveryEvent($dbname, ['action' => $committed ? 'transaction-completed' : 'transaction-rolled-back', 'id' => 'txn.' . $id], 'txn.' . $id);
-        $this->removeMarkerIfUnused($id, $lock); // (one that commits nothing goes at once)
+        $this->removeMarkerIfUnused($id, $lock);
     }
 
     /**
@@ -763,13 +763,12 @@ final class TxnJournal
 
     /**
      * Whether the marker of transaction $id commits it (§7.4 step 2): only a marker that holds the sealed record of
-     * that transaction does. A marker gets its name when its whole record is written (createMarker()): one that holds
-     * anything else was never made so (a power loss in performance mode took its bytes, the file was damaged), and
-     * nothing can make it a commit any more. Such a marker goes with the first undo of a database of its transaction
-     * (removeMarkerIfUnused()), which may come from another process while this one reads it: a marker that can't be
-     * read because it isn't there (any more) commits nothing either.
-     * A record of the transaction commits only when it agrees with the databases of the transaction (checkRecord()).
-     * @throws \RuntimeException the marker is there and can't be read: nothing is decided; FORMAT_DAMAGED: its record
+     * that transaction does, and only when it agrees with the databases of the transaction (checkRecord()). A marker
+     * gets its name when its whole record is written (createMarker()): one that holds anything else is damage (a power
+     * loss in performance mode took its bytes, the file was changed), and some database of the transaction may be
+     * completed already: nothing is decided on it. A marker that is not there (any more) commits nothing.
+     * @throws \RuntimeException the marker is there and can't be read: nothing is decided; FORMAT_DAMAGED: it holds no
+     *                           record of the transaction, or its record
      *                           contradicts the databases
      */
     private function markerCommits($dbname, string $id, $lock): bool
@@ -788,7 +787,9 @@ final class TxnJournal
         }
         $record = self::markerRecord($raw, $id);
         if ($record === null) {
-            return false;
+            // A marker gets its name with its whole record (createMarker()): one that holds anything else is damage, and
+            // the databases of the transaction may be completed already. Nothing is decided on it.
+            throw new \RuntimeException("noneDB: the marker of the transaction database '{$dbname}' has to settle holds no record of it: nothing was changed", \noneDB::FORMAT_DAMAGED);
         }
         $this->checkRecord($dbname, $id, $lock, $record);
         return true;
@@ -885,8 +886,7 @@ final class TxnJournal
      * in transaction() has an open header of its id, and in durable mode the lock file that says so is synced. The
      * lock files are read without their locks: a database that is being completed right now keeps the marker, and
      * removes it itself. A marker that can't be read stays, and so does one whose list of the named databases is not
-     * the one of its id (nothing is decided on it); one that holds no record of its transaction commits nothing
-     * (markerCommits()) and goes.
+     * the one of its id, or that holds no record of its transaction (nothing is decided on it).
      * @param string|null $done The lock file of the database this session has just completed (its End write is
      *                          synced, where that is asked for)
      */
@@ -897,16 +897,14 @@ final class TxnJournal
             return; // gone, or it can't be read: any database may still need it
         }
         $record = self::markerRecord($raw, $id);
-        if ($record !== null) {
-            $declared = self::declaredOf($record, $id);
-            if ($declared === null) {
+        $declared = $record === null ? null : self::declaredOf($record, $id);
+        if ($declared === null) {
+            return; // no record of the transaction, or one that contradicts its id: nothing is decided on it
+        }
+        foreach ($declared as $locator) {
+            $path = $this->dbDir . $locator . '.ndb4/LOCK';
+            if ($path !== $done && !$this->needsNoMarker($id, $path)) {
                 return;
-            }
-            foreach ($declared as $locator) {
-                $path = $this->dbDir . $locator . '.ndb4/LOCK';
-                if ($path !== $done && !$this->needsNoMarker($id, $path)) {
-                    return;
-                }
             }
         }
         $this->removeMarker($id);

@@ -871,13 +871,13 @@ class PowerLossSimulationTest extends RegressionTestCase
     /**
      * @test §7.4: only the whole record of the transaction commits. A process makes the marker by renaming a temp file
      * that holds the whole record (synced first in durable mode): a marker that holds anything else was never made so
-     * (a power loss in performance mode took its bytes, the file was damaged, another engine made it), and commits
-     * nothing. Both databases pending under it are undone, by whichever session comes first, and the marker goes with
-     * that undo: nothing can make it a commit any more. A temp file of the marker (a process killed before the rename)
-     * is no marker either: the undo removes it.
+     * (a power loss in performance mode took its bytes, the file was damaged), and a database of the transaction may be
+     * completed already. Nothing is decided on it: every session of either database fails with FORMAT_DAMAGED, no file
+     * changes, the marker stays. Without a marker the transaction was not committed: both databases are undone, and
+     * the temp file of the marker (a process killed before the rename) goes with the first undo.
      * @dataProvider transactionLayouts
      */
-    public function aMarkerThatHoldsNoRecordOfItsTransactionCommitsNothing(array $config, ?int $shardOfKey1, ?int $shardOfKey12): void
+    public function aMarkerThatHoldsNoRecordOfItsTransactionDecidesNothing(array $config, ?int $shardOfKey1, ?int $shardOfKey12): void
     {
         $cases = [
             'no marker' => null,
@@ -915,9 +915,19 @@ class PowerLossSimulationTest extends RegressionTestCase
                 $this->makeMarker($this->txn, $content($record));
             }
             \noneDB::clearStaticCache();
+            if ($content !== null) {
+                $tree = $this->tree();
+                foreach (['pb', 'pa'] as $name) {
+                    $this->assertSame(\noneDB::FORMAT_DAMAGED, $this->codeOf(function () use ($config, $name) {
+                        $this->db($config)->find($name, 0);
+                    }), "$case: $name");
+                }
+                $this->assertSame($tree, $this->tree(), "$case: nothing was changed");
+                continue;
+            }
             $db = $this->db($config);
             $this->assertSame($this->expected(), array_column($db->find('pb', 0), 'c', 'n'), "$case: pb is undone");
-            $this->assertSame([], $this->markerFiles(), "$case: neither the marker nor the temp file outlives the first undo");
+            $this->assertSame([], $this->markerFiles(), "$case: the temp file does not outlive the first undo");
             $this->assertSame($this->expected(), array_column($db->find('pa', 0), 'c', 'n'), "$case: pa is undone");
             foreach (['pa', 'pb'] as $name) {
                 $actions = array_values(array_intersect(array_column($db->getRecoveryLog($name), 'action'), ['transaction-rolled-back', 'transaction-completed']));
@@ -1521,9 +1531,9 @@ class PowerLossSimulationTest extends RegressionTestCase
         $area = Formats::transactionArea($lock);
         file_put_contents($lock, str_pad(substr($area['record'], 0, strpos($area['record'] . ' ', ' ')) . ' m', 128) . Formats::transactionHeader($named, $area['epoch'], 1) . "\n");
         $this->makeCommitMarker(['theirs'], $named, self::OTHER_KEY);
-        // ... and three markers nothing names: an empty one, the record of a transaction over "mine", one that is no
-        // record; and one whose record contradicts its id (its list of databases is not the one the id was made of):
-        // nothing is decided on it, it stays (§7.4)
+        // ... and four markers nothing names: an empty one and one that is no record (nothing is decided on them: they
+        // stay), the record of a transaction over "mine" (it goes), and one whose record contradicts its id (its list of
+        // databases is not the one the id was made of: it stays) (§7.4)
         $mine = [$this->locatorOf('mine')];
         $orphans = ['0123456789abcdef0123456789abcdef', Formats::transactionId($mine, 'fedcba9876543210'), '00000000000000000000000000000001',
             Formats::transactionId($mine, '1111111111111111')];
@@ -1552,9 +1562,9 @@ class PowerLossSimulationTest extends RegressionTestCase
         $this->assertSame($databases, glob($this->testDbDir . '*.ndb4'), 'the maintenance makes no database');
         $left = array_values(array_diff(scandir(dirname($this->markerOf())), ['.', '..']));
         sort($left);
-        $kept = [$named, $orphans[3], $leftOut, 'note.txt'];
+        $kept = [$named, $orphans[0], $orphans[2], $orphans[3], $leftOut, 'note.txt'];
         sort($kept);
-        $this->assertSame($kept, $left, 'the markers nothing names and the temp file are gone; the one a database names and the one that contradicts its id stay');
+        $this->assertSame($kept, $left, 'the marker of mine and the temp file are gone; the one a database names, and those nothing can be decided on, stay');
 
         $other = new \noneDB(['secretKey' => self::OTHER_KEY, 'dbDir' => $this->testDbDir, 'autoCreateDB' => true] + $config);
         $this->assertSame([0, 1], array_column($other->find('theirs', 0), 'n'));
@@ -1582,8 +1592,8 @@ class PowerLossSimulationTest extends RegressionTestCase
         $lock = $this->testDbDir . $this->locatorOf('theirs', self::OTHER_KEY) . '.ndb4/LOCK';
         $this->assertTrue(unlink($lock));
         $this->assertTrue(mkdir($lock));
-        $orphan = '0123456789abcdef0123456789abcdef';
-        $this->makeMarker($orphan, '');
+        $orphan = Formats::transactionId([], '0123456789abcdef');
+        $this->makeMarker($orphan, $this->sealMarker($orphan, [], []));
         try {
             $result = \noneDB::registerKey($this->testDbDir, self::SECRET, 'a_third_secret_key_for_these_tests');
             $this->assertSame([true, null], [$result['success'], $result['error'] ?? null], json_encode($result));

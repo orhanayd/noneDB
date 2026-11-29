@@ -32,7 +32,8 @@ take turns on the same files in `tests/Differential/Release40CompatibilityTest.p
 3. **Changed behaviour:**
    - **A process without opcache needs a `memory_limit` of at least `16M`** (OPERATIONS.md §10): 4.1.0 is larger,
      and PHP compiles the whole file at its first `require`. A `find()` and a `sum()` over 10,000 records in shards of
-     100 ran at `12M` with 4.0.0; with 4.1.0 they need `14M` (the compiling of the file needs a seventh chunk of 2 MiB).
+     100 ran at `12M` with 4.0.0; with 4.1.0 they run at `12M` with some PHP builds and not with others (measured: macOS
+     PHP 8.4, Linux 8.1, 8.2 and 8.5 at `12M`; Linux 8.3 needs more).
      With opcache, the process that compiles the file needs `22M`.
    - **The facade's filters take operators.** A value whose keys all start with `$` is a set of operators:
      `find("users", ["age" => ['$gte' => 18]])` used to look for the array `['$gte' => 18]`. To find such an array,

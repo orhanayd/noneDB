@@ -18775,7 +18775,6 @@ final class TxnJournal
 
 
 
-
     private function markerCommits($dbname, string $id, $lock): bool
     {
         $path = $this->markerPath($id);
@@ -18789,7 +18788,9 @@ final class TxnJournal
         }
         $record = self::markerRecord($raw, $id);
         if ($record === null) {
-            return false;
+
+
+            throw new \RuntimeException("noneDB: the marker of the transaction database '{$dbname}' has to settle holds no record of it: nothing was changed", \noneDB::FORMAT_DAMAGED);
         }
         $this->checkRecord($dbname, $id, $lock, $record);
         return true;
@@ -18890,7 +18891,6 @@ final class TxnJournal
 
 
 
-
     public function removeMarkerIfUnused(string $id, ?string $done = null): void
     {
         $raw = @file_get_contents($this->markerPath($id));
@@ -18898,16 +18898,14 @@ final class TxnJournal
             return;
         }
         $record = self::markerRecord($raw, $id);
-        if ($record !== null) {
-            $declared = self::declaredOf($record, $id);
-            if ($declared === null) {
+        $declared = $record === null ? null : self::declaredOf($record, $id);
+        if ($declared === null) {
+            return;
+        }
+        foreach ($declared as $locator) {
+            $path = $this->dbDir . $locator . '.ndb4/LOCK';
+            if ($path !== $done && !$this->needsNoMarker($id, $path)) {
                 return;
-            }
-            foreach ($declared as $locator) {
-                $path = $this->dbDir . $locator . '.ndb4/LOCK';
-                if ($path !== $done && !$this->needsNoMarker($id, $path)) {
-                    return;
-                }
             }
         }
         $this->removeMarker($id);
