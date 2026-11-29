@@ -1040,6 +1040,9 @@ class TailParseTest extends RegressionTestCase
                 $inserts[] = $peak(function () use ($db, $i) { $db->insert("t", ["v" => "w$i", "u" => "w$i"]); });
                 $finds[] = $peak(function () use ($db, $i) { $db->find("t", ["u" => "w$i"]); });
             }
+            // the first journaled write of the process, on another database: PHP makes the run-time caches of the code
+            // that runs for the first time (on PHP 8.2 with a new 64 KiB block of its arena when the one it has is full)
+            $db->bulkWrite("warm", [["insert", ["v" => 0]]]);
             // two lookups by pages in one lock session: the check of the second insert takes in the line of the first
             $bulk = $peak(function () use ($db) { $db->bulkWrite("t", [["insert", ["v" => "x0", "u" => "x0"]], ["insert", ["v" => "x1", "u" => "x1"]]]); });
             $db->find("t", ["u" => "x1"]);
