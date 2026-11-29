@@ -295,6 +295,150 @@ class TransactionFailureTest extends RegressionTestCase
         $this->assertSame(['n' => 1, 'keys' => [3]], $db->insert('a', self::rec(8)), 'one file: the key of the insert that was taken back is given again');
     }
 
+    public static function markerWritesThatFail(): array
+    {
+        return ['the disk is full' => [null], 'the write stops after 10 bytes' => [10]];
+    }
+
+    /**
+     * @test STORAGE_FORMAT.md §7.4: the marker commits only with its whole record. A write of the record that fails
+     * commits nothing, in performance mode too (no sync to fail there): every database is undone, the caller gets the
+     * failure, the report says rolled back, and neither the marker nor its temp file is left. A new process reads the
+     * state before as well.
+     * @dataProvider markerWritesThatFail
+     */
+    public function aMarkerWhoseRecordCannotBeWrittenCommitsNothing(?int $written): void
+    {
+        $config = ['shardingEnabled' => false];
+        $db = $this->db($config);
+        $a = $this->seed($db, 'a', 3);
+        $b = $this->seed($db, 'b', 3);
+        $calls = 0;
+        Testing::set('writeFn', function ($fp, $bytes, $path) use ($written, &$calls) {
+            if (preg_match('~/\.nonedb-maintenance/txn/[0-9a-f]{32}$~D', (string)$path) !== 1) {
+                return fwrite($fp, $bytes);
+            }
+            $calls++;
+            if ($written === null) {
+                return false; // ENOSPC: nothing written
+            }
+            return $calls === 1 ? fwrite($fp, substr($bytes, 0, $written)) : 0; // then no progress
+        });
+        try {
+            $db->transaction(['a', 'b'], function (\noneDB $t) {
+                $t->insert('a', self::rec(7));
+                $t->delete('b', ['key' => 1]);
+                return 'returned';
+            });
+            $thrown = null;
+        } catch (\PHPUnit\Framework\Exception $e) {
+            throw $e;
+        } catch (\RuntimeException $e) {
+            $thrown = $e;
+        } finally {
+            Testing::set('writeFn', null);
+        }
+        $this->assertGreaterThan(0, $calls, 'the record of the marker was written');
+        $this->assertNotNull($thrown, 'the commit failed');
+        $this->assertStringContainsString('cannot write the marker', $thrown->getMessage());
+        $last = $db->getDurability()['lastOperation'];
+        $this->assertSame(['transaction', 'rolled_back', false, ['a', 'b']], [$last['op'], $last['outcome'], $last['pendingRecovery'], $last['dbs']]);
+        $this->assertSame([], $this->markers(), 'neither the marker nor its temp file');
+        foreach (['a' => $a, 'b' => $b] as $name => $records) {
+            $area = $this->area($name);
+            $this->assertSame([[], null], [$area['flags'], $area['header']], "$name: nothing is left to recover");
+            $this->assertSame($records, $this->held($db, $name), $name);
+            $this->assertTrue($db->checkIntegrity($name)['ok'], $name);
+            $this->assertNotContains('transaction-rolled-back', array_column($db->getRecoveryLog($name), 'action'), "$name: undone in the process");
+        }
+        unset($db);
+        \noneDB::clearStaticCache();
+        $other = $this->db($config);
+        $this->assertSame([$a, $b], [$this->held($other, 'a'), $this->held($other, 'b')], 'a new process');
+    }
+
+    /**
+     * @test STORAGE_FORMAT.md §7.4: the rename that gives the marker its name is the commit point. A rename that fails
+     * commits nothing: every database is undone, the temp file goes, the report says rolled back.
+     */
+    public function aMarkerThatCannotBeRenamedCommitsNothing(): void
+    {
+        $config = ['shardingEnabled' => false];
+        $db = $this->db($config);
+        $a = $this->seed($db, 'a', 3);
+        $b = $this->seed($db, 'b', 3);
+        $calls = 0;
+        Testing::set('renameFn', function ($from, $to) use (&$calls) {
+            if (preg_match('~/\.nonedb-maintenance/txn/[0-9a-f]{32}$~D', (string)$to) !== 1) {
+                return rename($from, $to);
+            }
+            $calls++;
+            $this->assertMatchesRegularExpression('~^' . preg_quote($to, '~') . '\.tmp[0-9a-f]{8}$~D', (string)$from, 'the temp file of the marker, in its directory');
+            $this->assertNotNull(Formats::openSealedRecord((string)file_get_contents($from), 'txn'), 'it holds the whole record before the rename');
+            return false;
+        });
+        try {
+            $db->transaction(['a', 'b'], function (\noneDB $t) {
+                $t->update('a', [['key' => 0], ['set' => ['w' => 1]]]);
+                $t->insert('b', self::rec(9));
+            });
+            $thrown = null;
+        } catch (\PHPUnit\Framework\Exception $e) {
+            throw $e; // an assertion of the seam
+        } catch (\RuntimeException $e) {
+            $thrown = $e;
+        } finally {
+            Testing::set('renameFn', null);
+        }
+        $this->assertGreaterThan(0, $calls, 'the marker was renamed into place');
+        $this->assertNotNull($thrown, 'the commit failed');
+        $this->assertStringContainsString('cannot rename the marker', $thrown->getMessage());
+        $last = $db->getDurability()['lastOperation'];
+        $this->assertSame(['transaction', 'rolled_back', false], [$last['op'], $last['outcome'], $last['pendingRecovery']]);
+        $this->assertSame([], $this->markers(), 'neither the marker nor its temp file');
+        foreach (['a' => $a, 'b' => $b] as $name => $records) {
+            $this->assertSame([[], null], [$this->area($name)['flags'], $this->area($name)['header']], $name);
+            $this->assertSame($records, $this->held($db, $name), $name);
+        }
+    }
+
+    /**
+     * @test STORAGE_FORMAT.md §7.4: the temp file of the marker is closed before its rename (Windows renames no open
+     * file), and the rename takes it whole
+     */
+    public function theTempFileOfTheMarkerIsClosedBeforeItsRename(): void
+    {
+        $db = $this->db(['shardingEnabled' => false]);
+        $this->seed($db, 'a', 2);
+        $this->seed($db, 'b', 2);
+        $handle = null;
+        $seen = [];
+        Testing::set('writeFn', function ($fp, $bytes, $path) use (&$handle) {
+            if (preg_match('~/\.nonedb-maintenance/txn/[0-9a-f]{32}$~D', (string)$path) === 1) {
+                $handle = $fp;
+            }
+            return fwrite($fp, $bytes);
+        });
+        Testing::set('renameFn', function ($from, $to) use (&$handle, &$seen) {
+            if (preg_match('~/\.nonedb-maintenance/txn/[0-9a-f]{32}$~D', (string)$to) === 1) {
+                $seen[] = [$handle !== null, is_resource($handle)];
+            }
+            return rename($from, $to);
+        });
+        try {
+            $db->transaction(['a', 'b'], function (\noneDB $t) {
+                $t->update('a', [['key' => 0], ['set' => ['w' => 1]]]);
+                $t->update('b', [['key' => 0], ['set' => ['w' => 1]]]);
+            });
+        } finally {
+            Testing::set('writeFn', null);
+            Testing::set('renameFn', null);
+        }
+        $this->assertSame([[true, false]], $seen, 'one rename of the marker, its record written through a handle that is closed by then');
+        $this->assertSame('committed', $db->getDurability()['lastOperation']['outcome']);
+        $this->assertSame([], $this->markers(), 'every database has its End write: the marker is gone');
+    }
+
     /**
      * A write seam that fails the End write of a transaction (the state record without "m" and a header of spaces,
      * §4.2.1) in the lock file of $name, once

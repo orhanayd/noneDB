@@ -526,8 +526,8 @@ PHP;
 
     /**
      * @test OPERATIONS.md §9: the directory of the commit markers (.nonedb-maintenance/txn) is nothing 4.0.0 knows.
-     * With it there, and a marker in it that was left behind (an empty file is a marker: STORAGE_FORMAT.md §7.4;
-     * this one is made by the test), 4.0.0 opens the store, creates a database, registers a key and rotates the
+     * With it there, and a file left at a marker's name (made by the test: empty, it holds no record and commits
+     * nothing, STORAGE_FORMAT.md §7.4), 4.0.0 opens the store, creates a database, registers a key and rotates the
      * key as ever, and touches neither the directory nor the file. This engine goes on after it.
      */
     public function fourZeroLeavesTheDirectoryOfTheMarkersAlone(): void

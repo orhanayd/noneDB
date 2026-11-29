@@ -17,8 +17,9 @@ class SourceWriteGuardTest extends TestCase
         'writeDerivedFile', 'appendToFile', 'undoAppend', 'renameWithRetry', 'quarantineBytes', 'truncateBack',
         'removeStaleTemp',
         // Steps of the helpers above, never called before noteWrite(): writeAll (by appendToFile and
-        // writeFileAtomic) and makeDirectory (by fsMkdir, writeFileAtomic, appendToFile; and for the store-level
-        // directories dbDir and .nonedb-maintenance/, which belong to no database)
+        // writeFileAtomic; and by createMarker, for a file of no database) and makeDirectory (by fsMkdir,
+        // writeFileAtomic, appendToFile; and for the store-level directories dbDir and .nonedb-maintenance/, which
+        // belong to no database)
         'writeAll', 'makeDirectory',
         // The permissions of a file or directory one of the helpers above (or the store's) has just created
         'setPermissions',
@@ -27,8 +28,9 @@ class SourceWriteGuardTest extends TestCase
         // .nonedb-maintenance/turnstile/, opened with c+ for flock only, never written
         'openTurnstile',
         'writeLockArea',                                 // ... and its transaction area (journal lines, §4.2.1), under the exclusive lock
-        // The marker of a transaction over several databases (§7.4) belongs to no database: it is created, never
-        // replaced, in .nonedb-maintenance/txn/ while STORE.LOCK is held shared and every database of it is locked
+        // The marker of a transaction over several databases (§7.4) belongs to no database: its record is written into
+        // a temp file and renamed to its name, never replaced, in .nonedb-maintenance/txn/ while STORE.LOCK is held
+        // shared and every database of it is locked
         'createMarker',
         // mkdir {locator}.ndb4: creating the directory is the creation race lock and comes before the database's
         // LOCK, which lives inside it, can be taken (STORAGE_FORMAT.md §8.1 step 1); STORE.LOCK is held shared

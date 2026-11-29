@@ -275,9 +275,10 @@ final class FileIO
     }
 
     /**
-     * fwrite() every byte (a short write is continued; no progress is a failure)
+     * fwrite() every byte (a short write is continued; no progress is a failure). $path names the file the bytes are
+     * for (a temp file's target)
      */
-    private function writeAll($fp, $bytes, $path)
+    public function writeAll($fp, $bytes, $path)
     {
         for ($done = 0, $length = strlen($bytes); $done < $length; $done += $n) {
             $chunk = $done === 0 ? $bytes : substr($bytes, $done);

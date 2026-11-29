@@ -2364,7 +2364,7 @@ class TransactionCrashTest extends RegressionTestCase
 
     /**
      * What the protocol says of a recording of a transaction (§7.4): where each database begins, where the
-     * transaction is committed (the End write of the one database written; the creation of the marker of several)
+     * transaction is committed (the End write of the one database written; the rename that makes the marker of several)
      * and where each database has its End write
      * @return array ['begun' => [db => index], 'commit' => index, 'ended' => [db => index], 'marker' => bool]
      */
@@ -2395,7 +2395,8 @@ class TransactionCrashTest extends RegressionTestCase
             }
             $this->assertCount(1, array_keys($names, 'txn:marker', true), $name);
             $commit = array_search('txn:marked', $names, true);
-            $this->assertSame('txn:marker', $names[$commit - 1], "$name: the creation of the marker is one step");
+            // §7.4: the record goes whole into a temp file of its own, which the rename makes the marker
+            $this->assertSame(['txn:marker', 'txn:marker-write', 'txn:marker-rename'], array_slice($names, $commit - 3, 3), "$name: the steps of the marker");
             foreach ($writers as $db) {
                 $end = self::pointOf($points, 'txn:ended', $db);
                 $this->assertNotNull($end, "$name: $db has its End write: " . implode(' ', $names));
@@ -2460,28 +2461,34 @@ class TransactionCrashTest extends RegressionTestCase
             }
             $committed = $i >= $protocol['commit'];
             $marked = $protocol['marker'] && $committed;
-            $this->assertCount($marked ? 1 : 0, $this->markers(), "$at: the marker is there from its creation on, and only then");
-            if ($marked) {
-                // §7.4: the marker's existence is the commit (a process killed as it made it leaves an empty one);
-                // then it holds a sealed record: the id, and the locator and databaseId of every database written
-                $id = $this->markers()[0];
-                $content = (string)file_get_contents($this->testDbDir . '.nonedb-maintenance/txn/' . $id);
-                if ($i === $protocol['commit']) {
-                    $this->assertSame('', $content, "$at: nothing is written into the marker yet");
-                } else {
-                    $record = Formats::openSealedRecord($content, 'txn');
-                    $this->assertNotNull($record, "$at: the marker holds a sealed record of the kind txn: $content");
-                    $written = [];
-                    foreach (array_keys($protocol['begun']) as $db) {
-                        $this->assertSame($id, $this->area($db)['header']['id'] ?? $id, "$at: the id the header of $db names");
-                        $written[] = ['locator' => $this->locatorOf($db), 'databaseId' => json_decode((string)file_get_contents($this->dbPath($db, 'format')), true)['databaseId']];
-                    }
-                    $named = $record['databases'] ?? null;
-                    $this->assertIsArray($named, $at);
-                    sort($written);
-                    sort($named);
-                    $this->assertSame([$id, $written], [$record['id'] ?? null, $named], "$at: the marker's record");
+            // §7.4: the record is written into a temp file of the marker's directory (killed at the write: nothing is
+            // in it yet; at the rename: the whole record), and the rename makes it the marker, which commits
+            $files = $this->markers();
+            $named = array_values(preg_grep('~^[0-9a-f]{32}$~D', $files));
+            $temps = array_values(preg_grep('~^[0-9a-f]{32}\.tmp[0-9a-f]{8}$~D', $files));
+            $temp = $protocol['marker'] && $i >= $protocol['commit'] - 2 && $i < $protocol['commit'];
+            $this->assertCount($marked ? 1 : 0, $named, "$at: the marker is there from its rename on, and only then");
+            $this->assertCount($temp ? 1 : 0, $temps, "$at: the temp file of the marker, while its record is written");
+            $this->assertCount(count($named) + count($temps), $files, "$at: nothing else is there: " . json_encode($files));
+            if ($temp && $i === $protocol['commit'] - 2) {
+                $this->assertSame('', (string)file_get_contents($this->testDbDir . '.nonedb-maintenance/txn/' . $temps[0]), "$at: nothing is written into the temp file yet");
+            } elseif ($marked || $temp) {
+                // the sealed record: the id, and the locator and databaseId of every database written
+                $file = $marked ? $named[0] : $temps[0];
+                $id = substr($file, 0, 32);
+                $content = (string)file_get_contents($this->testDbDir . '.nonedb-maintenance/txn/' . $file);
+                $record = Formats::openSealedRecord($content, 'txn');
+                $this->assertNotNull($record, "$at: $file holds a sealed record of the kind txn: $content");
+                $written = [];
+                foreach (array_keys($protocol['begun']) as $db) {
+                    $this->assertSame($id, $this->area($db)['header']['id'] ?? $id, "$at: the id the header of $db names");
+                    $written[] = ['locator' => $this->locatorOf($db), 'databaseId' => json_decode((string)file_get_contents($this->dbPath($db, 'format')), true)['databaseId']];
                 }
+                $listed = $record['databases'] ?? null;
+                $this->assertIsArray($listed, $at);
+                sort($written);
+                sort($listed);
+                $this->assertSame([$id, $written], [$record['id'] ?? null, $listed], "$at: the record of $file");
             }
             // The first sessions of another process, the databases in another order from point to point
             foreach ($i % 2 === 0 ? $dbs : array_reverse($dbs) as $db) {
@@ -2491,6 +2498,7 @@ class TransactionCrashTest extends RegressionTestCase
             }
             // A marker no database names any more goes with the last database that is completed. One whose
             // databases all had their End write when the process died is left to the store's maintenance (§7.4).
+            // (a temp file of the marker goes with the undo of the first database)
             $orphan = $marked && !in_array(true, $pending, true);
             $this->assertCount($orphan ? 1 : 0, $this->markers(), "$at: the markers afterwards");
         }
@@ -2746,6 +2754,7 @@ class TransactionCrashTest extends RegressionTestCase
         $new = 'a_new_secret_key_for_these_tests';
         $dir = var_export($this->testDbDir, true);
         foreach (['killed before the marker' => [array_search('txn:marker', $names, true), $before, 'transaction-rolled-back'],
+            'killed before the rename of the marker, its record written' => [array_search('txn:marker-rename', $names, true), $before, 'transaction-rolled-back'],
             'killed after the marker was made' => [array_search('txn:marked', $names, true), $after, 'transaction-completed']] as $case => [$point, $model, $action]) {
             $this->restore('before');
             $this->assertSame('', $this->child($config, self::killer($point + 1), $body), $case);

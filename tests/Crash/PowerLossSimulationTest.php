@@ -629,22 +629,19 @@ class PowerLossSimulationTest extends RegressionTestCase
     }
 
     /**
-     * @test The marker of the transaction's id exists (STORAGE_FORMAT.md §7.4): the transaction was committed, for
-     * every database of it at once. The pending database is completed, not undone: its lines stay. A marker that no
-     * database names in an open header any more is removed; an empty marker is a marker.
+     * @test The marker of the transaction's id holds its sealed record (STORAGE_FORMAT.md §7.4): the transaction was
+     * committed, for every database of it at once. The pending database is completed, not undone: its lines stay. A
+     * marker that no database names in an open header any more is removed.
      * @dataProvider transactionLayouts
      */
     public function aPendingTransactionWhoseMarkerExistsIsCompleted(array $config, ?int $shardOfKey1, ?int $shardOfKey12): void
     {
-        foreach (['an empty marker' => '', 'a marker that is no record' => "not a record\n"] as $case => $content) {
+        foreach (['the record of its transaction'] as $case) {
             $this->cleanTestDirectory();
             $this->build('pc', $config);
             $this->leaveTransaction('pc', $shardOfKey1, $shardOfKey12);
-            $marker = $this->testDbDir . '.nonedb-maintenance/txn/' . self::TXN;
-            if (!is_dir(dirname($marker))) {
-                mkdir(dirname($marker), 0750, true);
-            }
-            file_put_contents($marker, $content);
+            $marker = $this->markerOf();
+            $this->makeCommitMarker(['pc']);
             \noneDB::clearStaticCache();
             $db = $this->db($config);
             $expected = [1 => 'TXN', 12 => 'TXN2'] + $this->expected();
@@ -667,27 +664,15 @@ class PowerLossSimulationTest extends RegressionTestCase
     /**
      * @test The marker commits every database of its transaction (§7.4): each of them, found pending, is completed
      * by its own next session, whenever that comes. So the marker stays while a database still names its id in an
-     * open header, whatever the marker itself says: its record of the databases serves the cleanup only, and one
-     * that is empty or no record (a process killed between its creation and its content, a power loss) says nothing.
-     * It goes when the last of them is completed.
+     * open header: the record lists the databases whose lock files are asked. It goes when the last of them is
+     * completed.
      * @dataProvider transactionLayouts
      */
     public function aMarkerStaysWhileADatabaseNamesIt(array $config, ?int $shardOfKey1, ?int $shardOfKey12): void
     {
         $contents = [
-            'an empty marker' => function () {
-                return '';
-            },
-            'a marker that is no record' => function () {
-                return "not a record\n";
-            },
             'a marker that names its databases' => function () {
-                $databases = [];
-                foreach (['pa', 'pb'] as $name) {
-                    $format = json_decode((string)file_get_contents($this->dbPath($name, 'format')), true);
-                    $databases[] = ['locator' => $this->locatorOf($name), 'databaseId' => $format['databaseId']];
-                }
-                return $this->sealRecord(['magic' => 'NONEDB4', 'kind' => 'txn', 'id' => self::TXN, 'databases' => $databases]);
+                return $this->markerRecord(self::TXN, ['pa', 'pb']);
             },
         ];
         $marker = $this->testDbDir . '.nonedb-maintenance/txn/' . self::TXN;
@@ -778,7 +763,6 @@ class PowerLossSimulationTest extends RegressionTestCase
             'another handle holds it exclusively' => ['held'],
             'it cannot be opened' => ['closed'],
             'its bytes cannot be read' => ['short'],
-            'the store directory cannot be listed' => ['unlisted'],
         ];
     }
 
@@ -807,12 +791,6 @@ class PowerLossSimulationTest extends RegressionTestCase
                 chmod($lock, 0640);
             };
         }
-        if ($how === 'unlisted') {
-            $this->assertTrue(chmod($this->testDbDir, 0300)); // its files can be opened by their names, its names can't be read
-            return function () {
-                chmod($this->testDbDir, 0777);
-            };
-        }
         $bytes = (string)file_get_contents($lock);
         $cut = 0;
         $this->setFaultHook(function ($point, $context) use ($lock, &$cut) {
@@ -832,8 +810,7 @@ class PowerLossSimulationTest extends RegressionTestCase
 
     /**
      * @test §7.4 step 6: a lock file that can't be read counts as one that names the marker (it may: nothing says
-     * otherwise), and so does a store directory that can't be listed when the marker says nothing of its databases.
-     * The marker stays, and the database behind that lock file is completed by its own next session. A marker taken
+     * otherwise). The marker stays, and the database behind that lock file is completed by its own next session. A marker taken
      * away on the word of a read that failed would have that database undone while the other keeps the transaction.
      * @dataProvider lockFilesThatCannotBeRead
      */
@@ -842,28 +819,13 @@ class PowerLossSimulationTest extends RegressionTestCase
         $config = ['shardingEnabled' => false];
         $expected = [1 => 'TXN', 12 => 'TXN2'] + $this->expected();
         ksort($expected);
-        $markers = [
-            'a marker that names its databases' => function () {
-                $databases = [];
-                foreach (['pa', 'pb'] as $name) {
-                    $databases[] = ['locator' => $this->locatorOf($name), 'databaseId' => json_decode((string)file_get_contents($this->dbPath($name, 'format')), true)['databaseId']];
-                }
-                return $this->sealRecord(['magic' => 'NONEDB4', 'kind' => 'txn', 'id' => self::TXN, 'databases' => $databases]);
-            },
-            'an empty marker' => function () {
-                return '';
-            },
-        ];
-        foreach ($markers as $case => $content) {
-            if ($how === 'unlisted' && $case !== 'an empty marker') {
-                continue; // a marker that names its databases has no directory listed
-            }
+        foreach (['a marker that names its databases'] as $case) {
             $this->cleanTestDirectory();
             $this->build('pa', $config);
             $this->build('pb', $config);
             $this->leaveTransaction('pa', null, null);
             $this->leaveTransaction('pb', null, null);
-            $this->makeMarker(self::TXN, $content());
+            $this->makeCommitMarker(['pa', 'pb']);
             \noneDB::clearStaticCache();
             $db = $this->db($config);
             $restore = $this->makeLockUnreadable('pa', $how);
@@ -890,27 +852,208 @@ class PowerLossSimulationTest extends RegressionTestCase
     }
 
     /**
-     * @test §7.4 step 6: a marker that says nothing of its databases has every database directory of the store looked
-     * at. A directory without a lock file (a drop killed while it removed the directory) names no transaction: the
-     * marker goes once the databases that named it are completed.
+     * @test §7.4: only the whole record of the transaction commits. A process makes the marker by renaming a temp file
+     * that holds the whole record (synced first in durable mode): a marker that holds anything else was never made so
+     * (a power loss in performance mode took its bytes, the file was damaged, another engine made it), and commits
+     * nothing. Both databases pending under it are undone, by whichever session comes first, and the marker goes with
+     * that undo: nothing can make it a commit any more. A temp file of the marker (a process killed before the rename)
+     * is no marker either: the undo removes it.
+     * @dataProvider transactionLayouts
      */
-    public function aDirectoryWithoutALockFileDoesNotKeepAMarker(): void
+    public function aMarkerThatHoldsNoRecordOfItsTransactionCommitsNothing(array $config, ?int $shardOfKey1, ?int $shardOfKey12): void
     {
+        $cases = [
+            'no marker' => null,
+            'an empty marker' => function (string $record) {
+                return '';
+            },
+            'a record cut short' => function (string $record) {
+                return substr($record, 0, intdiv(strlen($record), 2));
+            },
+            'a record without its last newline' => function (string $record) {
+                return substr($record, 0, -1);
+            },
+            'a record whose checksum does not hold' => function (string $record) {
+                return str_replace($this->locatorOf('pa'), strrev($this->locatorOf('pa')), $record);
+            },
+            'a record of another transaction' => function (string $record) {
+                return $this->markerRecord('0123456789abcdef0123456789abcdef', ['pa', 'pb']);
+            },
+            'a record of another kind' => function (string $record) {
+                return $this->sealRecord(['magic' => 'NONEDB4', 'kind' => 'store', 'id' => self::TXN, 'databases' => []]);
+            },
+            'no record' => function (string $record) {
+                return "no record\n";
+            },
+        ];
+        foreach ($cases as $case => $content) {
+            $this->cleanTestDirectory();
+            $this->build('pa', $config);
+            $this->build('pb', $config);
+            $this->leaveTransaction('pa', $shardOfKey1, $shardOfKey12);
+            $this->leaveTransaction('pb', $shardOfKey1, $shardOfKey12);
+            $record = $this->markerRecord(self::TXN, ['pa', 'pb']);
+            $this->makeMarker(self::TXN . '.tmp0a1b2c3d', $record); // the whole record, never renamed
+            if ($content !== null) {
+                $this->makeMarker(self::TXN, $content($record));
+            }
+            \noneDB::clearStaticCache();
+            $db = $this->db($config);
+            $this->assertSame($this->expected(), array_column($db->find('pb', 0), 'c', 'n'), "$case: pb is undone");
+            $this->assertSame([], $this->markerFiles(), "$case: neither the marker nor the temp file outlives the first undo");
+            $this->assertSame($this->expected(), array_column($db->find('pa', 0), 'c', 'n'), "$case: pa is undone");
+            foreach (['pa', 'pb'] as $name) {
+                $actions = array_values(array_intersect(array_column($db->getRecoveryLog($name), 'action'), ['transaction-rolled-back', 'transaction-completed']));
+                $this->assertSame(['transaction-rolled-back'], $actions, "$case: $name");
+                $area = Formats::transactionArea($this->dbPath($name, 'lock'));
+                $this->assertSame([[], null], [$area['flags'], $area['header']], "$case: $name: " . $area['record']);
+                $this->assertTrue($db->checkIntegrity($name)['ok'], "$case: $name");
+            }
+            unset($db);
+        }
+    }
+
+    /**
+     * @test §7.4 step 2: a marker that is there and can't be read decides nothing. The session fails and changes
+     * nothing: the database stays pending. The next session that reads the marker completes it, and the other
+     * database too.
+     */
+    public function aMarkerThatCannotBeReadDecidesNothing(): void
+    {
+        if (PHP_OS_FAMILY === 'Windows' || (function_exists('posix_geteuid') && posix_geteuid() === 0)) {
+            $this->markTestSkipped('needs a file an unprivileged process can make unreadable');
+        }
         $config = ['shardingEnabled' => false];
+        $this->build('pa', $config);
+        $this->build('pb', $config);
+        $this->leaveTransaction('pa', null, null);
+        $this->leaveTransaction('pb', null, null);
+        $this->makeCommitMarker(['pa', 'pb']);
+        $tree = $this->tree();
+        \noneDB::clearStaticCache();
+        $db = $this->db($config);
+        $this->assertTrue(chmod($this->markerOf(), 0));
+        try {
+            $db->find('pa', 0);
+            $thrown = null;
+        } catch (\RuntimeException $e) {
+            $thrown = $e;
+        } finally {
+            chmod($this->markerOf(), 0640);
+        }
+        $this->assertNotNull($thrown, 'the session fails');
+        $this->assertStringContainsString('marker', $thrown->getMessage());
+        $this->assertSame($tree, $this->tree(), 'nothing was changed');
         $expected = [1 => 'TXN', 12 => 'TXN2'] + $this->expected();
         ksort($expected);
+        foreach (['pa', 'pb'] as $name) {
+            $this->assertSame($expected, array_column($db->find($name, 0), 'c', 'n'), "$name is completed");
+            $this->assertContains('transaction-completed', array_column($db->getRecoveryLog($name), 'action'), $name);
+        }
+        $this->assertSame([], $this->markerFiles(), 'no database names the marker any more');
+    }
+
+    /**
+     * @test §7.4 step 6: the cleanup after a completion reads the marker again to know which databases may still name
+     * it; a marker it can't read then stays, whatever it holds. Taken away, the database that still names it would be
+     * undone by its next session while the first one keeps the transaction.
+     */
+    public function aMarkerThatCannotBeReadAfterACompletionStays(): void
+    {
+        if (PHP_OS_FAMILY === 'Windows' || (function_exists('posix_geteuid') && posix_geteuid() === 0)) {
+            $this->markTestSkipped('needs a file an unprivileged process can make unreadable');
+        }
+        $config = ['shardingEnabled' => false];
+        $this->build('pa', $config);
+        $this->build('pb', $config);
+        $this->leaveTransaction('pa', null, null);
+        $this->leaveTransaction('pb', null, null);
+        $this->makeCommitMarker(['pa', 'pb']);
+        \noneDB::clearStaticCache();
+        $made = 0;
+        $this->setFaultHook(function ($point, $context) use (&$made) {
+            if ($point === 'txn-recovery:ended' && ($context['db'] ?? null) === 'pa') {
+                $this->assertTrue(chmod($this->markerOf(), 0)); // pa is completed: its End write is done
+                $made++;
+            }
+        });
+        $expected = [1 => 'TXN', 12 => 'TXN2'] + $this->expected();
+        ksort($expected);
+        $db = $this->db($config);
+        try {
+            $this->assertSame($expected, array_column($db->find('pa', 0), 'c', 'n'), 'pa is completed');
+        } finally {
+            $this->setFaultHook(null);
+            chmod($this->markerOf(), 0640);
+        }
+        $this->assertSame(1, $made, 'the marker was made unreadable once');
+        $this->assertSame([self::TXN], $this->markerFiles(), 'the marker stays: it could not be read');
+        \noneDB::clearStaticCache(); // pb is completed by another process
+        $db = $this->db($config);
+        $this->assertSame($expected, array_column($db->find('pb', 0), 'c', 'n'), 'pb is completed too, not undone');
+        $this->assertSame([], $this->markerFiles(), 'no database names the marker any more');
+    }
+
+    /**
+     * @test §7.4 step 2: a marker that holds no record goes with the first undo of a database of its transaction, and
+     * the undo of the other database, in another process, may be reading it at that moment. A marker that is gone when
+     * it is read is no commit either: the database is undone, and the session does not fail.
+     */
+    public function aMarkerThatGoesWhileItIsReadCommitsNothing(): void
+    {
+        $config = ['shardingEnabled' => false];
         $this->build('pa', $config);
         $this->build('pb', $config);
         $this->leaveTransaction('pa', null, null);
         $this->leaveTransaction('pb', null, null);
         $this->makeMarker(self::TXN, '');
-        $this->assertTrue(mkdir($this->testDbDir . str_repeat('ab', 16) . '.ndb4'));
+        \noneDB::clearStaticCache();
+        $removed = 0;
+        $this->setFaultHook(function ($point, $context) use (&$removed) {
+            if ($point === 'txn-recovery:marker' && ($context['db'] ?? null) === 'pb') {
+                $this->assertTrue(unlink($this->markerOf())); // the undo of pa, in another process
+                $removed++;
+            }
+        });
+        $db = $this->db($config);
+        try {
+            $this->assertSame($this->expected(), array_column($db->find('pb', 0), 'c', 'n'), 'pb is undone');
+        } finally {
+            $this->setFaultHook(null);
+        }
+        $this->assertSame(1, $removed, 'the marker went right before its read');
+        $this->assertContains('transaction-rolled-back', array_column($db->getRecoveryLog('pb'), 'action'));
+        $this->assertSame($this->expected(), array_column($db->find('pa', 0), 'c', 'n'), 'pa is undone');
+        $this->assertSame([], $this->markerFiles());
+    }
+
+    /**
+     * @test §7.4 step 6: a database the marker's record lists whose directory holds no lock file (a drop killed while it
+     * removed the directory) names no transaction: the marker goes once the other databases are completed.
+     */
+    public function aDatabaseWithoutALockFileDoesNotKeepAMarker(): void
+    {
+        $config = ['shardingEnabled' => false];
+        $this->build('pa', $config);
+        $this->build('pb', $config);
+        $this->leaveTransaction('pa', null, null);
+        $this->leaveTransaction('pb', null, null);
+        $gone = str_repeat('ab', 16);
+        $this->assertTrue(mkdir($this->testDbDir . $gone . '.ndb4'));
+        $databases = [];
+        foreach (['pa', 'pb'] as $name) {
+            $databases[] = ['locator' => $this->locatorOf($name), 'databaseId' => json_decode((string)file_get_contents($this->dbPath($name, 'format')), true)['databaseId']];
+        }
+        $databases[] = ['locator' => $gone, 'databaseId' => 'x'];
+        $this->makeMarker(self::TXN, $this->sealRecord(['magic' => 'NONEDB4', 'kind' => 'txn', 'id' => self::TXN, 'databases' => $databases]));
         \noneDB::clearStaticCache();
         $db = $this->db($config);
-        $this->assertSame($expected, array_column($db->find('pb', 0), 'c', 'n'));
-        $this->assertSame($expected, array_column($db->find('pa', 0), 'c', 'n'));
-        clearstatcache();
-        $this->assertFileDoesNotExist($this->markerOf(), 'no database names it any more');
+        $expected = [1 => 'TXN', 12 => 'TXN2'] + $this->expected();
+        ksort($expected);
+        $this->assertSame($expected, array_column($db->find('pb', 0), 'c', 'n'), 'pb is completed');
+        $this->assertSame([self::TXN], $this->markerFiles(), 'pa still names the marker');
+        $this->assertSame($expected, array_column($db->find('pa', 0), 'c', 'n'), 'pa is completed');
+        $this->assertSame([], $this->markerFiles(), 'the directory without a lock file names nothing: the marker goes');
     }
 
     public static function lockFilesKeyMaintenanceCannotRead(): array
@@ -929,7 +1072,7 @@ class PowerLossSimulationTest extends RegressionTestCase
         $config = ['shardingEnabled' => false];
         $this->build('pa', $config);
         $this->leaveTransaction('pa', null, null);
-        $this->makeMarker();
+        $this->makeCommitMarker(['pa']);
         $orphan = '0123456789abcdef0123456789abcdef';
         $this->makeMarker($orphan, $this->sealRecord(['magic' => 'NONEDB4', 'kind' => 'txn', 'id' => $orphan, 'databases' => []]));
         \noneDB::clearStaticCache();
@@ -942,6 +1085,7 @@ class PowerLossSimulationTest extends RegressionTestCase
         $this->assertSame([true, null], [$result['success'], $result['error'] ?? null], json_encode($result));
         clearstatcache();
         $this->assertFileExists($this->markerOf(), 'the lock file of pa could not be read: it may name the marker');
+        $this->assertFileDoesNotExist($this->markerOf($orphan), 'the record of the other marker lists no database: no lock file is asked, it goes');
         $area = Formats::transactionArea($this->dbPath('pa', 'lock'));
         $this->assertSame([['m'], self::TXN], [$area['flags'], $area['header']['id'] ?? null], 'pa was not settled: ' . $area['record']);
 
@@ -951,12 +1095,6 @@ class PowerLossSimulationTest extends RegressionTestCase
         $this->assertSame($expected, array_column($db->find('pa', 0), 'c', 'n'), 'pa is completed by its own session, not undone');
         clearstatcache();
         $this->assertFileDoesNotExist($this->markerOf());
-        // The marker nothing names: it says nothing of its databases, so every lock file of the store is asked. One
-        // that could not be read may name it: it stayed. (Read as it is, pending under another id, it names no
-        // such marker: gone.) Nothing but a key operation removes it then.
-        if ($how === 'closed') {
-            $this->assertFileExists($this->markerOf($orphan));
-        }
         $this->assertTrue($db->checkIntegrity('pa')['ok']);
     }
 
@@ -1000,12 +1138,38 @@ class PowerLossSimulationTest extends RegressionTestCase
         return $this->testDbDir . '.nonedb-maintenance/txn/' . $id;
     }
 
-    private function makeMarker(string $id = self::TXN, string $content = ''): void
+    /** A file at the place of the marker of transaction $id, holding $content */
+    private function makeMarker(string $id, string $content): void
     {
         if (!is_dir(dirname($this->markerOf($id)))) {
             mkdir(dirname($this->markerOf($id)), 0750, true);
         }
         file_put_contents($this->markerOf($id), $content);
+    }
+
+    /** The marker that commits transaction $id over the databases $names of the key $key: its sealed record (§7.4) */
+    private function makeCommitMarker(array $names, string $id = self::TXN, string $key = self::SECRET): void
+    {
+        $this->makeMarker($id, $this->markerRecord($id, $names, $key));
+    }
+
+    /** The sealed record of the marker of transaction $id over the databases $names of the key $key (§7.4) */
+    private function markerRecord(string $id, array $names, string $key = self::SECRET): string
+    {
+        $databases = [];
+        foreach ($names as $name) {
+            $format = $this->testDbDir . $this->locatorOf($name, $key) . '.ndb4/FORMAT';
+            $databases[] = ['locator' => $this->locatorOf($name, $key), 'databaseId' => json_decode((string)file_get_contents($format), true)['databaseId']];
+        }
+        return $this->sealRecord(['magic' => 'NONEDB4', 'kind' => 'txn', 'id' => $id, 'databases' => $databases]);
+    }
+
+    /** The names of the files in the directory of the markers */
+    private function markerFiles(): array
+    {
+        clearstatcache();
+        $dir = dirname($this->markerOf());
+        return is_dir($dir) ? array_values(array_diff(scandir($dir) ?: [], ['.', '..'])) : [];
     }
 
     /** The states key maintenance, backup, restore and drop find: what is put on disk, and whether the transaction's lines stay */
@@ -1034,7 +1198,7 @@ class PowerLossSimulationTest extends RegressionTestCase
                 $this->build('km', $config);
                 $this->leaveTransaction('km', $shardOfKey1, $shardOfKey12, $with);
                 if ($marker !== null) {
-                    $this->makeMarker();
+                    $this->makeCommitMarker(['km']);
                 }
                 \noneDB::clearStaticCache();
                 $result = $operation === 'migrateKey' ? \noneDB::migrateKey($this->testDbDir, self::SECRET, $new) : \noneDB::registerKey($this->testDbDir, self::SECRET, $new);
@@ -1110,13 +1274,15 @@ class PowerLossSimulationTest extends RegressionTestCase
         $lock = $this->testDbDir . $this->locatorOf('theirs', self::OTHER_KEY) . '.ndb4/LOCK';
         $area = Formats::transactionArea($lock);
         file_put_contents($lock, str_pad(substr($area['record'], 0, strpos($area['record'] . ' ', ' ')) . ' m', 128) . Formats::transactionHeader($named, $area['epoch'], 1) . "\n");
-        $this->makeMarker($named);
+        $this->makeCommitMarker(['theirs'], $named, self::OTHER_KEY);
         // ... and three markers nothing names: an empty one, one with a record, one that is no record
         $orphans = ['0123456789abcdef0123456789abcdef', 'fedcba9876543210fedcba9876543210', '00000000000000000000000000000001'];
-        $this->makeMarker($orphans[0]);
+        $this->makeMarker($orphans[0], '');
         $this->makeMarker($orphans[1], $this->sealRecord(['magic' => 'NONEDB4', 'kind' => 'txn', 'id' => $orphans[1],
             'databases' => [['locator' => $this->locatorOf('mine'), 'databaseId' => 'x']]]));
         $this->makeMarker($orphans[2], "no record\n");
+        // ... and the temp file of a marker that was never renamed, whose transaction no database names any more
+        $this->makeMarker($orphans[0] . '.tmp0a1b2c3d', $this->sealRecord(['magic' => 'NONEDB4', 'kind' => 'txn', 'id' => $orphans[0], 'databases' => []]));
         file_put_contents(dirname($this->markerOf()) . '/note.txt', 'not a marker'); // nothing of the engine's
         $databases = glob($this->testDbDir . '*.ndb4');
 
@@ -1126,7 +1292,7 @@ class PowerLossSimulationTest extends RegressionTestCase
         $this->assertSame($databases, glob($this->testDbDir . '*.ndb4'), 'the maintenance makes no database');
         $left = array_values(array_diff(scandir(dirname($this->markerOf())), ['.', '..']));
         sort($left);
-        $this->assertSame([$named, 'note.txt'], $left, 'the markers nothing names are gone; the one a database names stays');
+        $this->assertSame([$named, 'note.txt'], $left, 'the markers nothing names and the temp file are gone; the one a database names stays');
 
         $other = new \noneDB(['secretKey' => self::OTHER_KEY, 'dbDir' => $this->testDbDir, 'autoCreateDB' => true] + $config);
         $this->assertSame([0, 1], array_column($other->find('theirs', 0), 'n'));
@@ -1155,7 +1321,7 @@ class PowerLossSimulationTest extends RegressionTestCase
         $this->assertTrue(unlink($lock));
         $this->assertTrue(mkdir($lock));
         $orphan = '0123456789abcdef0123456789abcdef';
-        $this->makeMarker($orphan);
+        $this->makeMarker($orphan, '');
         try {
             $result = \noneDB::registerKey($this->testDbDir, self::SECRET, 'a_third_secret_key_for_these_tests');
             $this->assertSame([true, null], [$result['success'], $result['error'] ?? null], json_encode($result));
@@ -1180,7 +1346,7 @@ class PowerLossSimulationTest extends RegressionTestCase
             $this->build('pb', $config);
             $this->leaveTransaction('pb', $shardOfKey1, $shardOfKey12);
             if ($committed) {
-                $this->makeMarker();
+                $this->makeCommitMarker(['pb']);
             }
             \noneDB::clearStaticCache();
             $db = $this->db($config);
@@ -1468,7 +1634,7 @@ class PowerLossSimulationTest extends RegressionTestCase
             $this->build('pz', $config);
             $this->leaveTransaction('pz', $shardOfKey1, $shardOfKey12, $with);
             if ($marker !== null) {
-                $this->makeMarker();
+                $this->makeCommitMarker(['pz']);
             }
             \noneDB::clearStaticCache();
             $db = $this->db($config);

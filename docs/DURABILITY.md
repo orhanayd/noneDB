@@ -50,9 +50,9 @@ Every write operation has one **commit point** (§3). It ends in exactly one of 
   `compact`, `convertToSharded`, `restore`, `setRules`, `purgeExpired`, `transaction`, the index methods, the query
   builder's writes (`update`, `delete`, `removeFields`, `findOneAndUpdate`, `findOneAndDelete`, ...), and `recovery`
   for recovery work a read had to do; §6 lists the names). A call that wrote nothing (an update that matched no
-  record) is not one and leaves the report as it was. Work deferred until an operation committed
-  (auto-compaction, a buffer flush, a migration to shards) is part of no operation's outcome: its failure
-  is logged (`deferred-failed`) and retried.
+  record, or one refused before it wrote anything) is not one and leaves the report as it was. Work deferred until
+  an operation committed (auto-compaction, a buffer flush, a migration to shards, a purge of expired records) is no
+  operation of its own and part of no operation's outcome: its failure is logged (`deferred-failed`) and retried.
 - An unknown outcome also sets `J` in the state record: the next session recovers the whole database.
 - A transaction (§3.1) whose undo could not finish in the process is *rolled back* all the same, with
   `pendingRecovery` true in the report: its journal says exactly what to undo, and the next session of any process
@@ -90,10 +90,10 @@ Every write operation has one **commit point** (§3). It ends in exactly one of 
 | The first append to another file, or a derived file written while the transaction has appended to its segment: one journal line | sync `LOCK`, then the append or the file |
 | The appends | no sync of their own: the commit syncs each data file once |
 | Commit, one database written | sync every data file (F) and the directory of every file created → the state record without `m` and an empty header (one write) **⇒** → sync `LOCK`. A data file that can't be synced: `DURABILITY_FAILED`, the transaction is undone. The record's own sync failing: *unknown*. |
-| Commit, several databases written | sync every data file of every database → create the marker `.nonedb-maintenance/txn/{id}` **⇒** → sync the marker and its directory (failing: *unknown*; the databases stay pending and the next session reads the marker) → each database: the state record without `m`, synced → remove the marker |
+| Commit, several databases written | sync every data file of every database → write the marker's record into its temp file and sync it → rename it to `.nonedb-maintenance/txn/{id}` **⇒** → sync the marker's directory (failing: *unknown*; the databases stay pending and the next session reads the marker) → each database: the state record without `m`, synced → remove the marker. A record that can't be written or renamed, or whose sync fails (`DURABILITY_FAILED`): the transaction is undone. |
 | Undo in the process | remove the derived files of the journal, cut every file back (synced), the state record without `m` (synced). A step that fails leaves the database pending: *rolled back*, `pendingRecovery`. |
 | Recovery of a pending database (§5) | cut the files (quarantine first), then sync every data file of the journal that is there, cut by this recovery or found at its size (an undo may have cut it without its sync) → the state record without `m` (synced). A sync that fails stops the session with `DURABILITY_FAILED`; the next session recovers again, or finds it done. |
-| Recovery of a pending database whose marker exists (§5): it is completed | sync the marker, then its directory (the process that made the marker may have died before it synced them, or its syncs failed) → the state record without `m` (synced) → sync the `LOCK` of every other database the marker names (its End write may be written and not yet synced) → remove the marker. A sync of the marker or of its directory that fails stops the session with `DURABILITY_FAILED`, and the database stays pending; the record's own sync failing stops it too. A `LOCK` of another database that can't be synced leaves the marker where it is, and fails nothing. |
+| Recovery of a pending database whose marker holds the record of its transaction (§5): it is completed | sync the marker, its directory, and the two directories above it (`txn/` in `.nonedb-maintenance/`, that in the store's directory): the process that made the marker may have died before the sync of its directory, that sync may have failed, or it made the marker in performance mode → the state record without `m` (synced) → sync the `LOCK` of every other database the marker names (its End write may be written and not yet synced) → remove the marker. A sync of the marker or of its directory that fails stops the session with `DURABILITY_FAILED`, and the database stays pending; the record's own sync failing stops it too. A `LOCK` of another database that can't be synced leaves the marker where it is, and fails nothing. |
 
 - Syncs: one database, `2F + 1` (begin, a line for each further file, each data file once, the commit); several, `N + 2F + 2` over all of them, the marker and its directory included. A `bulkWrite()` of 1200 updates in one segment takes 3 syncs where 1200 single updates take 1200 (2400 in a sharded database, whose every write also syncs its `j` flag); a `bulkWrite()` of one entry takes 3 where the single call takes 1 (2 in a sharded database).
 - These are the syncs of the journal and of the data. In the sharded layout the shard list comes on top, as for every write there: `shards.json` is replaced durably by each write of the transaction that changes its counters, an insert or a delete (its temp file and its directory). The journal flag `j` of a shard (§5) is not written inside a transaction: the shard's line in the journal covers its counters.
@@ -140,16 +140,16 @@ Recovery runs at the next lock acquisition. Data is not returned before it compl
 | `j` / `J` | Shard counters recounted from the data. `J` (all segments): the derived files nothing bears out are removed (STORAGE_FORMAT §7.3). |
 | `g` | Generation recovery (STORAGE_FORMAT §5.2). |
 | `c` / `d` | Creation is undone; a drop is finished (STORAGE_FORMAT §8.3). |
-| `m` and an open transaction header of the record's epoch (a **pending** transaction) | Undone, or completed when its marker exists (STORAGE_FORMAT §7.4): the files cut back to their sizes before it (the bytes to quarantine first), the derived files it wrote removed, a new lock epoch. Before any other recovery, by a session of any kind. |
+| `m` and an open transaction header of the record's epoch (a **pending** transaction) | Undone, or completed when its marker holds the sealed record of its transaction (STORAGE_FORMAT §7.4; a marker that holds anything else commits nothing, one that can't be read stops the session): the files cut back to their sizes before it (the bytes to quarantine first), the derived files it wrote removed, a new lock epoch. Before any other recovery, by a session of any kind. |
 | `m` or an open maintenance journal | Closed until the maintenance is run again. |
 
 **What is atomic under SIGKILL:** `transaction()`, over every database it names, and `bulkWrite()`. After a kill at any point the databases hold everything they wrote or nothing of it; the next session of any process sees to that before it does anything else.
 
-**What is not:** any other multi-record API call (for example an insert of 1000 records). A prefix of it may be applied. Inside `transaction()` it is atomic.
-- This holds for every call that writes several records outside a transaction: `insert()` of a list, `update()` and
-  `increment()` by filter, an upsert that matched several records, `delete()` by filter, `purgeExpired()`. Calling
-  it again after a kill applies it again to the records already done (an `increment()` of every match adds twice
-  to those).
+**What is not:** any other call that writes several records: `insert()` of a list, `update()` and `increment()` by
+filter, an upsert that matched several records, `delete()` by filter, `purgeExpired()`. A prefix of it may be
+applied; inside `transaction()` it is atomic.
+- Calling it again after a kill applies it again to the records already done (an `increment()` of every match adds
+  twice to those).
 - A call that writes one record (an `increment()` of one key, an upsert that inserts, `findOneAndUpdate()`,
   `findOneAndDelete()`) appends one line: after a kill the record is either as before or as after.
 - In the sharded layout keys are reserved before data, so no key is reused. In the single layout the key of a line
@@ -174,16 +174,14 @@ Recovery runs at the next lock acquisition. Data is not returned before it compl
 ```
 
 - `lastOperation` is the last write operation of the **process** (§2), whichever instance ran it; `null`
-  before the first one. An operation that wrote nothing (an update matching no record, or refused before its
-  first write) leaves it as it was.
+  before the first one.
 - A transaction is one operation: `op` `transaction`, `db` its first database, `dbs` all of them (the writes inside
   are not operations of their own). `pendingRecovery` is true when its undo could not finish (§2). A `bulkWrite()`
-  outside a transaction keeps `op` `bulkWrite` and the members every operation has; `pendingRecovery` (true) is
-  added to its report only when its undo could not finish.
+  outside a transaction has `op` `bulkWrite` and the members every operation has, plus `pendingRecovery` (true)
+  only when its undo could not finish.
 - `op` names the public call: `insert`, `update` (also an upsert, `increment()`, `decrement()` and the query
   builder's `update()`/`modify()`/`upsert()`), `delete`, `removeFields`, `bulkWrite`, `findOneAndUpdate`,
-  `findOneAndDelete`, `setRules`, `purgeExpired`, and the maintenance calls. Writes a call starts after its
-  commit (a deferred compaction, a switch to shards, a purge of expired records) are not operations of their own.
+  `findOneAndDelete`, `setRules`, `purgeExpired`, and the maintenance calls.
 - `recovery` is an operation too: what a session puts in order for a writer that failed or died, before it does
   its own work (§5). It follows a write that failed and was rolled back (in a sharded database the next session, a
   read included, validates the shards that write had named), never one that was refused: a refusal is an answer

@@ -87,7 +87,9 @@ class TransactionDurabilityTest extends RegressionTestCase
 
     /**
      * The recorded syncs by what they are of: "ta LOCK", "ta main", "ta s1" (a data file), "marker" (the commit
-     * marker of a transaction over several databases), "markers" (its directory); anything else as "kind path".
+     * marker of a transaction over several databases), "marker temp" (its record in the temp file the rename makes the
+     * marker), "markers" (its directory), "maintenance" (.nonedb-maintenance/, which holds that directory), "store" (the
+     * store's directory, which holds .nonedb-maintenance/); anything else as "kind path".
      * A file that is synced as a directory, or the other way round, shows as "kind path" too.
      */
     private function synced(array $names): array
@@ -105,8 +107,14 @@ class TransactionDurabilityTest extends RegressionTestCase
             }
             if ($kind === 'file' && preg_match('~^\.nonedb-maintenance/txn/[0-9a-f]{32}$~', $rel) === 1) {
                 $label = 'marker';
+            } elseif ($kind === 'file' && preg_match('~^\.nonedb-maintenance/txn/[0-9a-f]{32}\.tmp[0-9a-f]{8}$~', $rel) === 1) {
+                $label = 'marker temp';
             } elseif ($kind === 'dir' && $rel === '.nonedb-maintenance/txn') {
                 $label = 'markers';
+            } elseif ($kind === 'dir' && $rel === '.nonedb-maintenance') {
+                $label = 'maintenance';
+            } elseif ($kind === 'dir' && $rel === '.') {
+                $label = 'store';
             }
             $labels[] = $label;
         }
@@ -351,7 +359,7 @@ class TransactionDurabilityTest extends RegressionTestCase
         $data = array_slice($all, 2, 2);
         sort($data);
         $this->assertSame(['ta main', 'tb main'], $data, 'every data file before the marker');
-        $this->assertSame(['marker', 'markers'], array_slice($all, 4, 2), 'the marker, then its directory');
+        $this->assertSame(['marker temp', 'markers'], array_slice($all, 4, 2), 'the record of the marker before its rename, then its directory');
         $records = array_slice($all, 6, 2);
         sort($records);
         $this->assertSame(['ta LOCK', 'tb LOCK'], $records, 'the state record of each database');
@@ -490,9 +498,10 @@ class TransactionDurabilityTest extends RegressionTestCase
 
     /**
      * @test §3.1 and the table of outcomes, a transaction over two databases (N + 2F + 2 = 8 syncs): a sync before the
-     * marker fails the transaction for both (DURABILITY_FAILED, rolled back). The marker is the commit: when its
-     * sync or its directory's can't be confirmed the outcome is unknown, the databases stay pending and their next
-     * sessions complete them. A sync after that is cleanup: the caller gets the callback's value.
+     * marker fails the transaction for both (DURABILITY_FAILED, rolled back), the sync of the marker's record among
+     * them (it comes before the rename). The rename is the commit: when the sync of the marker's directory can't be
+     * confirmed the outcome is unknown, the databases stay pending and their next sessions complete them. A sync
+     * after that is cleanup: the caller gets the callback's value.
      * @dataProvider syncsOfTwoDatabases
      */
     public function everySyncOfATransactionOverTwoDatabasesFailsInTurn(int $n): void
@@ -523,14 +532,14 @@ class TransactionDurabilityTest extends RegressionTestCase
                 return 'done';
             });
         };
-        if ($n <= 4) {
+        if ($n <= 5) {
             $this->failing(\noneDB::DURABILITY_FAILED, $run);
             $this->assertSame($n > 2, $returned);
             $last = $this->last($db);
             $this->assertSame(['transaction', 'rolled_back', false], [$last['op'], $last['outcome'], $last['pendingRecovery'] ?? null]);
             $this->assertSame([], $this->markers(), 'no marker: nothing was committed');
             [$expectedA, $expectedB] = [$beforeA, $beforeB];
-        } elseif ($n <= 6) {
+        } elseif ($n === 6) {
             $this->failing(\noneDB::OUTCOME_UNKNOWN, $run);
             $this->assertSame('unknown', $this->last($db)['outcome']);
             $this->assertCount(1, $this->markers(), 'the marker was made: that was the commit');
@@ -550,11 +559,11 @@ class TransactionDurabilityTest extends RegressionTestCase
             [$expectedA, $expectedB] = [$afterA, $afterB];
         }
         $this->assertFailedSync($n, ['ta', 'tb'], [1 => ['ta LOCK'], 2 => ['tb LOCK'], 3 => ['ta main', 'tb main'], 4 => ['ta main', 'tb main'],
-            5 => ['marker'], 6 => ['markers'], 7 => ['ta LOCK', 'tb LOCK'], 8 => ['ta LOCK', 'tb LOCK']][$n]);
+            5 => ['marker temp'], 6 => ['markers'], 7 => ['ta LOCK', 'tb LOCK'], 8 => ['ta LOCK', 'tb LOCK']][$n]);
         $this->hooksOff();
         $this->assertSame([$expectedA, $expectedB], [$this->plain($db->find('ta', 0)), $this->plain($db->find('tb', 0))], 'this process: both databases, or neither');
         $this->assertSame([$expectedA, $expectedB], [$this->afterRestart('ta', $config), $this->afterRestart('tb', $config)], 'after a restart');
-        if ($n === 5 || $n === 6) {
+        if ($n === 6) {
             $db = $this->db(self::QUIET + $config);
             foreach (['ta', 'tb'] as $name) {
                 $this->assertContains('transaction-completed', array_column($db->getRecoveryLog($name, 50), 'action'), "$name was completed by its next session, not undone");
@@ -567,8 +576,9 @@ class TransactionDurabilityTest extends RegressionTestCase
 
     /**
      * Leave a transaction over "ta" and "tb" as a process leaves it that is killed right after it made the marker
-     * (STORAGE_FORMAT.md §7.4: the commit point) and before the marker's own syncs: both databases are pending,
-     * the marker is there, and nothing has synced it or its directory
+     * (STORAGE_FORMAT.md §7.4: the rename, the commit point) and before the sync of the marker's directory: both
+     * databases are pending, the marker is there (its record was synced under its temp name), and nothing has synced
+     * the marker by its name or its directory
      * @return array [the records of ta before, of tb before, of ta after, of tb after]
      */
     private function killedRightAfterItsMarker(array $config): array
@@ -619,7 +629,8 @@ class TransactionDurabilityTest extends RegressionTestCase
         @unlink($synced);
         $this->assertSame('', $printed, 'the process was killed inside its commit');
         $this->assertCount(1, $this->markers(), 'the marker was made');
-        $this->assertStringNotContainsString('.nonedb-maintenance/txn', $paths, 'the state of the test: nothing has synced the marker or its directory');
+        $this->assertMatchesRegularExpression('~/\.nonedb-maintenance/txn/[0-9a-f]{32}\.tmp[0-9a-f]{8}\n~', $paths, 'the record was synced before the rename');
+        $this->assertDoesNotMatchRegularExpression('~/\.nonedb-maintenance/txn(/[0-9a-f]{32})?\n~', $paths, 'the state of the test: nothing has synced the marker or its directory');
         foreach (['ta', 'tb'] as $name) {
             $this->assertTrue($this->pendingUnder($name, $this->markers()[0]), "$name is pending: " . json_encode(Formats::transactionArea($this->dbPath($name, 'lock'))));
         }
@@ -635,9 +646,10 @@ class TransactionDurabilityTest extends RegressionTestCase
     }
 
     /**
-     * @test §3.1 "Recovery of a pending database whose marker exists", STORAGE_FORMAT.md §7.4 steps 2 and 6: the
-     * session that completes a database syncs the marker, then the marker's directory, and only then writes and
-     * syncs the record that says "completed" (the process that made the marker was killed before its own syncs).
+     * @test §3.1 "Recovery of a pending database whose marker holds the record of its transaction", STORAGE_FORMAT.md
+     * §7.4 steps 2 and 6: the session that completes a database syncs the marker, the marker's directory and the two
+     * above it, and only then writes and syncs the record that says "completed" (the process that made the marker
+     * was killed right after the rename, before the sync of the marker's directory).
      * The marker stays while the other database names it; the session that completes the last one syncs the lock
      * file of the other before the marker goes.
      */
@@ -651,7 +663,7 @@ class TransactionDurabilityTest extends RegressionTestCase
         $this->recordSyncs();
         $this->assertSame($afterB, $this->plain($db->find('tb', 0)), 'tb is completed, not undone');
         $synced = $this->synced(['ta', 'tb']);
-        $this->assertSame(['marker', 'markers', 'tb LOCK'], array_slice($synced, 0, 3), 'the marker, its directory, then the record of tb: ' . json_encode($synced));
+        $this->assertSame(['marker', 'markers', 'maintenance', 'store', 'tb LOCK'], array_slice($synced, 0, 5), 'the marker, its directories, then the record of tb: ' . json_encode($synced));
         $this->assertSame([$id], $this->markers(), 'ta still names the marker');
         $this->assertTrue($this->pendingUnder('ta', $id));
         $this->assertNotContains('ta LOCK', $synced, 'the lock file of a database that names the marker is left alone');
@@ -659,8 +671,8 @@ class TransactionDurabilityTest extends RegressionTestCase
         $this->recordSyncs();
         $this->assertSame($afterA, $this->plain($db->find('ta', 0)), 'ta is completed, not undone');
         $synced = $this->synced(['ta', 'tb']);
-        $this->assertSame(['marker', 'markers', 'ta LOCK'], array_slice($synced, 0, 3), 'the marker, its directory, then the record of ta: ' . json_encode($synced));
-        $this->assertContains('tb LOCK', array_slice($synced, 3), 'before the marker goes, the lock file of the other database is synced: ' . json_encode($synced));
+        $this->assertSame(['marker', 'markers', 'maintenance', 'store', 'ta LOCK'], array_slice($synced, 0, 5), 'the marker, its directories, then the record of ta: ' . json_encode($synced));
+        $this->assertContains('tb LOCK', array_slice($synced, 5), 'before the marker goes, the lock file of the other database is synced: ' . json_encode($synced));
         $this->assertCount(1, array_keys($synced, 'ta LOCK', true), 'the record of ta is synced once: its session knows that it is on the disk');
         $this->assertSame([], $this->markers(), 'no database names the marker any more');
         foreach ($this->calls as $call) {
@@ -675,15 +687,17 @@ class TransactionDurabilityTest extends RegressionTestCase
 
     public static function syncsOfACompletion(): array
     {
-        return ['sync 1: the marker' => [1], "sync 2: the marker's directory" => [2], 'sync 3: the record of the database' => [3]];
+        return ['sync 1: the marker' => [1], "sync 2: the marker's directory" => [2], 'sync 3: the directory above it' => [3],
+            "sync 4: the store's directory" => [4], 'sync 5: the record of the database' => [5]];
     }
 
     /**
-     * @test §3.1 "Recovery of a pending database whose marker exists": every sync of a completion fails in turn. The
-     * session fails with DURABILITY_FAILED. While the marker or its directory is not synced, nothing on the disk may
-     * say that the database is completed: it stays pending, and a power loss that takes the marker (which no sync has
-     * made durable) leaves both databases to be undone. Once both are synced the marker is on the disk: a power loss
-     * that takes the record of the database (written, its sync not confirmed) leaves both to be completed. Either
+     * @test §3.1 "Recovery of a pending database whose marker holds the record of its transaction": every sync of a
+     * completion fails in turn. The session fails with DURABILITY_FAILED. While the marker or one of its directories is
+     * not synced, nothing on the disk may say that the database is completed: it stays pending, and a power loss that
+     * takes the marker (which no sync has made durable) leaves both databases to be undone. Once all four are synced
+     * the marker is on the disk: a power loss that takes the record of the database (written, its sync not confirmed)
+     * leaves both to be completed. Either
      * way: both databases have the transaction, or neither.
      * @dataProvider syncsOfACompletion
      */
@@ -700,19 +714,19 @@ class TransactionDurabilityTest extends RegressionTestCase
         $this->failing(\noneDB::DURABILITY_FAILED, function () use ($db) {
             return $db->find('tb', 0);
         });
-        $this->assertFailedSync($n, ['ta', 'tb'], [1 => ['marker'], 2 => ['markers'], 3 => ['tb LOCK']][$n]);
+        $this->assertFailedSync($n, ['ta', 'tb'], [1 => ['marker'], 2 => ['markers'], 3 => ['maintenance'], 4 => ['store'], 5 => ['tb LOCK']][$n]);
         $this->hooksOff();
         unset($db);
         \noneDB::clearStaticCache();
         $this->assertSame([$id], $this->markers(), 'the marker is there');
         $this->assertTrue($this->pendingUnder('ta', $id), 'ta was not opened');
-        if ($n < 3) {
+        if ($n < 5) {
             $this->assertTrue($this->pendingUnder('tb', $id), 'tb stays pending: its marker is not on the disk yet: ' . json_encode(Formats::transactionArea($lock)));
-            // The power is lost. No sync has made the marker durable: it is gone.
+            // The power is lost. No sync has made the name of the marker durable (its directories): it is gone.
             $this->assertTrue(unlink($this->testDbDir . '.nonedb-maintenance/txn/' . $id));
             [$expectedA, $expectedB, $action] = [$beforeA, $beforeB, 'transaction-rolled-back'];
         } else {
-            // The power is lost. The marker and its directory were synced; the record of tb was written, and its
+            // The power is lost. The marker and its directories were synced; the record of tb was written, and its
             // sync was not confirmed: the lock file is what its last sync left, the Begin write of the transaction.
             file_put_contents($lock, $pending);
             [$expectedA, $expectedB, $action] = [$afterA, $afterB, 'transaction-completed'];
@@ -727,11 +741,11 @@ class TransactionDurabilityTest extends RegressionTestCase
     }
 
     /**
-     * @test §3.1 "Recovery of a pending database whose marker exists": a marker that is there and can't be opened
-     * can't be synced either: the session fails as for a sync that failed, and the database stays pending until a
-     * session can make the marker durable
+     * @test §3.1 "Recovery of a pending database whose marker holds the record of its transaction", STORAGE_FORMAT.md
+     * §7.4 step 2: a marker that is there and can't be read decides nothing, and is not synced either: the session
+     * fails before any sync, and the database stays pending until a session can read the marker and make it durable
      */
-    public function aMarkerThatCannotBeSyncedCompletesNothing(): void
+    public function aMarkerThatCannotBeReadCompletesNothing(): void
     {
         if (function_exists('posix_geteuid') && posix_geteuid() === 0) {
             $this->markTestSkipped('needs a file an unprivileged process can make unreadable');
@@ -744,12 +758,13 @@ class TransactionDurabilityTest extends RegressionTestCase
         $this->recordSyncs();
         $this->assertTrue(chmod($marker, 0));
         try {
-            $this->failing(\noneDB::DURABILITY_FAILED, function () use ($db) {
+            $thrown = $this->failing(0, function () use ($db) {
                 return $db->find('tb', 0);
             });
         } finally {
             chmod($marker, 0640);
         }
+        $this->assertStringContainsString('cannot read', $thrown->getMessage());
         $this->assertSame([], $this->calls, 'nothing was synced: the marker comes first');
         $this->assertTrue($this->pendingUnder('tb', $id), 'tb stays pending');
         $this->assertSame([$afterA, $afterB], [$this->plain($db->find('ta', 0)), $this->plain($db->find('tb', 0))], 'the next sessions complete both');
@@ -801,7 +816,7 @@ class TransactionDurabilityTest extends RegressionTestCase
         $this->failing(\noneDB::DURABILITY_FAILED, function () use ($db) {
             return $db->find('ta', 0);
         });
-        $this->assertSame(['marker', 'markers', 'ta LOCK'], $this->synced(['ta', 'tb']));
+        $this->assertSame(['marker', 'markers', 'maintenance', 'store', 'ta LOCK'], $this->synced(['ta', 'tb']));
         $area = Formats::transactionArea($lock);
         $this->assertSame([[], null], [$area['flags'], $area['header']], 'the state of the test: the lock file of ta says "completed", and no sync has confirmed it');
         $this->assertSame([$id], $this->markers());
@@ -814,8 +829,8 @@ class TransactionDurabilityTest extends RegressionTestCase
         }
         $this->assertSame($afterB, $this->plain($db->find('tb', 0)), 'tb is completed, whatever becomes of the marker');
         $synced = $this->synced(['ta', 'tb']);
-        $this->assertSame(['marker', 'markers', 'tb LOCK'], array_slice($synced, 0, 3), json_encode($synced));
-        $this->assertContains('ta LOCK', array_slice($synced, 3), 'the lock file of ta is synced before anything is decided: ' . json_encode($synced));
+        $this->assertSame(['marker', 'markers', 'maintenance', 'store', 'tb LOCK'], array_slice($synced, 0, 5), json_encode($synced));
+        $this->assertContains('ta LOCK', array_slice($synced, 5), 'the lock file of ta is synced before anything is decided: ' . json_encode($synced));
         $this->assertSame($syncable ? [] : [$id], $this->markers(), $syncable ? 'every record is on the disk: the marker goes' : 'the record of ta is not on the disk: the marker stays');
         if (!$syncable) {
             $this->assertSame($this->locatorOf('ta') . '.ndb4/LOCK', $db->getDurability()['lastSyncError']['path'] ?? null, 'the sync that failed is reported');

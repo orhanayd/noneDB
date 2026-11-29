@@ -6,8 +6,8 @@
 namespace noneDB\Internal\Recovery;
 
 use function basename, bin2hex, clearstatcache, crc32, dirname, fclose, file_exists, file_get_contents, filesize, fopen,
-fflush, fread, fseek, fstat, fwrite, is_array, is_file, is_string, max, min, preg_match, random_bytes, scandir, sprintf,
-str_pad, str_repeat, strlen, strpos, strrpos, substr;
+fflush, fread, fseek, fstat, is_array, is_file, is_string, max, min, preg_match, random_bytes, scandir, sprintf,
+str_pad, str_repeat, strlen, strpos, strrpos, substr, unlink;
 
 /**
  * A journaled write (bulkWrite(), every database of a transaction()) writes, before its first append, the state
@@ -332,10 +332,10 @@ final class TxnJournal
 
     /**
      * Commit a transaction that wrote to several databases (§7.4; DURABILITY.md §3.1): durable mode syncs every data
-     * file of every database, then the marker is created, which commits them all at once, then the marker and its
-     * directory are synced. A failure before the marker throws and the caller undoes every database
-     * (DURABILITY_FAILED for a sync); after it only OUTCOME_UNKNOWN can come (the marker's own syncs), and nothing
-     * is cut any more: each database then gets its End write (finish()), or is completed by its next session.
+     * file of every database, then the marker is made, which commits them all at once, then its directory is synced.
+     * A failure before the marker is there throws and the caller undoes every database (DURABILITY_FAILED for a
+     * sync); after it only OUTCOME_UNKNOWN can come (the directory's sync), and nothing is cut any more: each database
+     * then gets its End write (finish()), or is completed by its next session.
      * @param string[] $writers lock path => name of every database the transaction has a journal open in
      */
     public function commitTogether(string $id, array $writers): void
@@ -345,27 +345,25 @@ final class TxnJournal
                 $this->syncData($lock);
             }
         }
-        [$fp, $written] = $this->createMarker($id, $writers);
-        try {
-            if ($this->durable) {
-                $path = $this->markerPath($id);
-                if (!$written || !$this->sync->trySync($fp, $path)) {
-                    throw $this->sync->failure('file', $path, true);
-                }
-                $this->sync->requireSync(null, dirname($path), 'dir', true);
-            }
-        } finally {
-            fclose($fp);
-        }
+        $this->createMarker($id, $writers);
+        // The marker is there: every database of the transaction is committed, whatever happens from here on (an
+        // undo of a transaction in this state cuts nothing: RollbackScope::rollbackJournaled())
+        $this->txn['state'] = 'committed';
+        if ($this->faultHook !== null) { // @test
+            $this->recovery->fault('txn:marked', ['id' => $id]); // @test
+        } // @test
+        $this->sync->requireSync(null, dirname($this->markerPath($id)), 'dir', true);
     }
 
     /**
-     * Create the marker of a transaction, exclusively: the commit point of every database it wrote to. A store-level
-     * file (STORE.LOCK is held shared by the transaction, and every database of it is locked). What is written into
-     * it serves the cleanup only (which databases may still name it): an empty marker is a marker.
-     * @return array [the marker, open; whether its record was written]
+     * Make the marker of a transaction: the commit point of every database it wrote to. Its sealed record (the id, and
+     * which databases may still name it) is written whole into a temp file of the marker's directory, synced in
+     * durable mode, and renamed to the marker's name: a marker holds its whole record from the moment it is there. A
+     * store-level file (STORE.LOCK is held shared by the transaction, and every database of it is locked). When it
+     * can't be made nothing is committed: the temp file is removed, and the exception goes to the caller.
+     * @throws \RuntimeException DURABILITY_FAILED when the record can't be synced
      */
-    private function createMarker(string $id, array $writers): array
+    private function createMarker(string $id, array $writers): void
     {
         $databases = [];
         foreach ($writers as $lock => $dbname) {
@@ -379,18 +377,40 @@ final class TxnJournal
         if ($this->faultHook !== null) { // @test
             $this->recovery->fault('txn:marker', ['id' => $id]); // @test
         } // @test
-        $fp = @fopen($path, 'xb');
+        $tmp = $path . '.tmp' . bin2hex(random_bytes(4));
+        $fp = @fopen($tmp, 'xb');
         if ($fp === false) {
             throw new \RuntimeException('noneDB: cannot create the marker of a transaction in ' . dirname($path));
         }
-        // The marker exists: every database of the transaction is committed, whatever happens from here on (an
-        // undo of a transaction in this state cuts nothing: RollbackScope::rollbackJournaled())
-        $this->txn['state'] = 'committed';
-        $this->io->setPermissions($path);
-        if ($this->faultHook !== null) { // @test
-            $this->recovery->fault('txn:marked', ['id' => $id]); // @test
-        } // @test
-        return [$fp, fwrite($fp, $record) === strlen($record) && fflush($fp)];
+        $renamed = false;
+        try {
+            $this->io->setPermissions($tmp);
+            if ($this->faultHook !== null) { // @test
+                $this->recovery->fault('txn:marker-write', ['id' => $id]); // @test
+            } // @test
+            if (!$this->io->writeAll($fp, $record, $path) || !fflush($fp)) {
+                throw new \RuntimeException('noneDB: cannot write the marker of a transaction in ' . dirname($path) . ': nothing was committed');
+            }
+            if (!$this->sync->trySync($fp, $tmp)) {
+                throw $this->sync->failure('file', $path, false);
+            }
+            fclose($fp);
+            $fp = null;
+            if ($this->faultHook !== null) { // @test
+                $this->recovery->fault('txn:marker-rename', ['id' => $id]); // @test
+            } // @test
+            if (!$this->sync->renameWithRetry($tmp, $path)) {
+                throw new \RuntimeException('noneDB: cannot rename the marker of a transaction into place in ' . dirname($path) . ': nothing was committed');
+            }
+            $renamed = true;
+        } finally {
+            if ($fp !== null) {
+                fclose($fp);
+            }
+            if (!$renamed) {
+                @unlink($tmp);
+            }
+        }
     }
 
     /**
@@ -532,7 +552,8 @@ final class TxnJournal
 
     /**
      * Recover a pending database (caller holds its lock exclusively, inside a write of its own): the transaction
-     * is undone, or completed when the marker of its id exists. Every step can be repeated.
+     * is undone, or completed when the marker of its id holds its sealed record (markerCommits()). Every step can be
+     * repeated.
      * @throws \RuntimeException FORMAT_DAMAGED when a file is not what its line says (nothing was changed)
      */
     public function recover($dbname, $lock): void
@@ -560,7 +581,7 @@ final class TxnJournal
         if ($header['generation'] !== $generation) {
             throw new \RuntimeException("noneDB: database '{$dbname}' has a transaction of generation {$header['generation']} to undo, its generation is {$generation}", \noneDB::FORMAT_DAMAGED);
         }
-        $committed = $this->markerExists($id);
+        $committed = $this->markerCommits($dbname, $id);
         if ($this->faultHook !== null) { // @test
             $this->recovery->fault('txn-recovery:read', ['db' => $dbname, 'committed' => $committed]); // @test
         } // @test
@@ -579,6 +600,7 @@ final class TxnJournal
             }
             $this->undo($dbname, self::lines($id, $bytes));
             $this->recovery->removeStaleTemps($dbname); // of a replacement the write was killed in (§2): no "j" has a recovery look
+            $this->recovery->removeStaleTemp($this->markerPath($id)); // of a marker the process was killed in before its rename
             $epoch = $this->lockRegistry[$lock]['epoch']; // (the undo may have needed a new one itself: the header went with it)
             // No process may keep a cache of the lines that were cut: a new lock epoch, in the same write that takes
             // "m" away (an epoch written before it would leave "m" with a header of another epoch: maintenance)
@@ -597,9 +619,7 @@ final class TxnJournal
             $this->recovery->fault('txn-recovery:ended', ['db' => $dbname]); // @test
         } // @test
         $this->recoveryLog->logRecoveryEvent($dbname, ['action' => $committed ? 'transaction-completed' : 'transaction-rolled-back', 'id' => 'txn.' . $id], 'txn.' . $id);
-        if ($committed) {
-            $this->removeMarkerIfUnused($id, $lock);
-        }
+        $this->removeMarkerIfUnused($id, $lock); // (one that commits nothing goes at once)
     }
 
     /**
@@ -717,20 +737,49 @@ final class TxnJournal
 
     // ------------------------------------------------------------------ the marker of a transaction over several databases
 
-    /** .nonedb-maintenance/txn/{id}: its existence is the commit of every database of the transaction */
+    /** .nonedb-maintenance/txn/{id}: its record is the commit of every database of the transaction */
     public function markerPath(string $id): string
     {
         return $this->dbDir . '.nonedb-maintenance/txn/' . $id;
     }
 
-    public function markerExists(string $id): bool
+    /**
+     * Whether the marker of transaction $id commits it (§7.4 step 2): only a marker that holds the sealed record of
+     * that transaction does. A marker gets its name when its whole record is written (createMarker()): one that holds
+     * anything else was never made so (a power loss in performance mode took its bytes, the file was damaged), and
+     * nothing can make it a commit any more. Such a marker goes with the first undo of a database of its transaction
+     * (removeMarkerIfUnused()), which may come from another process while this one reads it: a marker that can't be
+     * read because it isn't there (any more) commits nothing either.
+     * @throws \RuntimeException the marker is there and can't be read: nothing is decided
+     */
+    private function markerCommits($dbname, string $id): bool
     {
         $path = $this->markerPath($id);
-        clearstatcache(true, $path);
-        return file_exists($path);
+        if ($this->faultHook !== null) { // @test
+            $this->recovery->fault('txn-recovery:marker', ['db' => $dbname]); // @test
+        } // @test
+        $raw = @file_get_contents($path);
+        if ($raw === false) {
+            clearstatcache(true, $path);
+            if (!file_exists($path)) {
+                return false;
+            }
+            throw new \RuntimeException("noneDB: cannot read {$path}, the marker of the transaction database '{$dbname}' has to settle: nothing was changed");
+        }
+        return self::markerRecord($raw, $id) !== null;
     }
 
-    /** Durable mode: the marker a recovery found, then its directory (§7.4 step 2) */
+    /** The sealed record of transaction $id that the bytes of its marker hold, or null (§7.4) */
+    private static function markerRecord(string $raw, string $id): ?array
+    {
+        $record = \noneDB\Internal\Storage\StoreRecord::openRecord($raw, 'txn');
+        return $record !== null && ($record['id'] ?? null) === $id ? $record : null;
+    }
+
+    /**
+     * Durable mode: the marker a recovery found, its directory and the two above it (§7.4 step 2: the process that
+     * made it may have made them in performance mode)
+     */
     private function syncMarker(string $id): void
     {
         $path = $this->markerPath($id);
@@ -745,26 +794,29 @@ final class TxnJournal
             fclose($fp);
         }
         $this->sync->requireSync(null, dirname($path), 'dir');
+        $this->sync->requireSync(null, dirname($path, 2), 'dir');
+        $this->sync->requireSync(null, dirname($path, 3), 'dir');
     }
 
     /**
-     * Remove the marker of a committed transaction once no database needs it any more (§7.4 step 6): none has an open
-     * header of its id, and in durable mode the lock file that says so is synced. The marker's record says which
-     * databases to look at; one that says nothing (a process killed between its creation and its content) has every
-     * database of the store looked at. The lock files are read without their locks: a database that is being
-     * completed right now keeps the marker, and removes it itself. Whatever can't be read keeps it too.
+     * Remove the marker of a transaction once no database needs it any more (§7.4 step 6): none has an open header of
+     * its id, and in durable mode the lock file that says so is synced. The marker's record says which databases to
+     * look at. The lock files are read without their locks: a database that is being completed right now keeps the
+     * marker, and removes it itself. A marker that can't be read stays; one that holds no record of its transaction
+     * commits nothing (markerCommits()) and goes.
      * @param string|null $done The lock file of the database this session has just completed (its End write is
      *                          synced, where that is asked for)
      */
     public function removeMarkerIfUnused(string $id, ?string $done = null): void
     {
-        $record = \noneDB\Internal\Storage\StoreRecord::openRecord((string)@file_get_contents($this->markerPath($id)), 'txn');
+        $raw = @file_get_contents($this->markerPath($id));
+        if ($raw === false) {
+            return; // gone, or it can't be read: any database may still need it
+        }
+        $record = self::markerRecord($raw, $id);
         $directories = [];
         foreach (is_array($record['databases'] ?? null) ? $record['databases'] : [] as $database) {
             $directories[] = ($database['locator'] ?? '') . '.ndb4';
-        }
-        if ($directories === [] && ($directories = @scandir($this->dbDir)) === false) {
-            return; // the store can't be listed: any database of it may name the marker
         }
         foreach ($directories as $directory) {
             $path = $this->dbDir . $directory . '/LOCK';
@@ -806,11 +858,13 @@ final class TxnJournal
     }
 
     /**
-     * Remove every marker no database needs any more (key maintenance, while it holds STORE.LOCK exclusively: no
-     * transaction runs, and none can begin; a database that is being completed by another process keeps its marker)
+     * Remove every marker no database needs any more, and every temp file of a marker (key maintenance, while it holds
+     * STORE.LOCK exclusively: no transaction runs, and none can begin; a database that is being completed by another
+     * process keeps its marker)
      */
     public function removeUnnamedMarkers(): void
     {
+        $this->recovery->removeStaleTemp($this->dbDir . '.nonedb-maintenance/txn/');
         foreach (@scandir($this->dbDir . '.nonedb-maintenance/txn') ?: [] as $id) {
             if (preg_match('/^[0-9a-f]{32}$/D', (string)$id) === 1) {
                 $this->removeMarkerIfUnused($id);

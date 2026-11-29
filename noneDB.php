@@ -5407,7 +5407,8 @@ final class FileIO
 
 
 
-    private function writeAll($fp, $bytes, $path)
+
+    public function writeAll($fp, $bytes, $path)
     {
         for ($done = 0, $length = strlen($bytes); $done < $length; $done += $n) {
             $chunk = $done === 0 ? $bytes : substr($bytes, $done);
@@ -18572,8 +18573,8 @@ final class RollbackScope
 namespace noneDB\Internal\Recovery {
 
 use function basename, bin2hex, clearstatcache, crc32, dirname, fclose, file_exists, file_get_contents, filesize, fopen,
-fflush, fread, fseek, fstat, fwrite, is_array, is_file, is_string, max, min, preg_match, random_bytes, scandir, sprintf,
-str_pad, str_repeat, strlen, strpos, strrpos, substr;
+fflush, fread, fseek, fstat, is_array, is_file, is_string, max, min, preg_match, random_bytes, scandir, sprintf,
+str_pad, str_repeat, strlen, strpos, strrpos, substr, unlink;
 
 
 
@@ -18888,18 +18889,11 @@ final class TxnJournal
                 $this->syncData($lock);
             }
         }
-        [$fp, $written] = $this->createMarker($id, $writers);
-        try {
-            if ($this->durable) {
-                $path = $this->markerPath($id);
-                if (!$written || !$this->sync->trySync($fp, $path)) {
-                    throw $this->sync->failure('file', $path, true);
-                }
-                $this->sync->requireSync(null, dirname($path), 'dir', true);
-            }
-        } finally {
-            fclose($fp);
-        }
+        $this->createMarker($id, $writers);
+
+
+        $this->txn['state'] = 'committed';
+        $this->sync->requireSync(null, dirname($this->markerPath($id)), 'dir', true);
     }
 
 
@@ -18908,7 +18902,9 @@ final class TxnJournal
 
 
 
-    private function createMarker(string $id, array $writers): array
+
+
+    private function createMarker(string $id, array $writers): void
     {
         $databases = [];
         foreach ($writers as $lock => $dbname) {
@@ -18919,15 +18915,34 @@ final class TxnJournal
         if (!$this->io->makeDirectory(dirname($path))) {
             throw new \RuntimeException('noneDB: cannot create ' . dirname($path));
         }
-        $fp = @fopen($path, 'xb');
+        $tmp = $path . '.tmp' . bin2hex(random_bytes(4));
+        $fp = @fopen($tmp, 'xb');
         if ($fp === false) {
             throw new \RuntimeException('noneDB: cannot create the marker of a transaction in ' . dirname($path));
         }
-
-
-        $this->txn['state'] = 'committed';
-        $this->io->setPermissions($path);
-        return [$fp, fwrite($fp, $record) === strlen($record) && fflush($fp)];
+        $renamed = false;
+        try {
+            $this->io->setPermissions($tmp);
+            if (!$this->io->writeAll($fp, $record, $path) || !fflush($fp)) {
+                throw new \RuntimeException('noneDB: cannot write the marker of a transaction in ' . dirname($path) . ': nothing was committed');
+            }
+            if (!$this->sync->trySync($fp, $tmp)) {
+                throw $this->sync->failure('file', $path, false);
+            }
+            fclose($fp);
+            $fp = null;
+            if (!$this->sync->renameWithRetry($tmp, $path)) {
+                throw new \RuntimeException('noneDB: cannot rename the marker of a transaction into place in ' . dirname($path) . ': nothing was committed');
+            }
+            $renamed = true;
+        } finally {
+            if ($fp !== null) {
+                fclose($fp);
+            }
+            if (!$renamed) {
+                @unlink($tmp);
+            }
+        }
     }
 
 
@@ -19060,6 +19075,7 @@ final class TxnJournal
 
 
 
+
     public function recover($dbname, $lock): void
     {
         $state = $this->state($lock);
@@ -19085,7 +19101,7 @@ final class TxnJournal
         if ($header['generation'] !== $generation) {
             throw new \RuntimeException("noneDB: database '{$dbname}' has a transaction of generation {$header['generation']} to undo, its generation is {$generation}", \noneDB::FORMAT_DAMAGED);
         }
-        $committed = $this->markerExists($id);
+        $committed = $this->markerCommits($dbname, $id);
         if ($committed && $this->durable) {
 
 
@@ -19101,6 +19117,7 @@ final class TxnJournal
             }
             $this->undo($dbname, self::lines($id, $bytes));
             $this->recovery->removeStaleTemps($dbname);
+            $this->recovery->removeStaleTemp($this->markerPath($id));
             $epoch = $this->lockRegistry[$lock]['epoch'];
 
 
@@ -19113,9 +19130,7 @@ final class TxnJournal
             throw $e;
         }
         $this->recoveryLog->logRecoveryEvent($dbname, ['action' => $committed ? 'transaction-completed' : 'transaction-rolled-back', 'id' => 'txn.' . $id], 'txn.' . $id);
-        if ($committed) {
-            $this->removeMarkerIfUnused($id, $lock);
-        }
+        $this->removeMarkerIfUnused($id, $lock);
     }
 
 
@@ -19227,12 +19242,38 @@ final class TxnJournal
         return $this->dbDir . '.nonedb-maintenance/txn/' . $id;
     }
 
-    public function markerExists(string $id): bool
+
+
+
+
+
+
+
+
+
+    private function markerCommits($dbname, string $id): bool
     {
         $path = $this->markerPath($id);
-        clearstatcache(true, $path);
-        return file_exists($path);
+        $raw = @file_get_contents($path);
+        if ($raw === false) {
+            clearstatcache(true, $path);
+            if (!file_exists($path)) {
+                return false;
+            }
+            throw new \RuntimeException("noneDB: cannot read {$path}, the marker of the transaction database '{$dbname}' has to settle: nothing was changed");
+        }
+        return self::markerRecord($raw, $id) !== null;
     }
+
+
+    private static function markerRecord(string $raw, string $id): ?array
+    {
+        $record = \noneDB\Internal\Storage\StoreRecord::openRecord($raw, 'txn');
+        return $record !== null && ($record['id'] ?? null) === $id ? $record : null;
+    }
+
+
+
 
 
     private function syncMarker(string $id): void
@@ -19249,6 +19290,8 @@ final class TxnJournal
             fclose($fp);
         }
         $this->sync->requireSync(null, dirname($path), 'dir');
+        $this->sync->requireSync(null, dirname($path, 2), 'dir');
+        $this->sync->requireSync(null, dirname($path, 3), 'dir');
     }
 
 
@@ -19262,13 +19305,14 @@ final class TxnJournal
 
     public function removeMarkerIfUnused(string $id, ?string $done = null): void
     {
-        $record = \noneDB\Internal\Storage\StoreRecord::openRecord((string)@file_get_contents($this->markerPath($id)), 'txn');
+        $raw = @file_get_contents($this->markerPath($id));
+        if ($raw === false) {
+            return;
+        }
+        $record = self::markerRecord($raw, $id);
         $directories = [];
         foreach (is_array($record['databases'] ?? null) ? $record['databases'] : [] as $database) {
             $directories[] = ($database['locator'] ?? '') . '.ndb4';
-        }
-        if ($directories === [] && ($directories = @scandir($this->dbDir)) === false) {
-            return;
         }
         foreach ($directories as $directory) {
             $path = $this->dbDir . $directory . '/LOCK';
@@ -19313,8 +19357,10 @@ final class TxnJournal
 
 
 
+
     public function removeUnnamedMarkers(): void
     {
+        $this->recovery->removeStaleTemp($this->dbDir . '.nonedb-maintenance/txn/');
         foreach (@scandir($this->dbDir . '.nonedb-maintenance/txn') ?: [] as $id) {
             if (preg_match('/^[0-9a-f]{32}$/D', (string)$id) === 1) {
                 $this->removeMarkerIfUnused($id);

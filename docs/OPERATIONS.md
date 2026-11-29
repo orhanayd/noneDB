@@ -30,7 +30,7 @@ under a web server (PHP frees them with the request); a long-running CLI process
 |---|---|
 | `indexCache.hits` | An operation needed an index of a segment (key index, field index, R-tree) or a global index, and the process had it in memory. |
 | `indexCache.misses` | It had to read it from disk: the whole file, or the header and first page of a paged field index. |
-| `indexCache.evictions` | Cached indexes, parsed lines and data bytes the process dropped to stay under `cacheMemoryLimit` (CONFIGURATION.md). A count that grows with every operation means the limit is too small for the working set. |
+| `indexCache.evictions` | Cached indexes, parsed lines and data bytes the process dropped to stay under `cacheMemoryLimit` (CONFIGURATION.md). |
 | `indexCache.limit` | The cache limit in bytes; 0: none. |
 | `indexReads.pages` | 4 KiB pages read from index files: key-index checkpoints, field and global field indexes, R-trees (a whole file counts its pages). |
 | `indexReads.bytes` | Bytes read from index files. |
@@ -226,7 +226,7 @@ Files noneDB keeps and never removes on its own, because nothing proves they are
 | An unreferenced generation | `generations/{N}/` other than `CURRENT`'s: an interrupted generation switch, or the damaged generations a restore kept | Once you have checked it holds nothing you need (§5). `checkIntegrity()` reports it (`generation` mismatch); `getMetrics()` counts it under `bytes.other` |
 | A set-aside shard file | `segments/s{N}.jsonl.orphan.{YmdHis}`: a shard file the shard list didn't name, found when that shard was created again | After inspection; `getDBs($name)` lists it (`orphanFiles`) |
 | Quarantine files | `recovery/q.*.bin`: bytes cut from a data or buffer file (a torn tail, a damaged line, what a killed transaction had appended: `txn-undo`), verified copies | When the recovery log's events about them are understood; `dropDB()` removes them with the database |
-| A commit marker | `.nonedb-maintenance/txn/{id}`: a transaction over several databases committed, and a process died before every database was marked done | Never by hand: the next session of each database completes it, and the marker goes when no database names it (key maintenance removes the ones that are left: one whose databases were all done when the process died, and one that stayed because the lock file of one of its databases could not be read at that moment, which on Windows is the case while another process writes that database) |
+| A commit marker | `.nonedb-maintenance/txn/{id}`: a transaction over several databases committed, and a process died before every database was marked done. `{id}.tmp…` beside it: a process was killed before the rename that commits | Never by hand: the next session of each database completes it, and the marker goes when no database names it (key maintenance removes the ones that are left: one whose databases were all done when the process died, and one that stayed because the lock file of one of its databases could not be read at that moment, as on Windows while another process writes that database). A temp file goes with the undo of the transaction's databases, or with key maintenance |
 | Retained sources of a migration | `.nonedb-retained/{runId}/` | `noneDB-migrate.php --dir=… --backup-dir=… --cleanup=RUNID`, with the key set (MIGRATION.md) |
 
 Remove leftovers only while no process uses the database.
@@ -298,15 +298,13 @@ that means for the people who run the store:
   `getMetrics($db)['database']['state']['recoveryPending']` is true: neither of the two changes anything. The
   undo takes time and disk in proportion to what the transaction had written (it copies those bytes).
 - **Several databases** are committed at one moment: the creation of the file `.nonedb-maintenance/txn/{id}` in
-  `dbDir`. It is removed when every database of the transaction is done. One that stays (the process died in
-  between) is used by the next session of each of those databases and removed then; the key operations remove
-  markers that nothing names any more. Don't remove them by hand, and include the directory when you copy a store
-  by other means than `backup()`.
-- **A pending transaction that can't be undone** stops the database with `FORMAT_DAMAGED` (§5): a file it must
-  cut back is shorter than recorded, or has other bytes there, or the state record is damaged. Nothing is cut on
-  a guess. `restore()` from a backup is the way out.
+  `dbDir`. It is removed when every database of the transaction is done; one that a dead process left is completed
+  and removed as §6 says. Don't remove them by hand, and include the directory when you copy a store by other means
+  than `backup()`.
+- **A pending transaction that can't be undone** stops the database with `FORMAT_DAMAGED` (§5 says when); nothing
+  is cut on a guess, and `restore()` from a backup is the way out.
 - **Backups** are taken of a recovered database (a `backup()` is a session: it recovers first) and hold no trace
-  of a transaction; their format has not changed.
+  of a transaction; transactions don't change their format.
 - **Durable mode** syncs `2F + 1` times for a transaction that appends to F data files of one database, and
   `N + 2F + 2` times over all of them when it writes to N databases (DURABILITY.md §3.1). A `bulkWrite()` of
   1200 updates of one segment costs 3 syncs where 1200 single updates cost 1200; a `bulkWrite()` of one entry
@@ -331,16 +329,15 @@ Without opcache (the command line, or a server that runs without it), every proc
 holds the file's text and its syntax tree while it compiles, then keeps the compiled code. Measured on PHP 8.1 to
 8.5 (macOS, Linux):
 
-- Loading takes **less than 12 MiB** over what the process held before (about 10.7 MiB; PHP itself starts with
+- Loading takes **less than 12 MiB** over what the process held before (10.7–10.8 MiB; PHP itself starts with
   about 0.4 MiB) and keeps about 4.5 MiB of compiled code.
 - PHP counts `memory_limit` in chunks of 2 MiB, and what a process holds before it loads anything depends on how PHP
   was built and which extensions it loads. Loading fills 12 MiB of chunks with the PHP builds of macOS and of
   Docker's `php` images, within 1 MiB, and needs one chunk more with the PHP 8.5 of GitHub's Ubuntu runners: give the
   library a **`memory_limit` of at least `16M`**. A small query runs in it too: 10 000 records in shards of 100, a
   `find()` by a field and a `sum()` (`tests/Integration/LoadMemoryTest.php` runs both in processes of their own).
-- With opcache the compiled code stays in shared memory, and a process that finds it there keeps about 0.5 MiB.
-  The process that compiles the file peaks higher, at about 14 MiB, and needs a `memory_limit` of `20M` (PHP 8.4
-  and 8.5): the first request after a server starts or the file changes, and every command-line process when
+- With opcache the compiled code stays in shared memory: the process that compiles the file keeps about 0.4 MiB of it.
+  That process peaks higher, at about 14 MiB, and needs a `memory_limit` of `22M` (PHP 8.4 and 8.5): the first request after a server starts or the file changes, and every command-line process when
   `opcache.enable_cli` is on.
 
 What a query needs comes on top: the cache (`cacheMemoryLimit`, CONFIGURATION.md) and the records it holds. The
@@ -348,5 +345,5 @@ sizes in these documents are measured at PHP's default `memory_limit` of `128M`.
 
 `noneDB.php` leaves out the comments of its internal classes (`tools/build.php`; about 0.5 MiB less at the peak
 of loading): each becomes the newlines it spanned, so the line an error names is the line of the build with
-comments. The file header and the public classes `noneDB` and `noneDBQuery` keep theirs, the help of editors.
+comments. The file header and the public classes `noneDB` and `noneDBQuery` keep theirs, for editors.
 `noneDB-migrate.php` is built the same way.
