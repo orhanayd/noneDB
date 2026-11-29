@@ -1,4 +1,5 @@
 <?php
+
 /**
  * Builds the two artifacts from their sources:
  * - noneDB.php from src/: src/header.php, then every namespaced class file of src/manifest.php in a bracketed
@@ -15,16 +16,23 @@
  *   php tools/build.php --test FILE    the test build of noneDB.php to FILE
  *   php tools/build.php --test-tool FILE   the test build of noneDB-migrate.php to FILE
  *
- * A class file <dir>/.../<Name>.php is "<?php\n", "//" comment lines, "namespace <prefix>...;\n" and the rest of the
- * file (use statements and one class named <Name>), copied as it is.
- * A module file src/<class>/<Module>.php is "<?php\n", "//" comment lines, "trait <class>_<Module> {\n",
- * the body and "}\n", LF line ends only. The traits are never loaded: they only let editors understand
+ * A class file <dir>/.../<Name>.php is "<?php\n", "//" comment lines and blank lines, "namespace <prefix>...;\n" and
+ * the rest of the file (use statements and one class named <Name>), copied as it is.
+ * A module file src/<class>/<Module>.php is "<?php\n", "//" comment lines and blank lines, "trait <class>_<Module>",
+ * "{" on its own line (PSR-12) or after the name, the body and "}\n", LF line ends only. The traits are never loaded: they only let editors understand
  * the files. The output depends on nothing but the files.
  *
  * Test seams: the artifacts hold only what they need to run. A line ending in "// @test" (fault points, test hooks
  * and counters) and the lines from one ending in "// @test-begin" to one ending in "// @test-end" are left out of
  * them; a line ending in "// @prod" is its production form and is left out of the test build ($testBuild), which
  * the tests load (tests/bootstrap.php writes both to tests/build/).
+ *
+ * Comments: the artifacts leave out the comments of the class files (namespace noneDB\Internal... and
+ * noneDB\Migrate... blocks): PHP holds the source text and every doc comment while it compiles the file, without
+ * opcache on every request (docs/OPERATIONS.md, "Memory to load the library"). Each comment becomes the newlines it
+ * spanned, so every line keeps its number (errors, --map). The header, the public classes noneDB and noneDBQuery
+ * (their doc comments are the help of editors) and the tool's command line entry keep theirs, and so does every test
+ * build ($comments: the production build with them, as the tests compare it).
  */
 
 if (!function_exists('nonedb_build')) {
@@ -32,7 +40,7 @@ if (!function_exists('nonedb_build')) {
      * @return array ['code' => string, 'map' => list of [class, module, first line, last line]]
      * @throws RuntimeException when a file is missing or malformed, or the result isn't valid PHP
      */
-    function nonedb_build(string $root, bool $testBuild = false): array
+    function nonedb_build(string $root, bool $testBuild = false, bool $comments = false): array
     {
         $src = rtrim($root, '/') . '/src/';
         nonedb_build_read($src . 'manifest.php'); // exists, LF only
@@ -49,7 +57,7 @@ if (!function_exists('nonedb_build')) {
         $map = [];
         $expected = [];
         foreach ($manifest['files'] ?? [] as $file) {
-            nonedb_build_class($src, $file, 'noneDB\\Internal', $read, $code, $map, $expected);
+            nonedb_build_class($src, $file, 'noneDB\\Internal', $read, $code, $map, $expected, $testBuild || $comments);
         }
         $code .= "namespace {\n";
         foreach ($manifest['classes'] as $class) {
@@ -59,8 +67,8 @@ if (!function_exists('nonedb_build')) {
             foreach ($class['modules'] as $module) {
                 $file = "$name/$module.php";
                 $content = $read($src . $file);
-                if (!preg_match('/\A<\?php\n(?:\/\/[^\n]*\n)*trait (\w+) \{\n(.*)\}\n\z/s', $content, $m)) {
-                    throw new RuntimeException("src/$file: expected \"<?php\", // comments, \"trait {$name}_$module {\", the body, \"}\"");
+                if (!preg_match('/\A<\?php\n(?:(?:\/\/[^\n]*)?\n)*trait (\w+)[ \n]\{\n(.*)\}\n\z/s', $content, $m)) {
+                    throw new RuntimeException("src/$file: expected \"<?php\", // comments, \"trait {$name}_$module\" and \"{\", the body, \"}\"");
                 }
                 if ($m[1] !== "{$name}_$module") {
                     throw new RuntimeException("src/$file: the trait must be named {$name}_$module");
@@ -110,13 +118,50 @@ if (!function_exists('nonedb_build')) {
     }
 
     /**
+     * PHP code (what follows an open tag) without its comments: each T_COMMENT and T_DOC_COMMENT becomes the newlines
+     * it spans, so every line keeps its number. A comment that ends its line takes the spaces before it on that line
+     * with it; one followed by code on its line leaves a space between tokens it alone separated. Strings, heredocs
+     * and attributes ("#[") are tokens of their own and stay as they are.
+     */
+    function nonedb_build_strip_comments(string $code): string
+    {
+        $tokens = token_get_all("<?php\n" . $code);
+        unset($tokens[0]); // the open tag added above
+        $out = '';
+        $space = ''; // the whitespace token before the next one, held back for a comment that ends its line
+        foreach ($tokens as $i => $token) {
+            $id = is_array($token) ? $token[0] : null;
+            if ($id === T_WHITESPACE) {
+                $space = $token[1]; // never two in a row: the lexer makes one token of a run of whitespace
+                continue;
+            }
+            if ($id !== T_COMMENT && $id !== T_DOC_COMMENT) {
+                $out .= $space . (is_array($token) ? $token[1] : $token);
+                $space = '';
+                continue;
+            }
+            $newlines = str_repeat("\n", substr_count($token[1], "\n"));
+            $next = $tokens[$i + 1] ?? null;
+            if ($next === null || (is_array($next) && $next[0] === T_WHITESPACE && strpos($next[1], "\n") !== false)) {
+                $out .= rtrim($space, " \t") . $newlines; // the comment ended its line
+            } elseif ($newlines === '' && $space === '' && !(is_array($next) && $next[0] === T_WHITESPACE)) {
+                $out .= ' '; // between two tokens of one line
+            } else {
+                $out .= $space . $newlines;
+            }
+            $space = '';
+        }
+        return $out . $space;
+    }
+
+    /**
      * One class file of a manifest into a bracketed namespace block of $code: "<?php", // comments,
      * "namespace <$prefix>...;" and the rest, which declares the class named as the file
      */
-    function nonedb_build_class(string $dir, string $file, string $prefix, callable $read, string &$code, array &$map, array &$expected): void
+    function nonedb_build_class(string $dir, string $file, string $prefix, callable $read, string &$code, array &$map, array &$expected, bool $comments): void
     {
         $content = $read($dir . $file);
-        if (!preg_match('/\A<\?php\n(?:\/\/[^\n]*\n)*namespace (' . preg_quote($prefix, '/') . '(?:\\\\\w+)*);\n(.*)\z/s', $content, $m)) {
+        if (!preg_match('/\A<\?php\n(?:(?:\/\/[^\n]*)?\n)*namespace (' . preg_quote($prefix, '/') . '(?:\\\\\w+)*);\n(.*)\z/s', $content, $m)) {
             throw new RuntimeException("$dir$file: expected \"<?php\", // comments, \"namespace $prefix...;\", the rest");
         }
         $name = basename($file, '.php');
@@ -124,7 +169,7 @@ if (!function_exists('nonedb_build')) {
             throw new RuntimeException("$dir$file: the file must declare the class $name");
         }
         $first = substr_count($code, "\n") + 1;
-        $code .= "namespace {$m[1]} {\n" . $m[2] . "}\n";
+        $code .= "namespace {$m[1]} {\n" . ($comments ? $m[2] : nonedb_build_strip_comments($m[2])) . "}\n";
         $map[] = [$m[1], $name, $first, substr_count($code, "\n")];
         $expected[] = $name;
     }
@@ -134,7 +179,7 @@ if (!function_exists('nonedb_build')) {
      * @return array ['code' => string, 'map' => list of [namespace, class, first line, last line]]
      * @throws RuntimeException when a file is missing or malformed, or the result isn't valid PHP
      */
-    function nonedb_build_tool(string $root, bool $testBuild = false): array
+    function nonedb_build_tool(string $root, bool $testBuild = false, bool $comments = false): array
     {
         $dir = rtrim($root, '/') . '/migrate/';
         nonedb_build_read($dir . 'manifest.php');
@@ -151,9 +196,9 @@ if (!function_exists('nonedb_build')) {
         $map = [];
         $expected = [];
         foreach ($manifest['files'] as $file) {
-            nonedb_build_class($dir, $file, 'noneDB\\Migrate', $read, $code, $map, $expected);
+            nonedb_build_class($dir, $file, 'noneDB\\Migrate', $read, $code, $map, $expected, $testBuild || $comments);
         }
-        if (!preg_match('/\A<\?php\n(?:\/\/[^\n]*\n)*(namespace \{\n.*\}\n)\z/s', $read($dir . $manifest['footer']), $m)) {
+        if (!preg_match('/\A<\?php\n(?:(?:\/\/[^\n]*)?\n)*(namespace \{\n.*\}\n)\z/s', $read($dir . $manifest['footer']), $m)) {
             throw new RuntimeException('migrate/' . $manifest['footer'] . ': expected "<?php", // comments, one "namespace {" block');
         }
         $code .= $m[1];
@@ -178,10 +223,43 @@ if (!function_exists('nonedb_build')) {
      */
     function nonedb_build_verify(string $code, array $classes): void
     {
-        $tokens = token_get_all($code);
         $declared = [];
         $depth = 0;
         $previous = null;
+        // One bracketed namespace block at a time (depth and the previous token carry over): the tokens of the whole
+        // build at once take about 100 MiB on PHP 8.1. php -l below reads the whole build.
+        foreach (preg_split('/^(?=namespace\b)/m', $code) as $block => $part) {
+            $tokens = token_get_all($block === 0 ? $part : "<?php\n" . $part);
+            if ($block > 0) {
+                unset($tokens[0]); // the open tag added above
+            }
+            nonedb_build_verify_tokens($tokens, $declared, $depth, $previous);
+        }
+        if ($depth !== 0) {
+            throw new RuntimeException('unbalanced braces in the build');
+        }
+        if ($declared !== $classes) {
+            throw new RuntimeException('the build must declare exactly the classes ' . implode(', ', $classes) . ', found: ' . implode(', ', $declared));
+        }
+        $process = proc_open([PHP_BINARY, '-n', '-l'], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
+        if (!is_resource($process)) {
+            throw new RuntimeException('cannot run php -l');
+        }
+        fwrite($pipes[0], $code);
+        fclose($pipes[0]);
+        $output = stream_get_contents($pipes[1]) . stream_get_contents($pipes[2]);
+        fclose($pipes[1]);
+        fclose($pipes[2]);
+        if (proc_close($process) !== 0) {
+            throw new RuntimeException('php -l: ' . trim($output));
+        }
+    }
+
+    /**
+     * The checks of nonedb_build_verify() on the tokens of one block: no trait, braces never below 0, the classes
+     */
+    function nonedb_build_verify_tokens(array $tokens, array &$declared, int &$depth, &$previous): void
+    {
         foreach ($tokens as $i => $token) {
             if (is_array($token)) {
                 if ($token[0] === T_TRAIT) {
@@ -208,24 +286,6 @@ if (!function_exists('nonedb_build')) {
                 }
             }
             $previous = $token;
-        }
-        if ($depth !== 0) {
-            throw new RuntimeException('unbalanced braces in the build');
-        }
-        if ($declared !== $classes) {
-            throw new RuntimeException('the build must declare exactly the classes ' . implode(', ', $classes) . ', found: ' . implode(', ', $declared));
-        }
-        $process = proc_open([PHP_BINARY, '-n', '-l'], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
-        if (!is_resource($process)) {
-            throw new RuntimeException('cannot run php -l');
-        }
-        fwrite($pipes[0], $code);
-        fclose($pipes[0]);
-        $output = stream_get_contents($pipes[1]) . stream_get_contents($pipes[2]);
-        fclose($pipes[1]);
-        fclose($pipes[2]);
-        if (proc_close($process) !== 0) {
-            throw new RuntimeException('php -l: ' . trim($output));
         }
     }
 }

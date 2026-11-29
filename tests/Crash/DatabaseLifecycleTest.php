@@ -142,7 +142,9 @@ class DatabaseLifecycleTest extends RegressionTestCase
     {
         $db = $this->db(['shardSize' => 3]);
         $db->createFieldIndex('dr', 'g');
-        $db->insert('dr', array_map(function ($n) { return ['n' => $n, 'g' => $n % 2]; }, range(0, 7)));
+        $db->insert('dr', array_map(function ($n) {
+            return ['n' => $n, 'g' => $n % 2];
+        }, range(0, 7)));
         $result = $db->dropDB('dr');
         $this->assertTrue($result['success']);
         $this->assertSame(['LOCK'], $this->dbFiles('dr'), '§8.2: only LOCK stays');
@@ -191,9 +193,9 @@ class DatabaseLifecycleTest extends RegressionTestCase
         $db = $this->db();
         $db->insert('g', [['a' => 1]]);
         foreach (['no FORMAT, CURRENT invalid' => function () {
-                     unlink($this->dbPath('g', 'format'));
-                     file_put_contents($this->dbPath('g', 'current'), 'garbage');
-                 },
+            unlink($this->dbPath('g', 'format'));
+            file_put_contents($this->dbPath('g', 'current'), 'garbage');
+        },
                  'FORMAT invalid, metadata invalid' => function () {
                      file_put_contents($this->dbPath('g', 'format'), "{}\n");
                      file_put_contents($this->dbPath('g', 'gen') . 'metadata', "{}\n");
@@ -204,10 +206,18 @@ class DatabaseLifecycleTest extends RegressionTestCase
             \noneDB::clearStaticCache();
             $before = $this->snapshot($this->testDbDir);
             $db = $this->db();
-            foreach (['find' => function () use ($db) { $db->find('g', 0); },
-                      'count' => function () use ($db) { $db->count('g'); },
-                      'insert' => function () use ($db) { $db->insert('g', ['a' => 9]); },
-                      'createDB' => function () use ($db) { $db->createDB('g'); }] as $op => $fn) {
+            foreach (['find' => function () use ($db) {
+                $db->find('g', 0);
+            },
+                      'count' => function () use ($db) {
+                          $db->count('g');
+                      },
+                      'insert' => function () use ($db) {
+                          $db->insert('g', ['a' => 9]);
+                      },
+                      'createDB' => function () use ($db) {
+                          $db->createDB('g');
+                      }] as $op => $fn) {
                 $this->assertSame(\noneDB::FORMAT_DAMAGED, $this->code($fn), "$case: $op is never answered as an empty database");
             }
             $this->assertSame($before, $this->snapshot($this->testDbDir), "$case: data kept, nothing changed");
@@ -219,7 +229,9 @@ class DatabaseLifecycleTest extends RegressionTestCase
     public function aLostLockRecordIsANewRecordAndTheDatabaseIsRecovered(): void
     {
         $db = $this->db(['shardSize' => 2]);
-        $db->insert('l', array_map(function ($n) { return ['n' => $n]; }, range(0, 4)));
+        $db->insert('l', array_map(function ($n) {
+            return ['n' => $n];
+        }, range(0, 4)));
         $this->removeLockFile('l');
         $db = $this->db(['shardSize' => 2]);
         $this->assertSame(range(0, 4), array_column($db->find('l', 0), 'n'));
@@ -234,7 +246,9 @@ class DatabaseLifecycleTest extends RegressionTestCase
     public function aDamagedLockRecordIsRecoveredAsJ(): void
     {
         $db = $this->db(['shardSize' => 2]);
-        $db->insert('dmg', array_map(function ($n) { return ['n' => $n]; }, range(0, 4)));
+        $db->insert('dmg', array_map(function ($n) {
+            return ['n' => $n];
+        }, range(0, 4)));
         $this->writeLockState('dmg', '17 v');   // not this format (no epoch): damaged
         $db = $this->db(['shardSize' => 2]);
         $this->assertSame(range(0, 4), array_column($db->find('dmg', 0), 'n'));
@@ -258,8 +272,12 @@ class DatabaseLifecycleTest extends RegressionTestCase
         $config = ['shardSize' => 50, 'autoCompactThreshold' => 5];
         $db = $this->db($config);
         $db->createFieldIndex('sh', 'g');
-        $db->insert('sh', array_map(function ($n) { return ['n' => $n, 'g' => $n % 7]; }, range(0, 139))); // 3 shards, room in s2
-        $db->insert('one', array_map(function ($n) { return ['n' => $n]; }, range(0, 9)));
+        $db->insert('sh', array_map(function ($n) {
+            return ['n' => $n, 'g' => $n % 7];
+        }, range(0, 139))); // 3 shards, room in s2
+        $db->insert('one', array_map(function ($n) {
+            return ['n' => $n];
+        }, range(0, 9)));
         $this->assertTrue($db->getShardInfo('sh')['sharded']);
         $crud = function (\noneDB $db, int $round) {
             foreach (['sh', 'one'] as $name) {
@@ -312,6 +330,10 @@ class DatabaseLifecycleTest extends RegressionTestCase
             chmod($home, 0755);
         }
         $this->assertFalse($result['success']);
+        // The commit point (FORMAT removed) was not reached: the operation is rolled back (DURABILITY.md §2), and
+        // its reason is the answer's error
+        $last = $db->getDurability()['lastOperation'];
+        $this->assertSame(['dropDB', 'fd', 'rolled_back', $result['error']], [$last['op'], $last['db'], $last['outcome'], $last['reason']]);
         $state = $this->lockState('fd');
         $this->assertContains('b', $state['flags'], 'the state record still says the buffer may hold records');
         $this->assertNotContains('d', $state['flags'], 'the drop was withdrawn');

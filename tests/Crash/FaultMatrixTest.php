@@ -106,6 +106,41 @@ class FaultMatrixTest extends RegressionTestCase
                 'call' => ['createFieldIndex', 'g'],
                 'kill' => [['atomic:renaming', 1], ['atomic:renaming', 3]],
             ],
+            'increment-across-shards' => [
+                'config' => ['shardSize' => 4, 'autoCompactThreshold' => 1000],
+                'before' => [['insert', self::seed(12)], ['increment', ['g' => 1], 'c', 2]],
+                'call' => ['increment', ['g' => 1], 'c', 5], // keys 1, 4, 7, 10 in shards 0, 1, 1, 2
+                'kill' => [['append:after', 1], ['append:after', 2], ['append:after', 3], ['scope:commit', 1], ['checkpoint:written', 1]],
+            ],
+            'increment-one' => [
+                'config' => ['shardingEnabled' => false],
+                'before' => [['insert', self::seed(10)]],
+                'call' => ['increment', ['n' => 4], 'c', 3],
+                'kill' => [['append:after', 1], ['scope:commit', 1], ['checkpoint:written', 1]],
+            ],
+            'upsert-into-a-new-shard' => [
+                'config' => ['shardSize' => 4],
+                'before' => [['insert', self::seed(8)]],
+                'call' => ['upsert', ['n' => 500], ['g' => 9]], // no match: key 8, the first of shard 2
+                'kill' => [['shard:created', 1], ['append:after', 1], ['index:written', 1], ['atomic:renaming', 1], ['scope:commit', 1], ['checkpoint:written', 1]],
+            ],
+            'findOneAndUpdate' => [
+                'config' => ['shardSize' => 4],
+                'before' => [['insert', self::seed(12)]],
+                'call' => ['findOneAndUpdate', ['g' => 1], 'c'], // the match of the highest n: key 10
+                'kill' => [['append:after', 1], ['scope:commit', 1], ['checkpoint:written', 1]],
+            ],
+            'bulkWrite' => [
+                'config' => ['shardSize' => 4, 'autoCompactThreshold' => 1000],
+                'before' => [['insert', self::seed(8)]],
+                'call' => ['bulkWrite', [
+                    ['insert', [['n' => 300, 'g' => 9], ['n' => 301, 'g' => 9]]], // keys 8, 9 (shard 2, new)
+                    ['update', ['g' => 0], ['b' => 1]],                            // keys 0, 3, 6
+                    ['delete', ['g' => 2]],                                        // keys 2, 5
+                ]],
+                'kill' => [['shard:created', 1], ['append:after', 1], ['append:after', 2], ['append:after', 3], ['append:after', 4],
+                    ['append:after', 5], ['scope:commit', 1], ['checkpoint:written', 1]],
+            ],
         ];
     }
 
@@ -133,30 +168,81 @@ class FaultMatrixTest extends RegressionTestCase
                     }
                 }
                 return $model;
+            case 'increment':
+                foreach ($model as $key => $record) {
+                    if (array_intersect_assoc($call[1], $record) == $call[1]) {
+                        $model[$key][$call[2]] = ($record[$call[2]] ?? 0) + $call[3];
+                    }
+                }
+                return $model;
+            case 'upsert':
+                $matched = false;
+                foreach ($model as $key => $record) {
+                    if (array_intersect_assoc($call[1], $record) == $call[1]) {
+                        $model[$key] = array_merge($record, $call[2]);
+                        $matched = true;
+                    }
+                }
+                if (!$matched) {
+                    $model[$next++] = array_merge($call[1], $call[2]); // the filter's equalities, then the set
+                }
+                return $model;
+            case 'findOneAndUpdate':
+                $top = null;
+                foreach ($model as $key => $record) {
+                    if (array_intersect_assoc($call[1], $record) == $call[1] && ($top === null || $record['n'] > $model[$top]['n'])) {
+                        $top = $key;
+                    }
+                }
+                if ($top !== null) {
+                    $model[$top][$call[2]] = ($model[$top][$call[2]] ?? 0) + 1;
+                }
+                return $model;
+            case 'bulkWrite':
+                foreach ($call[1] as $step) {
+                    $model = self::apply($model, $next, $step);
+                }
+                return $model;
         }
         return $model; // flush, compact, convertToSharded, createFieldIndex: the records stay as they are
     }
 
-    /** The states an interrupted call may leave: before plus each prefix of its changes in key order */
+    /**
+     * The states an interrupted call may leave (DURABILITY.md §5): before plus each prefix of its changes in key order.
+     * A bulkWrite() is all or nothing (§3.1): before, or after all of its operations.
+     */
     private static function candidates(array $before, int $next, array $call): array
     {
-        $after = self::apply($before, $next, $call);
-        $changed = [];
-        foreach (array_unique(array_merge(array_keys($before), array_keys($after))) as $key) {
-            if (($before[$key] ?? null) !== ($after[$key] ?? null)) {
-                $changed[] = $key;
-            }
+        if ($call[0] === 'bulkWrite') {
+            $after = self::apply($before, $next, $call);
+            ksort($before);
+            ksort($after);
+            return [array_values($before), array_values($after)];
         }
-        sort($changed);
-        $states = [];
-        for ($k = 0; $k <= count($changed); $k++) {
-            $state = $before;
-            foreach (array_slice($changed, 0, $k) as $key) {
-                if (array_key_exists($key, $after)) {
-                    $state[$key] = $after[$key];
-                } else {
-                    unset($state[$key]);
+        $changes = []; // [key, the record after the change or null when deleted], in the order they are applied
+        $state = $before;
+        foreach ([$call] as $part) {
+            $after = self::apply($state, $next, $part);
+            $changed = [];
+            foreach (array_unique(array_merge(array_keys($state), array_keys($after))) as $key) {
+                if (($state[$key] ?? null) !== ($after[$key] ?? null)) {
+                    $changed[] = $key;
                 }
+            }
+            sort($changed);
+            foreach ($changed as $key) {
+                $changes[] = [$key, $after[$key] ?? null];
+            }
+            $state = $after;
+        }
+        $state = $before;
+        ksort($state);
+        $states = [array_values($state)];
+        foreach ($changes as [$key, $record]) {
+            if ($record === null) {
+                unset($state[$key]);
+            } else {
+                $state[$key] = $record;
             }
             ksort($state);
             $states[] = array_values($state);
@@ -184,8 +270,26 @@ class FaultMatrixTest extends RegressionTestCase
                 return '$db->convertToSharded(' . $db . ');';
             case 'createFieldIndex':
                 return '$db->createFieldIndex(' . $db . ', ' . var_export($call[1], true) . ');';
+            case 'increment':
+                return self::checked('$db->increment(' . $db . ', ' . var_export($call[1], true) . ', ' . var_export($call[2], true) . ', ' . $call[3] . ')');
+            case 'upsert':
+                return self::checked('$db->update(' . $db . ', [' . var_export($call[1], true) . ', ["set" => ' . var_export($call[2], true) . ']], ["upsert" => true])');
+            case 'findOneAndUpdate':
+                return 'if ($db->query(' . $db . ')->where(' . var_export($call[1], true) . ')->sort("n", "desc")->findOneAndUpdate(["inc" => [' . var_export($call[2], true) . ' => 1]]) === null) { echo "NO MATCH"; }';
+            case 'bulkWrite':
+                $ops = [];
+                foreach ($call[1] as $step) {
+                    $ops[] = $step[0] === 'update' ? ['update', $step[1], ['set' => $step[2]]] : $step;
+                }
+                return self::checked('$db->bulkWrite(' . $db . ', ' . var_export($ops, true) . ')');
         }
         throw new \LogicException($call[0]);
+    }
+
+    /** A call that answers an error array for a refused write: such an answer is printed (no refusal is expected here) */
+    private static function checked(string $call): string
+    {
+        return '$result = ' . $call . '; if (isset($result["error"])) { echo "REFUSED:" . $result["error"]; }';
     }
 
     /** Run a call through the API */
@@ -203,6 +307,9 @@ class FaultMatrixTest extends RegressionTestCase
                 return;
             case 'flush':
                 $db->flush(self::DB);
+                return;
+            case 'increment':
+                $db->increment(self::DB, $call[1], $call[2], $call[3]);
                 return;
         }
         throw new \LogicException($call[0]);
@@ -226,7 +333,7 @@ class FaultMatrixTest extends RegressionTestCase
 
     /**
      * Run $body in a child process after $hooks, with the operation's config plus $config. Started without a
-     * shell (CLAUDE.md): a child that kills itself is reported by nobody, its output is what it printed.
+     * shell (tests/RegressionTestCase.php, runChild()): a child that kills itself is reported by nobody, its output is what it printed.
      */
     private function child(array $op, string $hooks, string $body, array $config = []): string
     {
@@ -275,8 +382,11 @@ class FaultMatrixTest extends RegressionTestCase
         if (!$report['ok'] && $leftover) {
             // STORAGE_FORMAT §5.2: a generation prepared before INTENT is reported, never removed without
             // proof (the next switch removes it first); nothing else may be wrong
-            $this->assertSame([['segment' => null, 'index' => 'generation', 'detail' => 'generation 2 is not the current one (1)']],
-                $report['indexMismatches'], "$label: " . json_encode($report));
+            $this->assertSame(
+                [['segment' => null, 'index' => 'generation', 'detail' => 'generation 2 is not the current one (1)']],
+                $report['indexMismatches'],
+                "$label: " . json_encode($report)
+            );
             $report['indexMismatches'] = [];
             $this->assertSame([], array_filter([$report['badLines'], $report['tornTail'], $report['pendingRecovery']]), "$label: " . json_encode($report));
             return;
@@ -290,6 +400,7 @@ class FaultMatrixTest extends RegressionTestCase
     public function killedAtEveryStep(): void
     {
         $points = [];
+        $killed = [];
         foreach ($this->operations() as $name => $op) {
             foreach ($op['kill'] as [$point, $nth]) {
                 [$before, $next] = $this->prepare($op);
@@ -306,11 +417,16 @@ class FaultMatrixTest extends RegressionTestCase
                 } else {
                     $this->assertSame('', $output, "$label: killed, nothing printed");
                     $points[$point] = true;
+                    $killed[$name][] = "$point #$nth";
                 }
                 // Killed while generation 2 was prepared (before INTENT): it is left for the next switch
                 $prepare = $op['call'][0] === 'convertToSharded' && in_array($point, ['switch:shard-written', 'atomic:renaming', 'generation:prepared'], true);
                 $this->verify($label, $op, $allowed, $next, $output, $prepare);
             }
+        }
+        // Every operation was killed in the middle at least once (a data append is a step of every one but compaction's)
+        foreach ($this->operations() as $name => $op) {
+            $this->assertArrayHasKey($name, $killed, "$name was never killed");
         }
         // Every step of the matrix was reached by some operation
         foreach (['append:after', 'index:written', 'scope:commit', 'checkpoint:written', 'atomic:renaming', 'shard:created',
@@ -403,11 +519,15 @@ class FaultMatrixTest extends RegressionTestCase
         }
     }
 
-    /** @test a second I/O error while the rollback cuts back: OUTCOME_UNKNOWN, and every reader sees one consistent state */
+    /**
+     * @test a second I/O error while the rollback cuts back: OUTCOME_UNKNOWN, and every reader sees one consistent
+     * state. A bulkWrite() has its journal: the caller gets the error that caused the undo, the report says rolled
+     * back with a recovery pending, and the next session puts the state before back (DURABILITY.md §2, §3.1).
+     */
     public function aSecondErrorDuringTheRollbackIsUnknown(): void
     {
         foreach ($this->operations() as $name => $op) {
-            if (!in_array($op['call'][0], ['insert', 'update', 'delete', 'insert-flush'], true)) {
+            if (!in_array($op['call'][0], ['insert', 'update', 'delete', 'insert-flush', 'increment', 'upsert', 'findOneAndUpdate', 'bulkWrite'], true)) {
                 continue; // no appends to cut back
             }
             [$before, $next] = $this->prepare($op);
@@ -415,8 +535,18 @@ class FaultMatrixTest extends RegressionTestCase
                 noneDB\Tests\Support\Testing::setFaultHook(function ($p) {
                     if ($p === "append:undo" || $p === "rollback:truncate") { throw new \RuntimeException("I/O error"); }
                 });';
-            $output = $this->child($op, $hooks, self::code($op['call']));
             $label = "$name / error during the rollback";
+            $output = $this->child($op, $hooks, self::code($op['call']));
+            if ($op['call'][0] === 'bulkWrite') {
+                $this->assertMatchesRegularExpression('/^CODE:(\d+):RuntimeException:/', $output, $label);
+                $this->assertNotSame(\noneDB::OUTCOME_UNKNOWN, (int)explode(':', $output)[1], "$label: the journal undoes it, the outcome is known\n$output");
+                $area = \noneDB\Tests\Support\Formats::transactionArea($this->dbPath(self::DB, 'lock'));
+                $this->assertContains('m', $area['flags'], "$label: the next session finishes the undo");
+                $this->assertNotContains('J', $area['flags'], $label);
+                $this->assertSame($area['epoch'], $area['header']['epoch'] ?? null, "$label: pending");
+                $this->verify($label, $op, [self::candidates($before, $next, $op['call'])[0]], $next, $output);
+                continue;
+            }
             $this->assertStringStartsWith('CODE:' . \noneDB::OUTCOME_UNKNOWN . ':', $output, $label);
             $this->assertContains('J', $this->lockState(self::DB)['flags'], "$label: the next session recovers");
             $this->verify($label, $op, self::candidates($before, $next, $op['call']), $next, $output);

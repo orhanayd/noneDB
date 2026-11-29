@@ -12,6 +12,12 @@ use noneDB\Tests\RegressionTestCase;
  */
 class IntegrityIndexTest extends RegressionTestCase
 {
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->withoutCacheCheck('puts wrong indexes in place for checkIntegrity() to report');
+    }
+
     /** One value per record but for "many", which keys 7, 17 ... 67 share: buckets of one key and a bucket of a list */
     private function records(int $n): array
     {
@@ -24,7 +30,9 @@ class IntegrityIndexTest extends RegressionTestCase
 
     private function mismatches(array $report): array
     {
-        return array_map(function ($m) { return [$m['segment'], $m['index']]; }, $report['indexMismatches']);
+        return array_map(function ($m) {
+            return [$m['segment'], $m['index']];
+        }, $report['indexMismatches']);
     }
 
     public function sizes(): array
@@ -35,11 +43,27 @@ class IntegrityIndexTest extends RegressionTestCase
     public function editedBuckets(): array
     {
         return [
-            'a key under the value of another' => [function (array $map) { unset($map['sv3']); $map['sv4'] = [3, 4]; return $map; }],
-            'a key missing' => [function (array $map) { unset($map['sv3']); return $map; }],
-            'a value no record has' => [function (array $map) { $map['sghost'] = 3; return $map; }],
-            'a list a key short' => [function (array $map) { $map['smany'] = array_slice($map['smany'], 1); return $map; }],
-            'another key in a list' => [function (array $map) { $map['smany'][] = 1000000; return $map; }],
+            'a key under the value of another' => [function (array $map) {
+                unset($map['sv3']);
+                $map['sv4'] = [3, 4];
+                return $map;
+            }],
+            'a key missing' => [function (array $map) {
+                unset($map['sv3']);
+                return $map;
+            }],
+            'a value no record has' => [function (array $map) {
+                $map['sghost'] = 3;
+                return $map;
+            }],
+            'a list a key short' => [function (array $map) {
+                $map['smany'] = array_slice($map['smany'], 1);
+                return $map;
+            }],
+            'another key in a list' => [function (array $map) {
+                $map['smany'][] = 1000000;
+                return $map;
+            }],
         ];
     }
 
@@ -124,16 +148,29 @@ class IntegrityIndexTest extends RegressionTestCase
     public function damages(): array
     {
         return [
-            'a byte of the first page' => [function (string $body) { $body[20] = chr(ord($body[20]) ^ 1); return $body; }],
-            'a byte of the last page' => [function (string $body) { $at = strlen($body) - 2; $body[$at] = chr(ord($body[$at]) ^ 1); return $body; }],
-            'cut short' => [function (string $body) { return substr($body, 0, -100); }],
-            'no body' => [function (string $body) { return ''; }],
+            'a byte of the first page' => [function (string $body) {
+                $body[20] = chr(ord($body[20]) ^ 1);
+                return $body;
+            }],
+            'a byte of the last page' => [function (string $body) {
+                $at = strlen($body) - 2;
+                $body[$at] = chr(ord($body[$at]) ^ 1);
+                return $body;
+            }],
+            'cut short' => [function (string $body) {
+                return substr($body, 0, -100);
+            }],
+            'no body' => [function (string $body) {
+                return '';
+            }],
         ];
     }
 
     public function treeDamages(): array
     {
-        return $this->damages() + ['more bytes' => [function (string $body) { return $body . 'x'; }]];
+        return $this->damages() + ['more bytes' => [function (string $body) {
+            return $body . 'x';
+        }]];
     }
 
     /**
@@ -185,5 +222,52 @@ class IntegrityIndexTest extends RegressionTestCase
 
         $this->db($config)->rebuildIndex('dr');
         $this->assertSame([], $this->db($config)->checkIntegrity('dr')['indexMismatches'], 'repaired');
+    }
+    /**
+     * @test docs/STORAGE_FORMAT.md §6.3: a shard is listed (its keys are reserved) before its first append creates its
+     * file. A writer that dies in between leaves an entry without a file, and the recovery counts it empty: no
+     * difference. An entry without a file that counts records, or whose keys were never given out, and a file
+     * without an entry, are differences.
+     */
+    public function theShardListIsComparedWithTheShardFiles(): void
+    {
+        $config = ['shardSize' => 4, 'autoCompactThreshold' => 1000];
+        $this->assertSame(7, $this->db($config)->insert('sl', $this->records(7))['n']); // shards 0 and 1
+        $path = $this->dbPath('sl', 'shards');
+        $meta = json_decode((string)file_get_contents($path), true);
+        $this->assertSame([0, 1], array_column($meta['shards'], 'id'));
+        $report = function (array $meta) use ($path, $config) {
+            file_put_contents($path, json_encode($meta) . "\n");
+            \noneDB::clearStaticCache();
+            return $this->db($config)->checkIntegrity('sl');
+        };
+
+        $reserved = $meta;
+        $reserved['shards'][] = ['id' => 2, 'count' => 0, 'deleted' => 0];
+        $reserved['nextKey'] = 10; // keys 8 and 9 were reserved
+        $found = $report($reserved);
+        $this->assertSame([], $found['indexMismatches'], 'reserved, never appended to');
+        $this->assertTrue($found['ok']);
+
+        $counted = $reserved;
+        $counted['shards'][2]['count'] = 1;
+        $found = $report($counted);
+        $this->assertFalse($found['ok']);
+        $this->assertSame(['shards listed in the meta differ from the shard files'], array_column($found['indexMismatches'], 'detail'), 'an entry that counts a record no file holds');
+
+        // nextKey 8: no key of shard 2 (keys 8 to 11) was ever given out, so nothing can have reserved it
+        $never = $meta;
+        $never['shards'][] = ['id' => 2, 'count' => 0, 'deleted' => 0];
+        $never['nextKey'] = 8;
+        $found = $report($never);
+        $this->assertFalse($found['ok']);
+        $this->assertSame(['shards listed in the meta differ from the shard files'], array_column($found['indexMismatches'], 'detail'), 'an entry no key was given out for');
+        $never['nextKey'] = 9; // one key of it was: reserved
+        $this->assertSame([], $report($never)['indexMismatches']);
+
+        file_put_contents($this->dbPath('sl', 'data', 2), '{"c":"left","key":8}' . "\n");
+        $found = $report($meta);
+        $this->assertFalse($found['ok']);
+        $this->assertContains('shards listed in the meta differ from the shard files', array_column($found['indexMismatches'], 'detail'), 'a file without an entry');
     }
 }

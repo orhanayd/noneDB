@@ -232,6 +232,7 @@ class SpatialRegressionTest extends RegressionTestCase
     /** @test O-34 P-05 */
     public function queriesWithoutHitsDoNotScan(): void
     {
+        $this->withoutCacheCheck('measures time: the check reads every data file in every session');
         $db = $this->db();
         $rows = [];
         for ($i = 0; $i < 3000; $i++) {
@@ -281,7 +282,9 @@ class SpatialRegressionTest extends RegressionTestCase
             $distances = array_column($db->withinDistance($name, 'loc', 29.0, 41.0, 2000, ['includeDistance' => true]), '_distance', 'key');
             ksort($distances);
             $this->assertSame([0 => 1000.0, 1 => 1000.0, 2 => 500.0], array_map('floatval', $distances), 'setup: both round to 1000.00');
-            $this->assertCount(1, array_filter($db->withinDistance($name, 'loc', 29.0, 41.0, 1000), function ($r) { return $r['key'] === 1; }), 'setup: only key 1 lies within 1000 m');
+            $this->assertCount(1, array_filter($db->withinDistance($name, 'loc', 29.0, 41.0, 1000), function ($r) {
+                return $r['key'] === 1;
+            }), 'setup: only key 1 lies within 1000 m');
             $this->assertSame([2, 0], array_column($db->nearest($name, 'loc', 29.0, 41.0, 2), 'key'), "$name direct");
             $this->assertSame([2, 0], array_column($db->query($name)->nearest('loc', 29.0, 41.0, 2)->get(), 'key'), "$name builder");
             $this->assertSame([2, 0], array_column($db->query($name)->nearest('loc', 29.0, 41.0, 2)->where(['loc' => ['$exists' => true]])->get(), 'key'), "$name builder + where");
@@ -322,7 +325,9 @@ class SpatialRegressionTest extends RegressionTestCase
                         $expected[] = [$d, $r['key']];
                     }
                 }
-                usort($expected, function ($a, $b) { return $a[0] <=> $b[0] ?: $a[1] <=> $b[1]; });
+                usort($expected, function ($a, $b) {
+                    return $a[0] <=> $b[0] ?: $a[1] <=> $b[1];
+                });
                 $expected = array_column(array_slice($expected, 0, $k), 1);
                 $got = $db->query($name)->nearest('loc', $center[0], $center[1], $k)->where(['t' => ['$lte' => $tMax]])->get();
                 $this->assertSame($expected, array_column($got, 'key'), "$name k=$k t<=$tMax");

@@ -1,4 +1,5 @@
 <?php
+
 /**
  * noneDB - Multiple Insert (Batch Insert) Example
  *

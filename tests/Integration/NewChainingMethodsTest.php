@@ -40,7 +40,9 @@ class NewChainingMethodsTest extends noneDBTestCase
      */
     private function names(array $results): array
     {
-        return array_map(function ($r) { return $r['name']; }, $results);
+        return array_map(function ($r) {
+            return $r['name'];
+        }, $results);
     }
 
     /**
@@ -48,7 +50,9 @@ class NewChainingMethodsTest extends noneDBTestCase
      */
     private function keys(array $results): array
     {
-        return array_map(function ($r) { return $r['key']; }, $results);
+        return array_map(function ($r) {
+            return $r['key'];
+        }, $results);
     }
 
     /**
@@ -1278,7 +1282,9 @@ class NewChainingMethodsTest extends noneDBTestCase
             ->get();
 
         // Should have group with null
-        $nullGroup = array_values(array_filter($results, function ($g) { return $g['_group'] === null; }));
+        $nullGroup = array_values(array_filter($results, function ($g) {
+            return $g['_group'] === null;
+        }));
         $this->assertCount(1, $nullGroup);
         $this->assertSame(2, $nullGroup[0]['_count']);
         $this->assertSame(['NoCity1', 'NoCity2'], $this->names($nullGroup[0]['_items']));
@@ -1874,7 +1880,9 @@ class NewChainingMethodsTest extends noneDBTestCase
             ->join('departments', 'department', 'id')
             ->get();
 
-        $noDeptRecord = array_values(array_filter($results, function ($r) { return $r['name'] === 'NoDept'; }));
+        $noDeptRecord = array_values(array_filter($results, function ($r) {
+            return $r['name'] === 'NoDept';
+        }));
         $this->assertCount(1, $noDeptRecord);
 
         $this->assertSame(['departments' => null, 'key' => 6, 'name' => 'NoDept'], self::canon($noDeptRecord[0]));

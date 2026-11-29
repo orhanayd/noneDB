@@ -1,6 +1,6 @@
 # noneDB Configuration
 
-Every setting of noneDB 4.0.0, the files it keeps, and how to size its cache.
+Every setting of noneDB 4.1.0, the files it keeps, and how to size its cache.
 
 ---
 
@@ -26,7 +26,7 @@ Every setting of noneDB 4.0.0, the files it keeps, and how to size its cache.
 
 ```json
 {
-    "secretKey": "a random secret of your own",
+    "secretKey": "CHANGE_THIS_TO_A_SECURE_RANDOM_STRING",
     "dbDir": "./db/",
     "autoCreateDB": false
 }
@@ -61,8 +61,8 @@ An array is merged over the `.nonedb` file: its values win, the rest comes from 
 ### `dbDir`
 
 - A relative `dbDir` in `.nonedb` is relative to the **`.nonedb` file's directory**, so web pages and CLI or
-  cron scripts find the same databases. In an array it is relative to the entry script's directory; absolute
-  paths are clearer.
+  cron scripts find the same databases. In an array it is relative to the entry script's directory (the working
+  directory when there is none, as for `php -r`); absolute paths are clearer.
 - `dbDir` is used by its **canonical path**: symbolic links and `.`/`..` are resolved when the instance is
   configured (for a directory that doesn't exist yet, its nearest existing parent). Two spellings of one
   directory are one store, with one lock per file in a process.
@@ -76,7 +76,8 @@ Values are checked when the instance is created; an invalid value throws `Invali
 key that is not one of the settings below (the message names it, suggests the setting it was probably meant to be,
 and lists them), in the array and in a `.nonedb` file, and a setting given as `null`. Boolean settings accept `true`/`false`, `1`/`0` and `"1"`/`"0"`/
 `"true"`/`"false"` (any case), nothing else. Numeric settings take numbers or numeric strings; booleans,
-arrays, `"10abc"` and NAN are refused.
+arrays, `"10abc"` and NAN are refused. `cacheMemoryLimit` takes an integer or a string of digits (no float, no
+exponent), or `'auto'`.
 
 | Setting | Type | Default | Meaning |
 |---|---|---|---|
@@ -86,8 +87,9 @@ arrays, `"10abc"` and NAN are refused.
 | `shardingEnabled` | bool | `true` | A database switches to the sharded layout once it has assigned `shardSize` keys. With `false` it stays in the single layout until `convertToSharded()`. |
 | `shardSize` | int ≥ 1 | `10000` | Keys per shard of databases **created from now on**; each database keeps the size it was created with. |
 | `autoCompactThreshold` | float > 0 | `0.3` | Compact a segment when its deleted and superseded lines exceed this share of its lines. |
-| `lockTimeout` | float ≥ 0 | `5` | Seconds to wait for a lock before `LOCK_FAILED`; fractions work, `0` waits forever. |
+| `lockTimeout` | float ≥ 0 | `5` | Seconds to wait for a lock before `LOCK_FAILED`; fractions work, `0` waits forever. A `transaction()` has this long for all its locks together. |
 | `lockRetryDelay` | int ≥ 1 | `10000` | Microseconds between lock attempts. |
+| `writerPriority` | bool | `false` | A writer that waits for a database's lock stops new readers, so readers that scan without pause can't keep it out until `lockTimeout` ([below](#writer-priority-writerpriority)). Every process of a store should use the same value. |
 | `bufferEnabled` | bool | `false` | Collect inserts in a buffer file and add them in batches (API.md "Write buffer"). |
 | `fieldIndexEnabled` | bool | `true` | Use field indexes in queries. Indexes are kept up to date either way. |
 | `spatialIndexEnabled` | bool | `true` | Allow creating and using spatial indexes. |
@@ -101,6 +103,40 @@ arrays, `"10abc"` and NAN are refused.
 
 The key maintenance methods (`migrateKey()`, `registerKey()`, `repairStore()`) take `['durability' => ...]` as
 an option.
+
+### Writer priority (`writerPriority`)
+
+Every lock is a `flock()` of the database's `LOCK` file, tried every `lockRetryDelay` until `lockTimeout`. Readers
+share the lock: readers that scan without pause overlap, the file is never free, and a writer waits until its
+`lockTimeout` ends in `LOCK_FAILED`. 4 writers inserting among 8 readers that each read 3 000 records in 30 shards
+without pause, `lockTimeout` 5, for 15 seconds: 3 writes committed, 9 failed after 5 s each. With `writerPriority`:
+2 133 writes committed, none failed, the slowest took 0.83 s, and the readers read 4 821 times (16 175 without the
+writers' turns). A blocking `flock()` would not help: on Linux and macOS a waiting exclusive lock does not stop new
+shared ones.
+
+With `'writerPriority' => true` each database has a **turnstile** (an empty file,
+`.nonedb-maintenance/turnstile/{locator}`, [STORAGE_FORMAT.md](STORAGE_FORMAT.md) §4.2.2). A writer holds it
+exclusively while it waits for the lock; a reader passes it (shared) before it takes its shared lock. A waiting writer
+so stops new readers, the readers inside finish, and the writer gets the lock after them: within about one read.
+Turnstile and lock share one deadline, `lockTimeout`. The setting changes the order in which processes get the lock,
+never what a lock holder may do.
+
+- **Every process that opens the store must use the same value.** The turnstile works only between processes that
+  have the setting: a process without it never looks at the turnstile, so its readers pass a waiting writer and the
+  writers starve. The same 15 seconds with the setting for the 4 writers only: 4 writes committed, 8 timed out (data
+  intact). So set it in the configuration every entry point reads (one `.nonedb` file, or the same array for every
+  caller): the PHP-FPM or Apache workers of every pool, CLI scripts and cron jobs, queue workers, and the processes of
+  an older deployment still running during a rollout.
+  noneDB 4.0.0 has no turnstile at all: a 4.0.0 process on the same store reads and writes as a process without the
+  setting.
+- **Cost:** two more `flock()` calls per operation (take and release the turnstile), an `fstat()` and a `stat()`:
+  a warm `find()` of one record by key took 41.0 µs instead of 33.6 µs, an update by key 47.8 µs instead of 40.3 µs
+  (PHP 8.4, macOS, APFS; medians of 20 000 finds and 2 000 updates, PERFORMANCE.md §9). Operations that read or write
+  much take the same few microseconds more. Off (the default), nothing of it runs and no file is made.
+- A process that holds a database's lock (a nested call, `transaction()`) takes no turnstile for it; `transaction()`
+  and joins take one turnstile at a time, each while they take one database's lock, so they never wait for each other
+  in a circle.
+- `getMetrics()`: a wait for the turnstile counts in `locks.waited` (and its time) like a wait for the lock.
 
 ---
 
@@ -210,9 +246,9 @@ $db->getShardInfo("big");          // ["sharded" => true, "shards" => 1, ..., "s
 | 10,000 (default) | More files; a cold lookup loads less (one shard's key index) |
 | 100,000 | Fewer files; faster queries that read every shard |
 
-Measured on 10 million records ([PERFORMANCE.md](PERFORMANCE.md)): a key lookup in a new process takes about
-1.5 ms with either size; an indexed query of 1000 results 120 ms with 100 shards and 310 ms with 1000 shards in
-a new process, 12 and 26 ms once its indexes are cached.
+Measured on 10 million records ([PERFORMANCE.md](PERFORMANCE.md) §3): a key lookup in a new process takes 4.0 ms
+with 100 shards and 1.7 ms with 1000; an indexed query of 1000 results 376 ms with 100 shards and 570 ms with 1000
+shards in a new process, 12.6 and 21.9 ms once its indexes are cached.
 
 ---
 
@@ -282,13 +318,18 @@ new noneDB(['cacheMemoryLimit' => 'auto']);           // the default: half of me
   A dropped index is loaded again when it is needed.
 - **Near `memory_limit`.** `memory_limit` counts what PHP holds for the process, which a large read leaves above what
   the process uses. Once the process's peak has come within an eighth of `memory_limit`, the drop between segments
-  measures what PHP holds too, and what the process has freed goes back to the system.
+  measures what PHP holds too, and what the process has freed goes back to the system. The library itself needs a
+  `memory_limit` of at least `16M` to load without opcache (OPERATIONS.md §10).
 - Only what is cached is dropped; what else the process holds (an answer, the caller's data) stays. A limit
   below what the process needs without the cache leaves nothing cached, and every lookup loads again
   (`getMetrics()`: `indexCache.evictions` and `misses` grow with every operation).
 - The setting is process-wide: the last instance created with it in its configuration sets it.
+- **Many databases.** A process also remembers things of every database it has used: its shard list, its rules, the
+  state of its files (a few KiB each, more with many shards). They are not dropped one by one. Over the limit a
+  process forgets the databases it holds no index of, except the 64 it used last: a worker that goes through
+  databases without end stays within the limit, and a database it comes back to is opened as by a new process.
 - **Data bytes.** In a database of more than 16 segments, a data file in repeated use is held whole while the process
-  stays under half of the limit, and its records no longer cost an open and a read each. Repeated indexed queries over
+  stays under half of the limit, and its records are read from memory, without an open and a read each. Repeated indexed queries over
   many shards gain from a limit that leaves room for the shards they use; with `memory_limit = 512M` (a limit of 256 MiB,
   so 128 MiB of bytes at most) on a 10M database they gain little. A process with no limit holds no data bytes, because
   nothing would bound them: `cacheMemoryLimit` 0, or `'auto'` with `memory_limit = -1`.
@@ -297,19 +338,23 @@ new noneDB(['cacheMemoryLimit' => 'auto']);           // the default: half of me
   it for your largest operation, and the cache below it.
 - After `noneDB::disableStaticCache()` each new instance keeps its own cache, which no limit applies to.
 
-**Sizes** (PHP 8.2):
+**Sizes** (PHP 8.4):
 - **Key index:** about 12 bytes per record (its checkpoint body). A segment in constant use is decoded to about
-  80 bytes per record for faster lookups: in a database of at most 16 segments at once, in a larger one once
-  its lookups pay for it. A process's first operation never decodes, so a one-shot script stays light.
-- **Field index:** a file of at most 64 KiB is loaded whole at its first use. A larger one is read by equality
+  55 bytes per record for faster lookups (the engine reckons 80 when it decides whether a decode fits): in a database
+  of at most 16 segments at its first use when its body is at most 64 KiB (about 5,000 keys), else at the start of the
+  database's next operation; in a larger one once its lookups pay for it. In a process's first operation a key lookup
+  decodes nothing, so a one-shot script of lookups stays light.
+- **Field index:** a file of at most 64 KiB is loaded whole at its first use, except in the process's first
+  operation (there a lookup reads its pages). A larger one is read by equality
   lookups along their path only, about 4 KiB per page, and the pages are kept; it is loaded whole once lookups
-  pay for it. Ranges and sorting by the field load it whole (20–80 bytes per record with up to 1000 distinct values, about 190 when every value differs).
+  pay for it. Ranges and sorting by the field load it whole (about 30 bytes per record with 1000 distinct values, about 175 when every value differs).
 - **Global field index:** 4 to 8 bytes per value of the largest shard, per shard (a unique field over 10 million
   records in shards of 10,000: 64 MiB on disk); a lookup reads six short rows. From its second operation the
-  rows are kept. A command-line process also builds an exact map of the shards' values (about 100 bytes per
+  rows are kept. A command-line process also builds an exact map of the shards' values (80–90 bytes per
   value), within the budget, in a database of at most a million records; a web request doesn't.
-- **10 million records with one indexed field:** an indexed query of 1000 results peaks at 150–210 MiB; with
-  PHP's default `memory_limit` of `128M` (a 64 MiB cache) it takes 0.3 s at 1000 shards and peaks below 128 MiB.
+- **10 million records with one indexed field:** an indexed query of 1000 results in a new process peaks at
+  152–212 MiB; with PHP's default `memory_limit` of `128M` (a 64 MiB cache) its p95 is 575 ms at 1000 shards
+  (peak 68 MiB) and 389 ms at 100 shards (peak 114 MiB).
 
 ### Memory of operations over many segments
 
@@ -321,25 +366,26 @@ is read at once), so the memory does not grow with `shardSize` or with a databas
 batch an operation keeps at most a few hundred bytes per key of that segment (its key index's arrays, offsets and
 lengths, the buckets of a field index it builds); a write by filter holds a batch and its new versions. Two hold
 more of the segment: `compact()` holds the bytes of its live records (the new data file), and a spatial index
-build holds an entry per record with a geometry, about 512 bytes each (a segment's R-tree is built and loaded whole).
+build holds an entry per record with a geometry (a segment's R-tree is built and loaded whole).
 A sharded database's global field index is made in parts of at most a quarter of the cache limit.
 
-Shards of 100,000 records (PHP 8.2): a scan or an aggregation peaks at about 41 MiB,
-`checkIntegrity()` at 43 MiB, a field index build at 49 MiB, `rebuildIndex()` at 52 MiB, `compact()` at 35 MiB.
+Shards of 100,000 records (PHP 8.4, 1,000,000 records): a scan peaks at about 39 MiB, an aggregation at 46 MiB,
+`checkIntegrity()` at 44 MiB, a field index build and `rebuildIndex()` at 49 MiB, `compact()` at 44 MiB.
 
 These peaks are without a cache, and the cache comes on top of them. On 10 million records in shards of 100,000 at
-PHP's default `memory_limit` of `128M` (a 64 MiB cache), an unindexed `find()` takes 29 s and peaks at 123 MiB, a sum over
-every record 32 s and 121 MiB, `createFieldIndex()` 36 s and 121 MiB. They finish with little left for what the script
-itself holds. A `cacheMemoryLimit` of 32 MiB brings the field index build down to 99 MiB in the same time.
+PHP's default `memory_limit` of `128M` (a 64 MiB cache), an unindexed `find()` takes 31 s and peaks at 86 MiB, a sum over
+every record 32 s and 88 MiB, `createFieldIndex()` 42 s and 101 MiB. They finish with room left for what the script
+itself holds. A `cacheMemoryLimit` of 32 MiB brings the field index build down to 69 MiB in the same time.
 
 A field whose every value differs is the most a field index costs, and a database that isn't sharded holds it in one
-segment. On one segment of 300,000 records with a different value each (PHP 8.2), `createFieldIndex()` peaks at 97 MiB and
-a range with a small answer at 119 MiB, within `128M`. `checkIntegrity()` takes 133 MiB and a range of 78,000 records
-165 MiB, so those two need a larger `memory_limit`. Shards keep such a field small.
+segment. On one segment of 300,000 records with a different value each (PHP 8.4), `createFieldIndex()` peaks at 86 MiB and
+a range with a small answer at 97 MiB, within `128M`. `checkIntegrity()` (118 MiB) and a range of 78,000 records
+(129 MiB) run out of memory at `128M`: those two need a larger `memory_limit`. Shards keep such a field small.
 
-What an answer holds is the caller's: `find()` of every record returns every record; `sort()` without a small
-`limit()` sorts all matches; a join holds the joined records, `groupBy()` its groups. Besides the cache the
-engine keeps a few KiB per segment (about 7 MiB for 1000 segments).
+What an answer holds is the caller's: `find()` of every record returns every record; `get()` with `sort()` without a
+small `limit()` holds and sorts all matches (a sorted `cursor()` holds their sort values only, and puts them on disk
+past a budget: QUERY.md "Cursors"); a join holds the joined records, `groupBy()` its groups. Besides the cache the
+engine keeps about 1 KiB per segment (1.1 MiB for 1000 segments).
 
 ---
 
@@ -349,6 +395,7 @@ engine keeps a few KiB per segment (about 7 MiB for 1000 segments).
 |---|---|
 | `autoCompactThreshold` | `0.2` for many deletes, `0.5`–`0.7` to write less often (more disk space) |
 | `lockTimeout` | larger for long compactions or backups of large databases; `0` waits forever |
+| `writerPriority` | `true` when writers fail with `LOCK_FAILED` behind readers that never stop; in every process of the store, or it does not help |
 | `shardSize` | larger for queries that read every shard, smaller for cold lookups |
 | `cacheMemoryLimit` | larger for long-running workers with large databases |
 
@@ -363,14 +410,14 @@ requests prefer queries that touch few shards: key lookups and indexed fields wh
 Development:
 
 ```json
-{ "secretKey": "a random secret of your own", "dbDir": "./db/", "shardingEnabled": false }
+{ "secretKey": "CHANGE_THIS_TO_A_SECURE_RANDOM_STRING", "dbDir": "./db/", "shardingEnabled": false }
 ```
 
 Production:
 
 ```json
 {
-    "secretKey": "a random secret of your own",
+    "secretKey": "CHANGE_THIS_TO_A_SECURE_RANDOM_STRING",
     "dbDir": "/var/lib/app/nonedb/",
     "autoCreateDB": false,
     "shardSize": 50000,
@@ -392,7 +439,7 @@ Production:
 | `UNSUPPORTED_FORMAT` | `dbDir` holds files that are not noneDB 4 objects: databases of noneDB 1.x–3.x, or anything else | Migrate them (MIGRATION.md) or move them out |
 | `FORMAT_DAMAGED` | A store record, FORMAT, CURRENT or generation can't be read and can't be repaired with proof | OPERATIONS.md §5 |
 | `MAINTENANCE_IN_PROGRESS` | Key maintenance or a migration is running or was interrupted | Run it again to finish it (OPERATIONS.md §4) |
-| `LOCK_FAILED` ("timed out ... waiting for the lock") | Another process held the lock longer than `lockTimeout` (a long write, a backup), or readers that never stop kept a writer out (no queue, PERFORMANCE.md "Known limits") | A larger `lockTimeout`; find the long holder; retry the write |
+| `LOCK_FAILED` ("timed out ... waiting for the lock") | Another process held the lock longer than `lockTimeout` (a long write, a backup), or readers that never stop kept a writer out (PERFORMANCE.md "Known limits") | A larger `lockTimeout`; find the long holder; retry the write; `writerPriority` against readers that never stop |
 | `DURABILITY_FAILED` | A required sync failed before the commit point (durable mode): rolled back | Check the disk; `getDurability()['lastSyncError']` |
 | `OUTCOME_UNKNOWN` | A failure after the commit point, or an undo that failed | Read the state again before retrying; the next access recovers |
 | "could not create ... a quarantine file" | A write must move a damaged tail aside first and can't (disk full, permissions) | Free space or fix permissions; reads keep working |

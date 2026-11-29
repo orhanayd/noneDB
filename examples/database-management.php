@@ -1,4 +1,5 @@
 <?php
+
 /**
  * noneDB - Database Management Example
  *
@@ -7,7 +8,7 @@
 
 require __DIR__ . '/_bootstrap.php';
 $db = exampleDb();
-freshDatabases($db, 'users', 'orders', 'products', 'my-new-database', 'my-database', 'user\'s data', 'auto-created-db');
+freshDatabases($db, 'users', 'orders', 'products', 'logs', 'my-new-database', 'my-database', 'user\'s data', 'auto-created-db');
 
 echo "=== noneDB Database Management Example ===\n\n";
 
@@ -108,7 +109,8 @@ echo "   | Database        | Created             | Size    |\n";
 echo "   +-----------------+---------------------+---------+\n";
 
 foreach ($dbs as $database) {
-    printf("   | %-15s | %s | %-7s |\n",
+    printf(
+        "   | %-15s | %s | %-7s |\n",
         $database['name'],
         date("Y-m-d H:i:s", $database['createdTime']),
         $database['size']
@@ -158,8 +160,14 @@ foreach ($names as $name) {
     $sharded = ($shardInfo && $shardInfo['sharded']) ? "Yes" : "No";
     $shards = ($shardInfo && $shardInfo['sharded']) ? $shardInfo['shards'] : 0;
 
-    printf("| %-15s | %6d | %-7s | %-8s | %6d |\n",
-        $name, $count, $size, $sharded, $shards);
+    printf(
+        "| %-15s | %6d | %-7s | %-8s | %6d |\n",
+        $name,
+        $count,
+        $size,
+        $sharded,
+        $shards
+    );
 }
 echo "+-----------------+--------+---------+----------+--------+\n";
 

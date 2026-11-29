@@ -4,11 +4,8 @@
 
 noneDB 4 does not read the files of earlier versions. `noneDB-migrate.php`, a separate tool shipped next to
 `noneDB.php`, converts them: it reads the old files of one secret key, builds noneDB 4 databases beside
-them, verifies them, and publishes them in one committed step. It never changes the old files while it
-works, keeps a verified backup of them, and can put them back.
-
-The tool knows the old formats; the engine does not. Everything the tool writes is noneDB 4 as
-STORAGE_FORMAT.md defines it, and it is verified with the engine before it becomes visible.
+them (as STORAGE_FORMAT.md defines them), verifies them with the engine, and publishes them in one committed
+step. It never changes the old files while it works, keeps a verified backup of them, and can put them back.
 
 ---
 
@@ -45,26 +42,26 @@ NONEDB_SECRET=... php noneDB-migrate.php --dir=./db --backup-dir=/var/backups/no
 
 | Option | Meaning |
 |---|---|
-| `--dir=DIR` | The directory that holds the old databases (the engine's `dbDir`). |
-| `--config=FILE` | A `.nonedb` file to take `secretKey` (and `dbDir` when `--dir` is absent) from. |
+| `--dir=DIR` | The directory that holds the old databases (the engine's `dbDir`). A relative path is under the working directory. |
+| `--config=FILE` | A `.nonedb` file to take `secretKey` (and `dbDir` when `--dir` is absent, and `shardSize`) from. |
 | `--dry-run` | Pre-check only (§7.1). Nothing is written anywhere. |
 | `--backup-dir=DIR` | Where the backup of the old files is written (§8). Required to migrate, with `--restore` and with `--cleanup`. Must be outside `--dir`. |
 | `--confirm-stopped` | Required to migrate: states that no application uses the directory. Versions before 3.2 take no database lock, so this cannot be checked for them (§7.2). |
 | `--db=NAME[,NAME…]` | Migrate only these databases. The key is registered only by the run that leaves no old database of the key behind (§9). |
 | `--verify` | After the commit, read every migrated database again with a new engine instance and compare every record with the backup (§7.8). Without it, the final check is `checkIntegrity()` and the record counts. |
-| `--rebuild-from-data` | Consent for databases whose index is lost or damaged: their live set is rebuilt from the data file (§6.2). The report says that an index was replaced; it can't say which records come back. |
+| `--rebuild-from-data` | Consent for databases whose index is lost or damaged: their live set is rebuilt from the data file (§6.2). |
 | `--flushing=import\|skip` | Decision for interrupted flushes of versions 2.3–3.1 (§6.3). |
 | `--shard-size=N` | Shard size of databases that were not sharded (default: the `shardSize` of the config file, else 10000). Sharded databases keep their own. |
 | `--abort` | Roll back an interrupted run that has not committed (§10). |
 | `--restore=RUNID` | Put the old files of a run back and remove its noneDB 4 databases (§11). |
-| `--cleanup=RUNID` | Remove `.nonedb-retained/RUNID/` after verifying it against the backup again (§12). Needs the key. |
+| `--cleanup=RUNID` | Remove `.nonedb-retained/RUNID/` after verifying it against the backup again (§12). Needs a key to be set (it is not compared with the run's). |
 | `--json` | Print the result as one JSON object (§13). |
 
 **Settings.** noneDB 4 refuses a setting it doesn't know, in a config array and in a `.nonedb` file
 (CONFIGURATION.md "Settings"). The `.nonedb` of noneDB 3.0–3.2 may hold `autoMigrate`, which noneDB 4 doesn't
 have (`shardingEnabled` alone decides whether a database switches to shards by itself): remove that line before
 the run. Otherwise the pre-check stops with `FAILED`, naming the setting and the file, and nothing is written. That
-holds for a `.nonedb` the engine finds itself; a file given with `--config` elsewhere is only read for its key and `dbDir`.
+holds for a `.nonedb` the engine finds itself; a file given with `--config` elsewhere is only read for its `secretKey`, `dbDir` and `shardSize`.
 
 **Keys.** The secret key is read from the environment or a config file, never from the command line:
 
@@ -96,9 +93,9 @@ with `{h}` computed from `name` and the source key, or (spatial and quarantine f
 - Files of the store itself (`STORE*`, `*.ndb4/`, `.nonedb-maintenance/`, `.nonedb-retained/`, `.htaccess`,
   `index.html`, `.gitkeep`, `.gitignore`, `.DS_Store`) are not sources.
 
-A **database** of the source key is a name with a data file `{h}-{name}.nonedb`, a meta `{h}-{name}.nonedb.meta`,
-or a write buffer holding records. Files of the key that belong to no database (an info or lock file left by
-a drop, shard files without a meta, …) are **leftovers**: §6.4.
+A **database** of the source key is a name with a data file (its own `{h}-{name}.nonedb` or a shard's
+`{h}-{name}_s{N}.nonedb`), a meta `{h}-{name}.nonedb.meta`, or a write buffer holding records. Files of the key that
+belong to no database (an info or lock file left by a drop, …) are **leftovers**: §6.4.
 
 The version is decided **per segment** (a data file with its index), not per directory: versions from 3.0 on
 convert files lazily, so one database can hold segments written by different versions. §4 names the rule
@@ -107,22 +104,25 @@ for each kind of segment.
 ## 4. Live set
 
 Every database is read without the engine. Layout: **sharded** when `{h}-{name}.nonedb.meta` exists (every
-version); its segments are the shards the meta lists, in its order; shard files it does not list are
-leftovers (§6.4). Otherwise **single**: the segment `{h}-{name}.nonedb`. The live set is the union of the
+version); its segments are the shards the meta lists, in its order; shard files it does not list are not read:
+they go to the backup and the retained files with the database, and the report does not name them. Otherwise **single**: the segment `{h}-{name}.nonedb`. The live set is the union of the
 segments' live sets plus the buffered records (§4.3).
 
 ### 4.1 Segment kinds
 
+A segment whose data file is missing or empty is reported as `EMPTY`: it holds no record; the `n` of its `.jidx`,
+when there is one, counts for the next key (§5).
+
 | Kind | How it is recognised | Live set | Key of a record |
 |---|---|---|---|
-| **W** — whole JSON (1.4–2.3, and segments no later version touched) | The file decodes as one JSON object whose only member is `data`, an array or an object | Every entry of `data` that is an array (a JSON object or list). `null` and other values are not records (they are reported); they count for the next key. | Single: the entry's integer index. Shard N: `N·S + index` (S: §4.2). |
+| **W** — whole JSON (1.4–2.3, and segments no later version touched) | The file decodes as one JSON object whose only member is `data`, an array or an object | Every entry of `data` that is an array (a JSON object or list). `null` (a deleted record) and other values are not records; the other values are reported. All of them count for the next key. | Single: the entry's integer index. Shard N: `N·S + index` (S: §4.2). |
 | **J30** — JSONL with a 3.0/3.1 index | `.jidx` with `"v":3` and an `o` map, no `s` | The keys of `o`. The record is the line at `[offset, length]`, which must decode to an object whose `key` equals the map key. An entry of length 0 is not live (a failed write of 3.0/3.1; reported). Lines `o` does not point at are not live: 3.0/3.1 deleted by removing the key from `o` and wrote no tombstone. | The map key. |
 | **J32** — JSONL with a 3.2 index | `.jidx` with `"v":3`, `o` and `s` | As J30. In addition `s` must not exceed the file size and must be a line end; complete lines after `s` are not live (3.2 never showed them; reported, kept in the backup). | The map key. |
 | **J33** — JSONL of 3.3-dev | `.jidx` with `"v":4`, or, in a database whose lock record has an epoch, no `.jidx` or one of neither 3.0/3.1 nor 3.2 form | The data file is authoritative: every complete line from the start, the last line of a key wins, a tombstone `{"__nonedb_deleted":K}` removes K. A line that does not decode is salvaged as 3.3-dev did (STORAGE_FORMAT.md §6.1 salvage rule); one that cannot be salvaged is not live (reported). An unterminated last line is not a record (reported). Shard lines whose key is outside the shard's range are not live. | The line's `key` (an integer). |
 
 3.3-dev replaced a 3.0/3.1 index by its own checkpoint as soon as it opened the database, reading included, and
 replayed the whole data file: from then on the files no longer tell which records 3.0/3.1 had deleted, and such a
-segment is J33 (3.3-dev was never released; the fixture `3.1-3.3-dev-read` shows it).
+segment is J33 (3.3-dev was never released).
 
 A JSONL segment that matches no row (no `.jidx` outside 3.3-dev, an unreadable `.jidx`, an index of an unknown
 version, a J30/J32 entry that points at the wrong line, J32 `s` beyond the file) stops: §6.2.
@@ -200,7 +200,8 @@ A run migrates the `READY` databases it is asked to migrate (all, or `--db`) onl
   whose line does not decode to its key, J32 `s` beyond the file or not at a line end. **`--rebuild-from-data`**
   replaces the index by a replay of the data file (rule J33). For a segment last written by 3.0/3.1 this brings
   back every record they deleted and not yet compacted; the report says the index was replaced, not what came back.
-- A data file that decodes neither as W nor as JSONL lines of records.
+- A data file that decodes neither as W nor as JSONL lines of records (a whole-JSON file a crash cut, for example):
+  with every option, `--rebuild-from-data` too.
 - A sharded database whose meta is unreadable or fails §4.2 (§4.2 also keeps every key in one segment).
 - A buffer the version never flushes (§4.3).
 - An interrupted flush of 2.3–3.1 without `--flushing` (§6.3).
@@ -216,10 +217,10 @@ retained.
 
 ### 6.4 Leftovers
 
-Files of the source key that belong to no database (§3), for example an info file, a lock file without data,
-shard files without a meta, temp files of interrupted writes: they make the database's name `AMBIGUOUS_SOURCE`
-when they contain data the tool cannot place (shard files without a meta), and are otherwise backed up and
-retained with the run. The report lists every one.
+Files of the source key that belong to no database (§3), for example an info file or a lock file without data:
+they are backed up and retained with the run, and the report lists every one. Shard files without a meta are a
+database that is `AMBIGUOUS_SOURCE` (§6.2: the tool cannot place their data). A database's own temp files of
+interrupted writes go with it. Leftovers are moved by the run that completes the key (§9).
 
 ## 7. A run
 
@@ -257,7 +258,8 @@ store with the engine and creates the field and spatial indexes the source had (
 With the engine, for each database of the staging store:
 `checkIntegrity()` is ok; every record, read in batches of keys, equals the expected record (`===`); `count()`
 equals the number of live records; the next key (`getShardInfo()` / the key index) equals the computed one;
-for every indexed field and a sample of values, the indexed lookup equals a scan; the recovery log is empty.
+for every indexed field (but one named `$or`, `$and` or `$nor`, which no filter can name) and up to 50 of its values,
+the indexed lookup returns the keys of the records that hold the value; the recovery log is empty.
 A difference stops the run with the database named (nothing published).
 
 ### 7.6 Publish (`PUBLISHING`)
@@ -271,8 +273,8 @@ The fingerprints of every file the run moves are checked a last time. The journa
 record: the current one with the target key added if this run completes the key (§9), else unchanged; a new
 store (`seq` 1) when the directory has none. **This is the commit point.** Then, in this order:
 1. both STORE copies;
-2. the source files of the migrated databases and leftovers are moved to `{dir}/.nonedb-retained/{runId}/`
-   with a `manifest.json` (file names, sizes, SHA-256, backup reference);
+2. the source files of the migrated databases and leftovers are moved to `{dir}/.nonedb-retained/{runId}/files/`,
+   with `{dir}/.nonedb-retained/{runId}/manifest.json` (file names, sizes, SHA-256, backup reference);
 3. `m` is cleared (new epoch) on the published databases;
 4. the staging directory is removed;
 5. the journal is closed: it moves to `{backup-dir}/{runId}/journal.done.json`.
@@ -314,12 +316,12 @@ run left (STORAGE_FORMAT.md §2) is removed when the run writes that file again,
 
 | Journal state | Run again | With `--abort` |
 |---|---|---|
-| none | starts over | nothing to do |
+| none | starts over | nothing to abort: `FAILED` (status 5), nothing changed |
 | `DISCOVERED`, `BACKED_UP` | makes the backup or verifies it, continues | releases the run: journal removed, the backup stays |
 | `STAGING`, `VERIFIED` | removes the staging directory, stages again | removes the staging directory and the journal |
 | `PUBLISHING` | checks the fingerprints, continues publishing (published directories still carry `m`) | removes the published directories; the old files are untouched |
 | `COMMITTED` | completes §7.7 (each step is idempotent) and §7.8 | refused: the run is committed |
-| closed, without `FINAL_VERIFIED` (a crash during §7.8) | runs §7.8 for that run (found through `.nonedb-retained/{runId}/manifest.json`) and reports it; nothing is migrated again | nothing to abort |
+| closed, without `FINAL_VERIFIED` (a crash during §7.8) | runs §7.8 for that run (found through `.nonedb-retained/{runId}/manifest.json`) and reports it; nothing is migrated again | nothing to abort: `FAILED` (status 5), nothing changed |
 
 While the journal exists, every process using the directory gets `MAINTENANCE_IN_PROGRESS`. A journal whose
 state contradicts the files (a published directory missing, an unreadable journal) stops the tool: it reports what it found and changes nothing.
@@ -343,7 +345,7 @@ The old files are then usable by the old version again; noneDB 4 does not read t
 
 ## 12. Cleanup
 
-`--cleanup=RUNID`, with `--backup-dir` and the key, verifies `.nonedb-retained/{runId}/` against the backup's manifest (every SHA-256) and removes
+`--cleanup=RUNID`, with `--backup-dir` and a key set (not compared with the run's), verifies `.nonedb-retained/{runId}/` against the backup's manifest (every SHA-256) and removes
 it. It can be repeated. A run without `FINAL_VERIFIED` (§10) is refused, nothing removed: run the tool again first.
 
 ## 13. Result
@@ -352,8 +354,8 @@ Exit status 0 when the requested operation completed; otherwise the status names
 
 | Status | Result |
 |---|---|
-| 0 | done (or a dry run whose databases are all `READY`) |
-| 2 | `AMBIGUOUS_SOURCE` / `UNSUPPORTED_SOURCE` (nothing written) |
+| 0 | done (or a dry run whose databases, all or those of `--db`, are `READY`) |
+| 2 | `AMBIGUOUS_SOURCE` / `UNSUPPORTED_SOURCE`: nothing migrated. The pre-check writes nothing; a run rolled back because a source file changed (§7.6) leaves `STORE.LOCK`, an empty `.nonedb-maintenance/` and its backup |
 | 3 | `MAINTENANCE_BUSY` (nothing written but an empty `STORE.LOCK`, §7.2) |
 | 4 | `MAINTENANCE_IN_PROGRESS`: committed, not completed, run again; or another maintenance, or a run of other keys, is open |
 | 5 | another failure; the message names it |
@@ -366,19 +368,18 @@ registered, and the retained directory. `--json` prints either as one JSON objec
 
 ## 14. Time, memory and space
 
-Measured with PHP 8.2. The sources were databases written by
-3.2 itself: shards of 10 000 records, a field index on a field whose values are in every shard.
+Measured with PHP 8.4 (macOS). The sources were databases written by 3.2 itself: shards of 10 000 records, a field
+index on a field whose values are in every shard.
 
 | Records | Dry run | Run | Run with `--verify` | Peak memory (RSS) |
 |---|---|---|---|---|
-| 1M (137 MB, 306 files) | 6 s | 63 s | 98 s | 98 / 116 MiB |
-| 10M (1.4 GB, 3006 files) | 61 s | 27 min | 47 min | 125 / 135 MiB |
+| 1M (137 MB, 306 files) | 6 s | 64 s | 100 s | 95 / 112 MiB |
+| 10M (1.4 GB, 3006 files) | 63 s | 28 min | 50 min | 118 / 120 MiB |
 
 - **Memory:** the run holds one segment at a time and the engine's cache (`cacheMemoryLimit`, half of
   `memory_limit` by default), so PHP's default `memory_limit` of 128M is enough at every size measured.
-  A smaller limit gives the cache less room and leaves less for one segment's work: 1M records ran at 64M.
-  More memory shortens the index builds: at 10M the global index of `group` takes 100 s at 128M and
-  32 s without a limit.
+  A smaller limit gives the cache less room and leaves less for one segment's work: 1M records ran at 64M
+  (peak 72 MiB). More memory shortens the index builds.
 - **Time** grows with the records: the tool reads every record twice (conversion and verification) and
   `--verify` reads the published databases a third time. A field index of a sharded database built under a
   memory limit takes one pass over the shards per part (§7.4; CONFIGURATION.md "Memory of operations

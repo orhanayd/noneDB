@@ -60,7 +60,10 @@ class ShardingTest extends noneDBTestCase
         $this->assertSame(['sharded' => true, 'shards' => 1, 'totalRecords' => 5, 'deletedCount' => 0, 'shardSize' => 5, 'nextKey' => 5], $info);
         $this->assertDatabaseNotExists($this->testDbName);
         $this->assertSame(range(0, 4), $this->shardKeys(0));
-        $this->assertSame($data, array_map(function ($r) { unset($r['key']); return $r; }, $this->noneDB->find($this->testDbName, 0)));
+        $this->assertSame($data, array_map(function ($r) {
+            unset($r['key']);
+            return $r;
+        }, $this->noneDB->find($this->testDbName, 0)));
     }
 
     /**
@@ -165,7 +168,7 @@ class ShardingTest extends noneDBTestCase
 
         // Insert a single record: key 5, the first of shard 1
         $result = $this->noneDB->insert($this->testDbName, ['name' => 'NewUser']);
-        $this->assertSame(['n' => 1], $result);
+        $this->assertSame(['n' => 1, 'keys' => [5]], $result);
 
         // Verify
         $info = $this->noneDB->getShardInfo($this->testDbName);

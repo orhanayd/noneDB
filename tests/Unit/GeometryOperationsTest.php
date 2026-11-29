@@ -1,4 +1,5 @@
 <?php
+
 /**
  * Geometry Operations Unit Tests
  * Tests MBR calculation, Haversine distance, Point-in-polygon, etc.
@@ -292,7 +293,7 @@ class GeometryOperationsTest extends noneDBTestCase
             ]]
         ];
 
-        $inside = $method->invoke($this->noneDB, 5, 5, $polygon);
+        $inside = $method->invoke($this->noneDB, 5, 5, $polygon['coordinates']);
         $this->assertTrue($inside);
     }
 
@@ -310,7 +311,7 @@ class GeometryOperationsTest extends noneDBTestCase
             ]]
         ];
 
-        $inside = $method->invoke($this->noneDB, 15, 5, $polygon);
+        $inside = $method->invoke($this->noneDB, 15, 5, $polygon['coordinates']);
         $this->assertFalse($inside);
     }
 
@@ -329,7 +330,7 @@ class GeometryOperationsTest extends noneDBTestCase
         ];
 
         // Point on edge should be considered inside
-        $inside = $method->invoke($this->noneDB, 5, 0, $polygon);
+        $inside = $method->invoke($this->noneDB, 5, 0, $polygon['coordinates']);
         // Edge behavior may vary, but typically inside
         $this->assertTrue($inside);
 
@@ -369,11 +370,11 @@ class GeometryOperationsTest extends noneDBTestCase
         ];
 
         // Point in outer ring but outside hole
-        $inside1 = $method->invoke($this->noneDB, 1, 1, $polygon);
+        $inside1 = $method->invoke($this->noneDB, 1, 1, $polygon['coordinates']);
         $this->assertTrue($inside1);
 
         // Point inside hole
-        $inside2 = $method->invoke($this->noneDB, 5, 5, $polygon);
+        $inside2 = $method->invoke($this->noneDB, 5, 5, $polygon['coordinates']);
         $this->assertFalse($inside2);
     }
 
@@ -389,8 +390,14 @@ class GeometryOperationsTest extends noneDBTestCase
         // X pattern
         $intersects = $method->invoke(
             null,
-            0, 0, 10, 10,  // Line 1: diagonal
-            0, 10, 10, 0   // Line 2: other diagonal
+            0,
+            0,
+            10,
+            10,  // Line 1: diagonal
+            0,
+            10,
+            10,
+            0   // Line 2: other diagonal
         );
 
         $this->assertTrue($intersects);
@@ -405,8 +412,14 @@ class GeometryOperationsTest extends noneDBTestCase
 
         $intersects = $method->invoke(
             null,
-            0, 0, 10, 0,  // Horizontal line at y=0
-            0, 5, 10, 5   // Horizontal line at y=5
+            0,
+            0,
+            10,
+            0,  // Horizontal line at y=0
+            0,
+            5,
+            10,
+            5   // Horizontal line at y=5
         );
 
         $this->assertFalse($intersects);
@@ -421,8 +434,14 @@ class GeometryOperationsTest extends noneDBTestCase
 
         $intersects = $method->invoke(
             null,
-            0, 0, 5, 5,    // Short diagonal
-            6, 0, 10, 4    // Other segment far away
+            0,
+            0,
+            5,
+            5,    // Short diagonal
+            6,
+            0,
+            10,
+            4    // Other segment far away
         );
 
         $this->assertFalse($intersects);

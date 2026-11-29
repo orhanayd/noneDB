@@ -85,7 +85,9 @@ class SpecIndexTest extends RegressionTestCase
 
     private static function eq(string $field, $value): callable
     {
-        return function (array $r) use ($field, $value) { return array_key_exists($field, $r) && $r[$field] === $value; };
+        return function (array $r) use ($field, $value) {
+            return array_key_exists($field, $r) && $r[$field] === $value;
+        };
     }
 
     private function keys($records): array
@@ -345,7 +347,9 @@ class SpecIndexTest extends RegressionTestCase
             $this->assertSame($expected !== [], $db->exists($name, ['v' => $x]), "noneDB exists: $msg");
             $this->assertSame($expected[0] ?? null, $db->query($name)->where(['v' => $x])->first()['key'] ?? null, "first: $msg");
 
-            $in = self::select($rows, function ($r) use ($x, $y) { return array_key_exists('v', $r) && in_array($r['v'], [$x, $y], true); });
+            $in = self::select($rows, function ($r) use ($x, $y) {
+                return array_key_exists('v', $r) && in_array($r['v'], [$x, $y], true);
+            });
             $this->assertSame($in, $this->keys($db->query($name)->where(['v' => ['$in' => [$x, $y]]])->get()), "\$in: $msg");
             $this->assertSame($in, $this->keys($db->query($name)->whereIn('v', [$x, $y])->get()), "whereIn: $msg");
             $or = self::select($rows, function ($r) use ($x, $y) {
@@ -408,7 +412,9 @@ class SpecIndexTest extends RegressionTestCase
                     $this->assertSame(1, $db->update('rg', [['key' => $key], ['set' => ['v' => $value]]])['n']);
                     $rows[$key]['v'] = $value;
                 }
-            }, 'cold' => function () { \noneDB::clearStaticCache(); }];
+            }, 'cold' => function () {
+                \noneDB::clearStaticCache();
+            }];
             foreach ($phases as $phase => $change) {
                 if ($change !== null) {
                     $change();
@@ -417,7 +423,9 @@ class SpecIndexTest extends RegressionTestCase
                 foreach ($operands as $operand) {
                     foreach (['$gt', '$gte', '$lt', '$lte'] as $op) {
                         $msg = "$label $phase: v $op " . self::show($operand);
-                        $expected = self::select($rows, function ($r) use ($op, $operand) { return self::holds($r, 'v', $op, $operand); });
+                        $expected = self::select($rows, function ($r) use ($op, $operand) {
+                            return self::holds($r, 'v', $op, $operand);
+                        });
                         $query = $db->query('rg')->where(['v' => [$op => $operand]]);
                         $this->assertSame($expected, $this->keys($query->get()), $msg);
                         $this->assertSame(count($expected), $db->query('rg')->where(['v' => [$op => $operand]])->count(), $msg);
@@ -428,8 +436,12 @@ class SpecIndexTest extends RegressionTestCase
                 }
                 foreach ($pairs as [$lo, $hi]) {
                     $msg = "$label $phase: " . self::show($lo) . ' .. ' . self::show($hi);
-                    $inclusive = self::select($rows, function ($r) use ($lo, $hi) { return self::holds($r, 'v', '$gte', $lo) && self::holds($r, 'v', '$lte', $hi); });
-                    $halfOpen = self::select($rows, function ($r) use ($lo, $hi) { return self::holds($r, 'v', '$gt', $lo) && self::holds($r, 'v', '$lt', $hi); });
+                    $inclusive = self::select($rows, function ($r) use ($lo, $hi) {
+                        return self::holds($r, 'v', '$gte', $lo) && self::holds($r, 'v', '$lte', $hi);
+                    });
+                    $halfOpen = self::select($rows, function ($r) use ($lo, $hi) {
+                        return self::holds($r, 'v', '$gt', $lo) && self::holds($r, 'v', '$lt', $hi);
+                    });
                     $this->assertSame($inclusive, $this->keys($db->query('rg')->between('v', $lo, $hi)->get()), "between: $msg");
                     $this->assertSame($inclusive, $this->keys($db->between('rg', 'v', $lo, $hi)), "noneDB::between: $msg");
                     $this->assertSame($halfOpen, $this->keys($db->query('rg')->where(['v' => ['$gt' => $lo, '$lt' => $hi]])->get()), "\$gt/\$lt: $msg");
@@ -664,9 +676,13 @@ class SpecIndexTest extends RegressionTestCase
     {
         $db = $this->db(['shardingEnabled' => false]);
         $cities = ['Ankara', 'Bursa', 'Izmir', 'Konya'];
-        $db->insert('ex', array_map(function ($n) use ($cities) { return ['city' => $cities[$n % 4], 'age' => 20 + $n % 10, 'n' => $n]; }, range(0, 99)));
+        $db->insert('ex', array_map(function ($n) use ($cities) {
+            return ['city' => $cities[$n % 4], 'age' => 20 + $n % 10, 'n' => $n];
+        }, range(0, 99)));
         $db->createFieldIndex('ex', 'city');
-        $q = function () use ($db) { return $db->query('ex'); };
+        $q = function () use ($db) {
+            return $db->query('ex');
+        };
 
         $explain = $q()->where(['city' => 'Bursa'])->explain(true);
         $ms = $explain['actual']['ms'];
@@ -716,12 +732,17 @@ class SpecIndexTest extends RegressionTestCase
         $explain = $q()->whereIn('city', ['Ankara'])->explain();
         $this->assertSame([['in', 'city', ['Ankara']], 'index', 25], [$explain['filter'], $explain['access'], $explain['estimatedRead']]);
         $explain = $q()->where(['city' => ['$gte' => 'Bursa', '$lte' => 'Izmir']])->explain(true);
-        $this->assertSame([['and', [['range', 'city', '$gte', 'Bursa'], ['range', 'city', '$lte', 'Izmir']]], 'index', 50, 50],
-            [$explain['filter'], $explain['access'], $explain['estimatedRead'], $explain['actual']['returned']], 'Bursa and Izmir');
+        $this->assertSame(
+            [['and', [['range', 'city', '$gte', 'Bursa'], ['range', 'city', '$lte', 'Izmir']]], 'index', 50, 50],
+            [$explain['filter'], $explain['access'], $explain['estimatedRead'], $explain['actual']['returned']],
+            'Bursa and Izmir'
+        );
         // (strict bounds: testStrictRangeBoundsReadOnlyTheBucketsInRange)
         $explain = $q()->between('city', 'B', 'J')->explain(true);
-        $this->assertSame([['and', [['range', 'city', '$gte', 'B'], ['range', 'city', '$lte', 'J']]], 'index', 50, 50],
-            [$explain['filter'], $explain['access'], $explain['estimatedRead'], $explain['actual']['returned']]);
+        $this->assertSame(
+            [['and', [['range', 'city', '$gte', 'B'], ['range', 'city', '$lte', 'J']]], 'index', 50, 50],
+            [$explain['filter'], $explain['access'], $explain['estimatedRead'], $explain['actual']['returned']]
+        );
         $this->assertSame('scan', $q()->where(['age' => ['$gt' => 25]])->explain()['access'], 'a range on an unindexed field');
 
         // Negations read every record
@@ -755,7 +776,9 @@ class SpecIndexTest extends RegressionTestCase
     {
         $db = $this->db(['shardingEnabled' => false]);
         $cities = ['Ankara', 'Bursa', 'Izmir', 'Konya'];
-        $db->insert('sr', array_map(function ($n) use ($cities) { return ['city' => $cities[$n % 4], 'age' => 20 + $n % 10]; }, range(0, 99)));
+        $db->insert('sr', array_map(function ($n) use ($cities) {
+            return ['city' => $cities[$n % 4], 'age' => 20 + $n % 10];
+        }, range(0, 99)));
         $db->createFieldIndex('sr', 'city');
         $db->createFieldIndex('sr', 'age');
         $cases = [
@@ -787,16 +810,26 @@ class SpecIndexTest extends RegressionTestCase
     public function testExplainOfAShardedDatabase(): void
     {
         $db = $this->db(['shardSize' => 50]);
-        $db->insert('es', array_map(function ($n) { return ['g' => 'g' . intdiv($n, 50), 'u' => 'u' . $n, 'v' => $n % 3]; }, range(0, 199)));
+        $db->insert('es', array_map(function ($n) {
+            return ['g' => 'g' . intdiv($n, 50), 'u' => 'u' . $n, 'v' => $n % 3];
+        }, range(0, 199)));
         $db->createFieldIndex('es', 'g');
         $db->createFieldIndex('es', 'u');
-        $q = function () use ($db) { return $db->query('es'); };
-        $skip = function ($segment) { return ['segment' => $segment, 'access' => 'skip', 'candidates' => 0]; };
-        $index = function ($segment, $n) { return ['segment' => $segment, 'access' => 'index', 'candidates' => $n]; };
+        $q = function () use ($db) {
+            return $db->query('es');
+        };
+        $skip = function ($segment) {
+            return ['segment' => $segment, 'access' => 'skip', 'candidates' => 0];
+        };
+        $index = function ($segment, $n) {
+            return ['segment' => $segment, 'access' => 'index', 'candidates' => $n];
+        };
 
         $explain = $q()->where(['g' => 'g2'])->explain(true);
-        $this->assertSame([true, 'index', ['total' => 4, 'skipped' => 3, 'indexed' => 1, 'scanned' => 0], 50],
-            [$explain['sharded'], $explain['access'], $explain['segments'], $explain['estimatedRead']]);
+        $this->assertSame(
+            [true, 'index', ['total' => 4, 'skipped' => 3, 'indexed' => 1, 'scanned' => 0], 50],
+            [$explain['sharded'], $explain['access'], $explain['segments'], $explain['estimatedRead']]
+        );
         $this->assertSame([$skip(0), $skip(1), $index(2, 50), $skip(3)], $explain['plan']);
         $this->assertSame(['recordsRead' => 50, 'segmentsRead' => 1, 'returned' => 50], array_diff_key($explain['actual'], ['ms' => 0]));
 
@@ -834,10 +867,14 @@ class SpecIndexTest extends RegressionTestCase
 
         // More than 50 segments: the plan lists the first 50
         $many = $this->db(['shardSize' => 1]);
-        $many->insert('many', array_map(function ($n) { return ['x' => $n]; }, range(0, 54)));
+        $many->insert('many', array_map(function ($n) {
+            return ['x' => $n];
+        }, range(0, 54)));
         $explain = $many->query('many')->where(['x' => 3])->explain(true);
-        $this->assertSame([true, 50, ['total' => 55, 'skipped' => 0, 'indexed' => 0, 'scanned' => 55], 55],
-            [$explain['planTruncated'], count($explain['plan']), $explain['segments'], $explain['estimatedRead']]);
+        $this->assertSame(
+            [true, 50, ['total' => 55, 'skipped' => 0, 'indexed' => 0, 'scanned' => 55], 55],
+            [$explain['planTruncated'], count($explain['plan']), $explain['segments'], $explain['estimatedRead']]
+        );
         $this->assertSame(['segment' => 49, 'access' => 'scan', 'candidates' => 1], $explain['plan'][49]);
         $this->assertSame(['recordsRead' => 55, 'segmentsRead' => 55, 'returned' => 1], array_diff_key($explain['actual'], ['ms' => 0]));
     }
@@ -852,8 +889,12 @@ class SpecIndexTest extends RegressionTestCase
         }, range(0, 29)));
         $db->createFieldIndex('se', 'city');
         $db->insert('owners', [['name' => 'c0'], ['name' => 'c1']]);
-        $q = function () use ($db) { return $db->query('se')->where(['city' => 'c1']); };
-        $pick = function (array $e) { return [$e['sort'], $e['earlyExit'], $e['groupBy']]; };
+        $q = function () use ($db) {
+            return $db->query('se')->where(['city' => 'c1']);
+        };
+        $pick = function (array $e) {
+            return [$e['sort'], $e['earlyExit'], $e['groupBy']];
+        };
 
         $this->assertSame(['none', true, null], $pick($q()->limit(10)->explain()));
         $this->assertSame(['none', false, null], $pick($q()->explain()), 'no limit: nothing to stop at');
@@ -877,7 +918,9 @@ class SpecIndexTest extends RegressionTestCase
         // and what the explained join returns: the three oldest c1 records with their owner
         $rows = $q()->join('owners', 'city', 'name', 'o')->sort('age', 'desc')->limit(3)->get();
         $this->assertSame([28, 25, 22], array_column($rows, 'age'));
-        $this->assertSame([1, 1, 1], array_map(function ($r) { return $r['o']['key']; }, $rows));
+        $this->assertSame([1, 1, 1], array_map(function ($r) {
+            return $r['o']['key'];
+        }, $rows));
 
         // Spatial filters: access "spatial", no early exit
         $spatial = $db->query('se')->withinBBox('loc', 0, 0, 3, 2)->limit(2)->explain();
@@ -890,9 +933,11 @@ class SpecIndexTest extends RegressionTestCase
     {
         $db = $this->db(['shardingEnabled' => false]);
         $explain = $db->query('nothing')->where(['a' => 1])->explain(true);
-        $this->assertSame(['sharded' => false, 'access' => 'none', 'segments' => ['total' => 0, 'skipped' => 0, 'indexed' => 0, 'scanned' => 0],
+        $this->assertSame(
+            ['sharded' => false, 'access' => 'none', 'segments' => ['total' => 0, 'skipped' => 0, 'indexed' => 0, 'scanned' => 0],
             'plan' => [], 'planTruncated' => false, 'estimatedRead' => 0],
-            array_intersect_key($explain, array_flip(['sharded', 'access', 'segments', 'plan', 'planTruncated', 'estimatedRead'])));
+            array_intersect_key($explain, array_flip(['sharded', 'access', 'segments', 'plan', 'planTruncated', 'estimatedRead']))
+        );
         $this->assertSame(0, $explain['actual']['returned']);
         $this->assertFalse($db->hasFieldIndex('nothing', 'a'));
         $this->assertNull($db->getKeysFromFieldIndex('nothing', 'a', 1));
@@ -911,9 +956,12 @@ class SpecIndexTest extends RegressionTestCase
      */
     public function testAShardIsSkippedOnlyWhenItsGlobalEntryFits(): void
     {
+        $this->withoutCacheCheck('writes global index files of its own, with entries that rule a shard out wrongly');
         $config = ['shardSize' => 10];
         $db = $this->db($config);
-        $db->insert('sk', array_map(function ($n) { return ['g' => 'g' . intdiv($n, 10), 'n' => $n]; }, range(0, 39)));
+        $db->insert('sk', array_map(function ($n) {
+            return ['g' => 'g' . intdiv($n, 10), 'n' => $n];
+        }, range(0, 39)));
         $db->createFieldIndex('sk', 'g');
         $gfx = $this->gfxPath('sk', 'g');
         [$header, $filters, $pristine] = $this->secondary($gfx);
@@ -923,15 +971,27 @@ class SpecIndexTest extends RegressionTestCase
         foreach ($header['sh'] as $shard => $entry) {
             $this->assertSame($this->size($this->dataPath('sk', (int)$shard)), $entry['s'], "entry $shard covers its whole shard");
         }
-        $plan = function () use (&$db) { return array_column($db->query('sk')->where(['g' => 'g2'])->explain()['plan'], 'access', 'segment'); };
+        $plan = function () use (&$db) {
+            return array_column($db->query('sk')->where(['g' => 'g2'])->explain()['plan'], 'access', 'segment');
+        };
         $this->assertSame([0 => 'skip', 1 => 'skip', 2 => 'index', 3 => 'skip'], $plan(), 'a fitting global index rules shards out');
 
         $cases = [
-            'checksum differs' => function (array &$h) { $h['sh']['2']['h'] = $h['sh']['2']['h'] === '00000000' ? '11111111' : '00000000'; },
-            'another epoch' => function (array &$h) { $h['sh']['2']['e'] = 'deadbeef'; },
-            'covers more than the data' => function (array &$h) { $h['sh']['2']['s'] += 100000; },
-            'no entry' => function (array &$h) { unset($h['sh']['2']); },
-            'key index file missing' => function (array &$h) { unlink($this->dbPath('sk', 'kix', 2)); },
+            'checksum differs' => function (array &$h) {
+                $h['sh']['2']['h'] = $h['sh']['2']['h'] === '00000000' ? '11111111' : '00000000';
+            },
+            'another epoch' => function (array &$h) {
+                $h['sh']['2']['e'] = 'deadbeef';
+            },
+            'covers more than the data' => function (array &$h) {
+                $h['sh']['2']['s'] += 100000;
+            },
+            'no entry' => function (array &$h) {
+                unset($h['sh']['2']);
+            },
+            'key index file missing' => function (array &$h) {
+                unlink($this->dbPath('sk', 'kix', 2));
+            },
         ];
         foreach ($cases as $case => $break) {
             file_put_contents($gfx, $pristine);
@@ -972,8 +1032,11 @@ class SpecIndexTest extends RegressionTestCase
             }
             $this->assertSame([0 => 'skip', 1 => 'index', 2 => 'index', 3 => 'skip'], $plan(), 'g2: shard 1 has it in its newer lines');
             $this->assertSame(array_merge([15], range(20, 29)), $this->keys($db->find('sk', ['g' => 'g2'])));
-            $this->assertSame([0 => 'skip', 1 => 'skip', 2 => 'skip', 3 => 'index'], array_column($db->query('sk')->where(['g' => 'g3'])->explain()['plan'], 'access', 'segment'),
-                "g3: shard 1's newer lines don't hold it");
+            $this->assertSame(
+                [0 => 'skip', 1 => 'skip', 2 => 'skip', 3 => 'index'],
+                array_column($db->query('sk')->where(['g' => 'g3'])->explain()['plan'], 'access', 'segment'),
+                "g3: shard 1's newer lines don't hold it"
+            );
             $this->assertSame([16], $this->keys($db->find('sk', ['g' => 'other'])), 'a value only in newer lines');
             $this->assertSame([10, 11, 12, 13, 14, 17, 18, 19], $this->keys($db->find('sk', ['g' => 'g1'])), 'holders whose newer lines removed some');
         }
@@ -988,21 +1051,30 @@ class SpecIndexTest extends RegressionTestCase
     {
         $config = ['shardSize' => 4];
         $db = $this->db($config);
-        $db->insert('mt', array_map(function ($n) { return ['c' => 'v' . $n]; }, range(0, 279))); // 70 shards
+        $db->insert('mt', array_map(function ($n) {
+            return ['c' => 'v' . $n];
+        }, range(0, 279))); // 70 shards
         $db->createFieldIndex('mt', 'c');
         for ($shard = 0; $shard < 70; $shard++) {
             $this->assertSame(1, $db->update('mt', [['key' => 4 * $shard], ['set' => ['c' => 'w' . $shard]]])['n']);
         }
         $this->assertSame(70, $db->getShardInfo('mt')['shards']);
-        $this->assertSame($this->secondary($this->fxPath('mt', 'c', 9))[0]['s'] + 0, $this->secondary($this->gfxPath('mt', 'c'))[0]['sh']['9']['s'],
-            'precondition: the global entries are those of the checkpoints');
+        $this->assertSame(
+            $this->secondary($this->fxPath('mt', 'c', 9))[0]['s'] + 0,
+            $this->secondary($this->gfxPath('mt', 'c'))[0]['sh']['9']['s'],
+            'precondition: the global entries are those of the checkpoints'
+        );
         $this->assertGreaterThan($this->secondary($this->gfxPath('mt', 'c'))[0]['sh']['9']['s'], $this->size($this->dataPath('mt', 9)), 'precondition: shard 9 has newer lines');
         // The shards whose filter may hold zz (§6.5.2: a shard that doesn't hold a value may answer "may"; a process
         // with the exact map reads none of them)
         $filters = $this->secondary($this->gfxPath('mt', 'c'))[1];
-        $may = array_keys(array_filter($filters, function ($filter) { return $this->filterMayHold($filter, 'zz'); }));
+        $may = array_keys(array_filter($filters, function ($filter) {
+            return $this->filterMayHold($filter, 'zz');
+        }));
         $notSkipped = function (array $explain) {
-            return array_keys(array_filter(array_column($explain['plan'], 'access', 'segment'), function ($a) { return $a !== 'skip'; }));
+            return array_keys(array_filter(array_column($explain['plan'], 'access', 'segment'), function ($a) {
+                return $a !== 'skip';
+            }));
         };
         foreach ([true, false] as $warm) {
             if (!$warm) {
@@ -1018,7 +1090,9 @@ class SpecIndexTest extends RegressionTestCase
                 $this->assertSame([], $db->find('mt', ['c' => 'v' . (4 * $shard)]), 'replaced by a newer line');
                 $this->assertSame([4 * $shard + 1], $this->keys($db->find('mt', ['c' => 'v' . (4 * $shard + 1)])));
                 // Read: the shard whose newer lines hold it, and at most the shards whose filter may hold it
-                $may = array_keys(array_filter($filters, function ($filter) use ($shard) { return $this->filterMayHold($filter, 'w' . $shard); }));
+                $may = array_keys(array_filter($filters, function ($filter) use ($shard) {
+                    return $this->filterMayHold($filter, 'w' . $shard);
+                }));
                 $explain = $db->query('mt')->where(['c' => 'w' . $shard])->explain();
                 $this->assertSame(['total' => 70, 'scanned' => 0], array_intersect_key($explain['segments'], ['total' => 0, 'scanned' => 0]), "w$shard");
                 $this->assertSame($explain['segments']['total'] - $explain['segments']['skipped'], $explain['segments']['indexed'], "w$shard");
@@ -1043,7 +1117,9 @@ class SpecIndexTest extends RegressionTestCase
     {
         $db = $this->db(['shardSize' => 4]);
         $values = [1, '1', 1.0, true, null, 0, -0.0, '', false, 'a', [1], 1, 'a', '1'];
-        $db->insert('gk', array_map(function ($v) { return ['v' => $v, 'u' => 'x']; }, $values));
+        $db->insert('gk', array_map(function ($v) {
+            return ['v' => $v, 'u' => 'x'];
+        }, $values));
         $db->insert('gk', ['u' => 'no v']); // key 14: no field
         $this->assertNull($db->getKeysFromFieldIndex('gk', 'v', 1), 'no index yet');
         $db->createFieldIndex('gk', 'v');
@@ -1109,12 +1185,15 @@ class SpecIndexTest extends RegressionTestCase
      */
     public function testCreateFieldIndexCountsEntriesAndKeepsValuesByType(): void
     {
+        $this->withoutCacheCheck('puts a field index with wrong buckets under a header that fits, to see it replaced');
         $data = [1, 1.0, '1', true, null, 1, 'x', [1], 'MISSING', -0.0, 0.0, false, 'x', ['a' => 1]];
         // indexable: 1, 1.0, '1', true, null, 1, 'x', -0.0, 0.0, false, 'x' = 11 entries
         foreach ([['shardingEnabled' => false], ['shardSize' => 3]] as $config) {
             $this->cleanTestDirectory();
             $db = $this->db($config);
-            $db->insert('cf', array_map(function ($v) { return $v === 'MISSING' ? ['other' => 1] : ['v' => $v]; }, $data));
+            $db->insert('cf', array_map(function ($v) {
+                return $v === 'MISSING' ? ['other' => 1] : ['v' => $v];
+            }, $data));
             $expected = ['success' => true, 'indexed' => 11, 'error' => null];
             if (isset($config['shardSize'])) {
                 $expected['shards'] = 5; // 14 records in shards of 3
@@ -1144,8 +1223,13 @@ class SpecIndexTest extends RegressionTestCase
             $this->assertSame($buckets, $rebuilt, 'the buckets of the data, the damage is gone');
             $this->assertSame([6, 12], $this->keys($db->find('cf', ['v' => 'x'])));
             $this->assertSame([0, 5], $this->keys($db->find('cf', ['v' => 1])));
-            $this->assertSame([[1], [2], [3], [4], [9, 10], [11]], array_map(function ($v) use ($db) { return $db->getKeysFromFieldIndex('cf', 'v', $v); }, [1.0, '1', true, null, 0.0, false]),
-                'by type: 1.0, "1", true, null, 0.0 (and -0.0), false');
+            $this->assertSame(
+                [[1], [2], [3], [4], [9, 10], [11]],
+                array_map(function ($v) use ($db) {
+                    return $db->getKeysFromFieldIndex('cf', 'v', $v);
+                }, [1.0, '1', true, null, 0.0, false]),
+                'by type: 1.0, "1", true, null, 0.0 (and -0.0), false'
+            );
             $this->assertSame([14], $this->keys($db->find('cf', ['v' => 'y'])));
             $this->assertSame($expected, $db->rebuildFieldIndex('cf', 'v'), 'rebuildFieldIndex(): same result as createFieldIndex()');
         }
@@ -1258,7 +1342,9 @@ class SpecIndexTest extends RegressionTestCase
     public function testDropFieldIndexRemovesEveryFileAndKeepsQueriesExact(): void
     {
         $db = $this->db(['shardSize' => 5]);
-        $db->insert('dr', array_map(function ($n) { return ['a' => $n % 3, 'b' => 'b' . ($n % 2), 'e-mail' => "m$n"]; }, range(0, 11)));
+        $db->insert('dr', array_map(function ($n) {
+            return ['a' => $n % 3, 'b' => 'b' . ($n % 2), 'e-mail' => "m$n"];
+        }, range(0, 11)));
         $db->createFieldIndex('dr', 'a');
         $db->createFieldIndex('dr', 'b');
         $db->createFieldIndex('dr', 'e-mail');
@@ -1316,7 +1402,7 @@ class SpecIndexTest extends RegressionTestCase
     /**
      * CHANGES.md: "A new checkpoint is written once at least 64 KiB of data ... is new, by a process
      * that uses the index: a reader that loaded it". 65535 new bytes: no checkpoint; 65536: the reader
-     * writes one, without moving the lock generation (CLAUDE.md: derived write); explain(),
+     * writes one, without moving the lock generation (docs/DURABILITY.md §3: a derived write); explain(),
      * checkIntegrity() and a join (snapshot) never write one.
      */
     public function testReaderCheckpointsStartAt64KiBOfNewData(): void
@@ -1370,7 +1456,9 @@ class SpecIndexTest extends RegressionTestCase
     {
         $config = ['shardingEnabled' => false];
         $db = $this->db($config);
-        $db->insert('big', array_map(function ($n) { return ['c' => str_repeat('v', 200) . $n]; }, range(0, 1499)));
+        $db->insert('big', array_map(function ($n) {
+            return ['c' => str_repeat('v', 200) . $n];
+        }, range(0, 1499)));
         $db->createFieldIndex('big', 'c');
         $fx = $this->fxPath('big', 'c');
         $covered = $this->secondary($fx)[0]['s'];
@@ -1400,15 +1488,19 @@ class SpecIndexTest extends RegressionTestCase
      */
     public function testAWriterThatHasTheIndexLoadedCheckpointsItAndItsGlobalEntry(): void
     {
-        $config = ['shardSize' => 100];
+        $config = ['shardSize' => 100, 'cacheMemoryLimit' => 0]; // room for its caches whatever the runner holds
         $db = $this->db($config);
-        $db->insert('wl', array_map(function ($n) { return ['c' => 'c' . ($n % 5)]; }, range(0, 149)));
+        $db->insert('wl', array_map(function ($n) {
+            return ['c' => 'c' . ($n % 5)];
+        }, range(0, 149)));
         $db->createFieldIndex('wl', 'c');
         \noneDB::clearStaticCache();
         $db = $this->db($config);
         $this->assertSame(range(3, 148, 5), $this->keys($db->find('wl', ['c' => 'c3'])), 'loads both shard indexes');
         $fx0 = file_get_contents($this->fxPath('wl', 'c', 0));
-        $db->insert('wl', array_map(function ($n) { return ['c' => 'new' . $n, 'p' => str_repeat('x', 2000)]; }, range(0, 39))); // keys 150..189, shard 1
+        $db->insert('wl', array_map(function ($n) {
+            return ['c' => 'new' . $n, 'p' => str_repeat('x', 2000)];
+        }, range(0, 39))); // keys 150..189, shard 1
         $size1 = $this->size($this->dataPath('wl', 1));
         [$header1, $buckets1] = $this->secondary($this->fxPath('wl', 'c', 1));
         $this->assertSame($size1, $header1['s'], 'the shard index covers the session');
@@ -1419,7 +1511,9 @@ class SpecIndexTest extends RegressionTestCase
         // made again with 2048 bits (the smallest power of two of at least 1440)
         $this->assertSame(2048, $global['bits']);
         $this->assertSame([0 => $this->shardFilter(['c0', 'c1', 'c2', 'c3', 'c4'], 2048),
-            1 => $this->shardFilter(array_merge(['c0', 'c1', 'c2', 'c3', 'c4'], array_map(function ($n) { return 'new' . $n; }, range(0, 39))), 2048)], $filters);
+            1 => $this->shardFilter(array_merge(['c0', 'c1', 'c2', 'c3', 'c4'], array_map(function ($n) {
+                return 'new' . $n;
+            }, range(0, 39))), 2048)], $filters);
         $this->assertSame($fx0, file_get_contents($this->fxPath('wl', 'c', 0)), 'shard 0 got nothing new');
         \noneDB::clearStaticCache();
         $db = $this->db($config);
@@ -1441,12 +1535,16 @@ class SpecIndexTest extends RegressionTestCase
         $db->createFieldIndex('ff', 'c');
         $db->createFieldIndex('ff', 'n');
         \noneDB::clearStaticCache();
-        $more = array_map(function ($i) { return ['c' => 'c' . ($i % 3), 'n' => $i, 'p' => str_repeat('x', 1000)]; }, range(0, 69));
+        $more = array_map(function ($i) {
+            return ['c' => 'c' . ($i % 3), 'n' => $i, 'p' => str_repeat('x', 1000)];
+        }, range(0, 69));
         $this->db($config)->insert('ff', $more); // a pure writer: 70 KB the index doesn't cover
         $rows = array_merge($rows, $more);
         $fx = $this->fxPath('ff', 'c');
         $before = file_get_contents($fx);
-        $this->setStatic('renameFn', function ($from, $to) { return substr($to, -3) !== '.fx' && rename($from, $to); });
+        $this->setStatic('renameFn', function ($from, $to) {
+            return substr($to, -3) !== '.fx' && rename($from, $to);
+        });
 
         \noneDB::clearStaticCache();
         $db = $this->db($config);
@@ -1459,7 +1557,9 @@ class SpecIndexTest extends RegressionTestCase
         $db = $this->db($config);
         $this->assertSame(self::select($rows, self::eq('n', 5)), $this->keys($db->find('ff', ['n' => 5])), 'equality: scan');
         $this->assertSame([1, 7], $this->keys($db->find('ff', ['n' => 5])));
-        $range = self::select($rows, function ($r) { return self::holds($r, 'n', '$gte', 10) && self::holds($r, 'n', '$lt', 20); });
+        $range = self::select($rows, function ($r) {
+            return self::holds($r, 'n', '$gte', 10) && self::holds($r, 'n', '$lt', 20);
+        });
         $this->assertSame($range, $this->keys($db->query('ff')->where(['n' => ['$gte' => 10, '$lt' => 20]])->get()), 'range: scan');
         $this->assertSame($range, $this->keys($db->between('ff', 'n', 10, 19)));
         $this->assertSame([1, 7], $this->keys($db->query('ff')->whereIn('n', [5])->get()));
@@ -1470,8 +1570,10 @@ class SpecIndexTest extends RegressionTestCase
         // write succeeds anyway (checkpoints are best effort)
         $this->assertSame(self::select($rows, self::eq('c', 'c2')), $this->keys($db->find('ff', ['c' => 'c2'])), 'loads the index of c');
         $before = file_get_contents($fx);
-        $batch = array_map(function ($i) { return ['c' => 'late', 'n' => 1000 + $i, 'p' => str_repeat('y', 1000)]; }, range(0, 69));
-        $this->assertSame(['n' => 70], $db->insert('ff', $batch));
+        $batch = array_map(function ($i) {
+            return ['c' => 'late', 'n' => 1000 + $i, 'p' => str_repeat('y', 1000)];
+        }, range(0, 69));
+        $this->assertSame(['n' => 70, 'keys' => range(count($rows), count($rows) + 69)], $db->insert('ff', $batch));
         $rows = array_merge($rows, $batch);
         clearstatcache();
         $this->assertSame($before, file_get_contents($fx));
@@ -1505,8 +1607,12 @@ class SpecIndexTest extends RegressionTestCase
         $this->assertIsResource($proc);
         try {
             $this->assertSame("held\n", fgets($pipes[1]));
-            foreach (['equality' => function (\noneDB $db) { return $db->find('lc', ['c' => 'b']); },
-                      'range' => function (\noneDB $db) { return $db->query('lc')->where(['c' => ['$gte' => 'b']])->get(); }] as $what => $read) {
+            foreach (['equality' => function (\noneDB $db) {
+                return $db->find('lc', ['c' => 'b']);
+            },
+                      'range' => function (\noneDB $db) {
+                          return $db->query('lc')->where(['c' => ['$gte' => 'b']])->get();
+                      }] as $what => $read) {
                 try {
                     $read($this->db($config));
                     $this->fail("$what: no exception");
@@ -1545,13 +1651,29 @@ class SpecIndexTest extends RegressionTestCase
         $at = strpos($pristine, "\n") + 1; // the body's first byte
         $wrong = ['sa' => [1, 2, 3]];
         $damages = [
-            'body cut' => function () use ($fx, $pristine, $at) { file_put_contents($fx, substr($pristine, 0, $at + intdiv(strlen($pristine) - $at, 2))); },
-            'page crc differs' => function () use ($fx, $pristine, $at) { $c = $pristine; $c[$at + 2] = chr(ord($c[$at + 2]) ^ 1); file_put_contents($fx, $c); },
-            'checksum differs' => function () use ($fx, $header, $wrong) { $this->writeSecondary($fx, ['h' => $header['h'] === '00000000' ? '11111111' : '00000000'] + $header, $wrong); },
-            'another kind' => function () use ($fx, $header, $wrong) { $this->writeSecondary($fx, ['kind' => 'rx'] + $header, $wrong); },
-            'no covered bytes' => function () use ($fx, $header, $wrong) { $this->writeSecondary($fx, array_diff_key($header, ['s' => 0]), $wrong); },
-            'unknown version (a JSON body)' => function () use ($fx, $header, $wrong) { file_put_contents($fx, json_encode(['v' => 1] + array_diff_key($header, ['pg' => 0, 'w' => 0])) . "\n" . json_encode($wrong) . "\n"); },
-            'header not JSON' => function () use ($fx, $pristine, $at) { file_put_contents($fx, "garbage\n" . substr($pristine, $at)); },
+            'body cut' => function () use ($fx, $pristine, $at) {
+                file_put_contents($fx, substr($pristine, 0, $at + intdiv(strlen($pristine) - $at, 2)));
+            },
+            'page crc differs' => function () use ($fx, $pristine, $at) {
+                $c = $pristine;
+                $c[$at + 2] = chr(ord($c[$at + 2]) ^ 1);
+                file_put_contents($fx, $c);
+            },
+            'checksum differs' => function () use ($fx, $header, $wrong) {
+                $this->writeSecondary($fx, ['h' => $header['h'] === '00000000' ? '11111111' : '00000000'] + $header, $wrong);
+            },
+            'another kind' => function () use ($fx, $header, $wrong) {
+                $this->writeSecondary($fx, ['kind' => 'rx'] + $header, $wrong);
+            },
+            'no covered bytes' => function () use ($fx, $header, $wrong) {
+                $this->writeSecondary($fx, array_diff_key($header, ['s' => 0]), $wrong);
+            },
+            'unknown version (a JSON body)' => function () use ($fx, $header, $wrong) {
+                file_put_contents($fx, json_encode(['v' => 1] + array_diff_key($header, ['pg' => 0, 'w' => 0])) . "\n" . json_encode($wrong) . "\n");
+            },
+            'header not JSON' => function () use ($fx, $pristine, $at) {
+                file_put_contents($fx, "garbage\n" . substr($pristine, $at));
+            },
         ];
         foreach ($damages as $damage => $write) {
             $write();
@@ -1631,7 +1753,9 @@ class SpecIndexTest extends RegressionTestCase
     public function testKeyFiltersInFirstExistsAndCount(): void
     {
         $db = $this->db(['shardSize' => 4]);
-        $db->insert('kf', array_map(function ($n) { return ['c' => 'c' . ($n % 2)]; }, range(0, 9)));
+        $db->insert('kf', array_map(function ($n) {
+            return ['c' => 'c' . ($n % 2)];
+        }, range(0, 9)));
         $db->createFieldIndex('kf', 'c');
         $this->assertTrue($db->exists('kf', ['key' => 3]));
         $this->assertTrue($db->exists('kf', ['key' => '3']));
@@ -1686,7 +1810,9 @@ class SpecIndexTest extends RegressionTestCase
         $db->createFieldIndex('il', 'c');
         $list = $this->dbPath('il', 'indexes');
         $before = file_get_contents($list);
-        $this->setStatic('renameFn', function ($from, $to) { return basename($to) !== 'indexes.json' && rename($from, $to); });
+        $this->setStatic('renameFn', function ($from, $to) {
+            return basename($to) !== 'indexes.json' && rename($from, $to);
+        });
         try {
             $db->createFieldIndex('il', 'd');
             $this->fail('no exception');
@@ -1710,7 +1836,7 @@ class SpecIndexTest extends RegressionTestCase
         $this->assertSame(['c', 'd'], $db->getFieldIndexes('il')['fields']);
     }
 
-    /** The documented bucket id of a value (CLAUDE.md "typed buckets"): n, t, f, i<int>, d<hex of the double>, s<string>; null for arrays */
+    /** The documented bucket id of a value (docs/STORAGE_FORMAT.md §6.5.1 "typed buckets"): n, t, f, i<int>, d<hex of the double>, s<string>; null for arrays */
     private static function typedId($v): ?string
     {
         if ($v === null) {
@@ -1783,7 +1909,9 @@ class SpecIndexTest extends RegressionTestCase
     {
         $config = ['shardSize' => 10];
         $db = $this->db($config);
-        $db->insert('ce', array_map(function ($n) { return ['g' => 'g' . intdiv($n, 10), 'n' => $n]; }, range(0, 39)));
+        $db->insert('ce', array_map(function ($n) {
+            return ['g' => 'g' . intdiv($n, 10), 'n' => $n];
+        }, range(0, 39)));
         $db->createFieldIndex('ce', 'g');
         $this->assertTrue($this->assertGlobalEntriesFit('ce', 'g', 'created'), 'just written: under the current epoch');
         $this->assertSame(10, $db->delete('ce', ['g' => 'g1'])['n']);
@@ -1817,9 +1945,15 @@ class SpecIndexTest extends RegressionTestCase
     public function testACheckpointPutOffByAReadOnlyLoadIsWrittenByTheNextRead(): void
     {
         $loads = [
-            'explain' => function (\noneDB $db) { $db->query('po')->where(['c' => 'c1'])->explain(); },
-            'checkIntegrity' => function (\noneDB $db) { $db->checkIntegrity('po'); },
-            'join' => function (\noneDB $db) { $db->query('pj')->join('po', 'c', 'c')->get(); },
+            'explain' => function (\noneDB $db) {
+                $db->query('po')->where(['c' => 'c1'])->explain();
+            },
+            'checkIntegrity' => function (\noneDB $db) {
+                $db->checkIntegrity('po');
+            },
+            'join' => function (\noneDB $db) {
+                $db->query('pj')->join('po', 'c', 'c')->get();
+            },
         ];
         foreach ($loads as $label => $load) {
             $this->cleanTestDirectory();
@@ -1833,7 +1967,9 @@ class SpecIndexTest extends RegressionTestCase
             \noneDB::clearStaticCache();
             $writer = $this->db($config);
             for ($i = 0; $i < 4; $i++) {
-                $writer->insert('po', array_map(function ($n) { return ['c' => 'c' . ($n % 3), 'pad' => str_repeat('x', 40)]; }, range(0, 499)));
+                $writer->insert('po', array_map(function ($n) {
+                    return ['c' => 'c' . ($n % 3), 'pad' => str_repeat('x', 40)];
+                }, range(0, 499)));
             }
             $size = $this->size($this->dataPath('po'));
             $this->assertGreaterThan($before + 65536, $size, 'precondition: a long tail');
@@ -1870,7 +2006,9 @@ class SpecIndexTest extends RegressionTestCase
         });
         try {
             $count = function (string $kind) use (&$writes) {
-                return count(array_filter($writes, function ($f) use ($kind) { return substr($f, -strlen($kind) - 1) === '.' . $kind; }));
+                return count(array_filter($writes, function ($f) use ($kind) {
+                    return substr($f, -strlen($kind) - 1) === '.' . $kind;
+                }));
             };
             $this->assertTrue($db->createFieldIndex('gw', 'c')['success']);
             $this->assertSame([20, 1], [$count('fx'), $count('gfx')], 'one file per shard, one global file');
@@ -1902,8 +2040,9 @@ class SpecIndexTest extends RegressionTestCase
      */
     public function testCheckpointsOfManyShardsWriteTheGlobalFileOnce(): void
     {
-        // no automatic compaction: it would replace the data files (and invalidate the indexes) instead
-        $config = ['shardSize' => 10, 'autoCompactThreshold' => 5];
+        // no automatic compaction: it would replace the data files (and invalidate the indexes) instead; no cache
+        // limit: what the runner holds must not make the engine drop an index between two shards
+        $config = ['shardSize' => 10, 'autoCompactThreshold' => 5, 'cacheMemoryLimit' => 0];
         $db = $this->db($config);
         $rows = [];
         for ($n = 0; $n < 120; $n++) { // 12 shards
@@ -1922,7 +2061,9 @@ class SpecIndexTest extends RegressionTestCase
             return rename($from, $to);
         });
         $count = function (string $kind) use (&$writes) {
-            return count(array_filter($writes, function ($f) use ($kind) { return substr($f, -strlen($kind) - 1) === '.' . $kind; }));
+            return count(array_filter($writes, function ($f) use ($kind) {
+                return substr($f, -strlen($kind) - 1) === '.' . $kind;
+            }));
         };
         try {
             // A reader in a new process state loads every shard's index and replays its long tail

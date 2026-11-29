@@ -17,12 +17,21 @@ class SourceWriteGuardTest extends TestCase
         'writeDerivedFile', 'appendToFile', 'undoAppend', 'renameWithRetry', 'quarantineBytes', 'truncateBack',
         'removeStaleTemp',
         // Steps of the helpers above, never called before noteWrite(): writeAll (by appendToFile and
-        // writeFileAtomic) and makeDirectory (by fsMkdir, writeFileAtomic, appendToFile; and for the store-level
-        // directories dbDir and .nonedb-maintenance/, which belong to no database)
+        // writeFileAtomic; and by createMarker, for a file of no database) and makeDirectory (by fsMkdir,
+        // writeFileAtomic, appendToFile; and for the store-level directories dbDir and .nonedb-maintenance/, which
+        // belong to no database)
         'writeAll', 'makeDirectory',
         // The permissions of a file or directory one of the helpers above (or the store's) has just created
         'setPermissions',
         'saveLockState', 'lockFile',                     // the lock file (its state record is the generation)
+        // A turnstile (writerPriority, STORAGE_FORMAT.md §4.2.2) belongs to no database: an empty file in
+        // .nonedb-maintenance/turnstile/, opened with c+ for flock only, never written
+        'openTurnstile',
+        'writeLockArea',                                 // ... and its transaction area (journal lines, §4.2.1), under the exclusive lock
+        // The marker of a transaction over several databases (§7.4) belongs to no database: its record is written into
+        // a temp file and renamed to its name, never replaced, in .nonedb-maintenance/txn/ while STORE.LOCK is held
+        // shared and every database of it is locked
+        'createMarker',
         // mkdir {locator}.ndb4: creating the directory is the creation race lock and comes before the database's
         // LOCK, which lives inside it, can be taken (STORAGE_FORMAT.md §8.1 step 1); STORE.LOCK is held shared
         'withMissingDatabase',
@@ -39,6 +48,8 @@ class SourceWriteGuardTest extends TestCase
         // A backup directory belongs to no database and lies outside dbDir (STORAGE_FORMAT.md §10.2): its
         // directories and files are created there, and removed again when the backup fails
         'makeBackupDirectory', 'writeBackupFile', 'removeBackupFiles',
+        // The runs of a sort larger than memory (SortRuns) are temporary streams of PHP (php://temp), files of no database
+        'writeRun', 'writeBytes',
     ];
 
     private const RAW = ['unlink', 'rename', 'touch', 'ftruncate', 'file_put_contents', 'fwrite', 'fputs', 'copy',
@@ -49,11 +60,23 @@ class SourceWriteGuardTest extends TestCase
      */
     public static function rawWriteCalls(string $file): array
     {
-        $tokens = token_get_all((string)file_get_contents($file));
+        // One bracketed namespace block at a time (a function never spans two): the tokens of the whole 1 MB build at
+        // once take about 100 MiB on PHP 8.1
+        $calls = [];
+        $before = 0; // lines before the block
+        foreach (preg_split('/^(?=namespace\b)/m', (string)file_get_contents($file)) as $block => $code) {
+            self::rawWriteCallsIn(token_get_all($block === 0 ? $code : "<?php\n" . $code), $before - ($block === 0 ? 0 : 1), $calls);
+            $before += substr_count($code, "\n");
+        }
+        return $calls;
+    }
+
+    /** rawWriteCalls() of one block's tokens, their lines moved by $lines */
+    private static function rawWriteCallsIn(array $tokens, int $lines, array &$calls): void
+    {
         $function = null;
         $functionDepth = null;
         $depth = 0;
-        $calls = [];
         $skip = function (int $i, int $step) use ($tokens) {
             while (isset($tokens[$i]) && is_array($tokens[$i]) && in_array($tokens[$i][0], [T_WHITESPACE, T_COMMENT, T_DOC_COMMENT], true)) {
                 $i += $step;
@@ -122,9 +145,8 @@ class SourceWriteGuardTest extends TestCase
                 }
                 $label .= '(' . ($mode ?? '?') . ')';
             }
-            $calls[$function ?? '(file)'][] = $label . '@' . $token[2];
+            $calls[$function ?? '(file)'][] = $label . '@' . ($token[2] + $lines);
         }
-        return $calls;
     }
 
     /** @test */

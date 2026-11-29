@@ -25,8 +25,9 @@ $db->createFieldIndex("users", "plan");
 - **Protected.** The directory is `0700`, its files `0600`. It must lie outside `dbDir` and must not exist or be
   empty.
 - **Complete for a restore.** It holds `FORMAT`, `CURRENT`, the active generation (data, buffer, shard list,
-  indexes), the recovery log and `store.json`, the store record. Indexes come along, so a restored database
-  answers at full speed at once.
+  indexes, the rules of the database), the recovery log and `store.json`, the store record. Indexes come along, so
+  a restored database answers at full speed at once; the rules come along, so it refuses what the original
+  refused. The time of the next expiry (`ttl.next`) is not copied: the first write after a restore looks again.
 
 ```php
 $dir = __DIR__ . '/backups/users-' . date('Ymd-His');
@@ -42,7 +43,7 @@ users-20261029-142233/
   manifest.json        written last: identity, counters, every file's size and SHA-256
   store.json           the STORE record: keep it for repairStore()
   FORMAT, CURRENT
-  generations/1/...    metadata, segments, indexes, buffer
+  generations/1/...    metadata, segments, indexes, buffer, rules
   recovery/...         the database's recovery log and quarantine files (for inspection)
 ```
 
@@ -53,8 +54,7 @@ writes are rare, or give the writers a `lockTimeout` that covers them.
 ## 2. Backing up several databases
 
 Each `backup()` is one database at one moment. Databases backed up one after the other belong to different
-moments; that is usually what is wanted. When two databases must agree (orders and their items), back them up
-while their writers are stopped.
+moments. When two databases must agree (orders and their items), back them up while their writers are stopped.
 
 ```php
 $db->insert("orders", ["user" => 0, "total" => 49.9]);
@@ -71,8 +71,8 @@ change: protect it as you protect `dbDir`.
 ## 3. Checking a backup
 
 `restore()` checks a backup completely before it changes anything (its manifest, every SHA-256, the identity
-records). A restore into a scratch store is the full test of a backup: it is also what a restore drill should
-do from time to time.
+records). A restore into a scratch store is the full test of a backup; run one from time to time as a restore
+drill.
 
 ```php
 $scratch = new noneDB(['secretKey' => getenv('NONEDB_SECRET'), 'dbDir' => __DIR__ . '/restore-check/']);
@@ -154,6 +154,7 @@ Keys registered after that backup and without a database of their own are outsid
 | `InvalidArgumentException` (restore) | An option other than `force`, or a `force` that is not `true` or `false` | nothing |
 | `RuntimeException` (backup) | The database doesn't exist; a copy failed or didn't read back (the backup is removed) | nothing |
 | `MAINTENANCE_IN_PROGRESS`, `KEY_NOT_REGISTERED`, `LOCK_FAILED` | As for any operation | nothing |
-| `RESTORE_REFUSED` | An incomplete or damaged backup; another database's without `force`; another shard size; a restored generation that doesn't verify | nothing (a generation that didn't verify is removed) |
+| `LogicException` | `backup()` or `restore()` inside `transaction()`, or inside a write to the database that has not committed | nothing |
+| `RESTORE_REFUSED` | An incomplete or damaged backup (a damaged rules file too, or one of a newer version); another database's without `force`; another shard size; a restored generation that doesn't verify | nothing (a generation that didn't verify is removed) |
 | `DURABILITY_FAILED` | A sync failed before the commit point (restored data files are synced in performance mode too) | nothing: rolled back |
 | `OUTCOME_UNKNOWN` | A failure after the commit point | read the state again: the next access recovers |

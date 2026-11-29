@@ -150,7 +150,9 @@ class BackupConcurrencyTest extends RegressionTestCase
     public function maintenanceIsBusyWhileABackupRuns(): void
     {
         $db = $this->db();
-        $db->insert('u', array_map(function ($n) { return ['v' => $n]; }, range(0, 4)));
+        $db->insert('u', array_map(function ($n) {
+            return ['v' => $n];
+        }, range(0, 4)));
         $store = file_get_contents($this->testDbDir . 'STORE');
         $dir = $this->outsidePath('backup');
         $paused = $this->outsidePath('paused');
@@ -179,7 +181,9 @@ class BackupConcurrencyTest extends RegressionTestCase
         $rotate = \noneDB::migrateKey($this->testDbDir, self::SECRET, 'a-rotated-secret-key-22');
         $this->assertTrue($rotate['success'], (string)$rotate['error']);
         $third = $this->outsidePath('backup');
-        $this->assertSame(\noneDB::KEY_NOT_REGISTERED, $this->code(function () use ($third) { $this->db()->backup('u', $third); }));
+        $this->assertSame(\noneDB::KEY_NOT_REGISTERED, $this->code(function () use ($third) {
+            $this->db()->backup('u', $third);
+        }));
         $this->assertFileDoesNotExist($third);
         $rotated = new \noneDB(['secretKey' => 'a-rotated-secret-key-22', 'dbDir' => $this->testDbDir]);
         $this->assertSame(5, $rotated->backup('u', $third)['records']);
@@ -189,7 +193,9 @@ class BackupConcurrencyTest extends RegressionTestCase
     public function aWriterWaitsForABackup(): void
     {
         $db = $this->db();
-        $db->insert('u', array_map(function ($n) { return ['v' => $n]; }, range(0, 4)));
+        $db->insert('u', array_map(function ($n) {
+            return ['v' => $n];
+        }, range(0, 4)));
         $db->insert('other', ['v' => 'o']);
         $dir = $this->outsidePath('backup');
         $paused = $this->outsidePath('paused');
@@ -198,7 +204,9 @@ class BackupConcurrencyTest extends RegressionTestCase
 
         \noneDB::clearStaticCache();
         $writer = $this->db(['lockTimeout' => 0.3]);
-        $this->assertSame(\noneDB::LOCK_FAILED, $this->code(function () use ($writer) { $writer->insert('u', ['v' => 'late']); }));
+        $this->assertSame(\noneDB::LOCK_FAILED, $this->code(function () use ($writer) {
+            $writer->insert('u', ['v' => 'late']);
+        }));
         $this->assertSame(5, $writer->count('u'), 'a reader shares the lock');
         $writer->insert('other', ['v' => 'p']);
         $this->assertSame(2, $writer->count('other'), 'another database is not affected');
@@ -213,7 +221,9 @@ class BackupConcurrencyTest extends RegressionTestCase
     public function aKilledBackupReleasesItsLocksAndIsRefused(): void
     {
         $db = $this->db();
-        $db->insert('u', array_map(function ($n) { return ['v' => $n]; }, range(0, 4)));
+        $db->insert('u', array_map(function ($n) {
+            return ['v' => $n];
+        }, range(0, 4)));
         $dir = $this->outsidePath('backup');
         $paused = $this->outsidePath('paused');
         $release = $this->outsidePath('release');
@@ -225,7 +235,9 @@ class BackupConcurrencyTest extends RegressionTestCase
         $register = \noneDB::registerKey($this->testDbDir, self::SECRET, 'another-registered-key-1');
         $this->assertTrue($register['success'], (string)$register['error']);
         $this->assertFileDoesNotExist("$dir/manifest.json");
-        $this->assertSame(\noneDB::RESTORE_REFUSED, $this->code(function () use ($dir) { $this->db()->restore($dir, 'u'); }));
+        $this->assertSame(\noneDB::RESTORE_REFUSED, $this->code(function () use ($dir) {
+            $this->db()->restore($dir, 'u');
+        }));
         $this->assertSame(5, $this->db()->count('u'));
     }
 }

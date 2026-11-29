@@ -128,11 +128,27 @@ class KeyIndexFormatTest extends RegressionTestCase
     public function aDamagedCheckpointIsNeverTrusted(): void
     {
         $cases = [
-            'block crc' => function (string $kix) { $raw = file_get_contents($kix); $raw[512 + 4096 + 100] = chr(ord($raw[512 + 4096 + 100]) ^ 0x01); file_put_contents($kix, $raw); },
-            'body length' => function (string $kix) { $raw = file_get_contents($kix); file_put_contents($kix, substr($raw, 0, -12)); },
-            'unknown v' => function (string $kix) { $raw = file_get_contents($kix); file_put_contents($kix, str_replace('"v":1', '"v":9', $raw)); },
-            'unknown kind' => function (string $kix) { $raw = file_get_contents($kix); file_put_contents($kix, str_replace('"kind":"kix"', '"kind":"kiy"', $raw)); },
-            'unknown layout' => function (string $kix) { $raw = file_get_contents($kix); file_put_contents($kix, str_replace('"layout":"dense"', '"layout":"other"', $raw)); },
+            'block crc' => function (string $kix) {
+                $raw = file_get_contents($kix);
+                $raw[512 + 4096 + 100] = chr(ord($raw[512 + 4096 + 100]) ^ 0x01);
+                file_put_contents($kix, $raw);
+            },
+            'body length' => function (string $kix) {
+                $raw = file_get_contents($kix);
+                file_put_contents($kix, substr($raw, 0, -12));
+            },
+            'unknown v' => function (string $kix) {
+                $raw = file_get_contents($kix);
+                file_put_contents($kix, str_replace('"v":1', '"v":9', $raw));
+            },
+            'unknown kind' => function (string $kix) {
+                $raw = file_get_contents($kix);
+                file_put_contents($kix, str_replace('"kind":"kix"', '"kind":"kiy"', $raw));
+            },
+            'unknown layout' => function (string $kix) {
+                $raw = file_get_contents($kix);
+                file_put_contents($kix, str_replace('"layout":"dense"', '"layout":"other"', $raw));
+            },
         ];
         foreach ($cases as $case => $damage) {
             $this->cleanTestDirectory();
@@ -204,6 +220,7 @@ class KeyIndexFormatTest extends RegressionTestCase
     /** @test §6.4: a checkpoint written by these rules for data the engine didn't write is read as it is */
     public function aCheckpointWrittenFromTheSpecificationIsRead(): void
     {
+        $this->withoutCacheCheck('writes a checkpoint of its own with other keys than the data has, to see that the engine reads the file');
         $db = $this->db(['shardingEnabled' => false]);
         $db->insert('kw', $this->rows(0, 50));
         \noneDB::clearStaticCache();
@@ -244,8 +261,12 @@ class KeyIndexFormatTest extends RegressionTestCase
         // One segment, in a process past its first operation: a body of at most 64 KiB (1000 keys, 12 KB) is
         // decoded by the operation that loads it, a larger one (6000 keys, 72 KB) at its second (with room)
         $db = $this->db(['shardingEnabled' => false]);
-        $db->insert('one', array_map(function ($i) { return ['n' => $i]; }, range(0, 999)));
-        $db->insert('big', array_map(function ($i) { return ['n' => $i]; }, range(0, 5999)));
+        $db->insert('one', array_map(function ($i) {
+            return ['n' => $i];
+        }, range(0, 999)));
+        $db->insert('big', array_map(function ($i) {
+            return ['n' => $i];
+        }, range(0, 5999)));
         foreach (['one' => true, 'big' => false] as $name => $small) {
             $suffix = $this->locatorOf($name) . '.ndb4/' . substr($this->dbPath($name, 'kix'), strlen($this->dbPath($name, 'home')));
             $this->assertSame($small, filesize($this->dbPath($name, 'kix')) <= 65536 + 512, "precondition: $name");
@@ -291,7 +312,9 @@ class KeyIndexFormatTest extends RegressionTestCase
         $config = ['shardSize' => 1000];
         $db = $this->db($config + ['cacheMemoryLimit' => 0]);
         for ($start = 0; $start < 20000; $start += 2000) { // in batches: the suite's memory
-            $db->insert('kd', array_map(function ($i) { return ['n' => $i]; }, range($start, $start + 1999)));
+            $db->insert('kd', array_map(function ($i) {
+                return ['n' => $i];
+            }, range($start, $start + 1999)));
         }
         foreach ([true, false] as $room) {
             // The setting is process-wide: each instance sets it
@@ -326,7 +349,9 @@ class KeyIndexFormatTest extends RegressionTestCase
     {
         $config = ['shardingEnabled' => false, 'cacheMemoryLimit' => 0];
         // 6000 keys: a body above 64 KiB, decoded at the start of the database's next operation
-        $this->db($config)->insert('rk', array_map(function ($i) { return ['n' => $i]; }, range(0, 5999)));
+        $this->db($config)->insert('rk', array_map(function ($i) {
+            return ['n' => $i];
+        }, range(0, 5999)));
         foreach (['another operation' => 1, 'rebuildIndex()' => 0] as $label => $decodes) {
             \noneDB::clearStaticCache();
             $db = $this->db($config);

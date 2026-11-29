@@ -1,5 +1,7 @@
 <?php
+
 // Geometry operations: bounding boxes, distances, containment
+
 namespace noneDB\Internal\Index\Spatial;
 
 use function array_merge, atan2, cos, count, deg2rad, max, min, sin, sqrt;
@@ -7,31 +9,21 @@ use function array_merge, atan2, cos, count, deg2rad, max, min, sin, sqrt;
 /**
  * @internal
  */
-final class Geometry {
-    /** @var \noneDB\Internal\Core\Kernel */
-    private $k;
-    /** @var \noneDB\Internal\Cache\Runtime */
-    private $rt;
-
-
-    public function __construct(\noneDB\Internal\Core\Kernel $k){
-        $this->k = $k;
-        $this->rt = $k->rt;
-    }
-
+final class Geometry
+{
     /**
      * Bind what this service uses: the instance's values and the process-wide ones by reference, the
      * other services by handle (Kernel calls it once every service exists)
      */
-    public function bind(): void {
+    public function bind(): void
+    {
     }
 
     /**
      * Drop the handles to the kernel and the other services (the instance is gone)
      */
-    public function unbind(): void {
-        $this->k = null;
-        $this->rt = null;
+    public function unbind(): void
+    {
     }
 
     // ==========================================
@@ -44,7 +36,8 @@ final class Geometry {
      * @return array|null [minLon, minLat, maxLon, maxLat]; null for a geometry without any position
      *                    (an empty GeometryCollection): it has no location and is never indexed or matched
      */
-    public function calculateMBR(array $geometry): ?array {
+    public function calculateMBR(array $geometry): ?array
+    {
         $type = $geometry['type'] ?? '';
         $coords = $geometry['coordinates'] ?? [];
 
@@ -61,11 +54,7 @@ final class Geometry {
                 return $this->mbrFromPoints($coords[0]);
 
             case 'MultiLineString':
-                $allPoints = [];
-                foreach ($coords as $lineString) {
-                    $allPoints = array_merge($allPoints, $lineString);
-                }
-                return $this->mbrFromPoints($allPoints);
+                return $this->mbrFromPoints(array_merge([], ...$coords));
 
             case 'MultiPolygon':
                 $allPoints = [];
@@ -94,7 +83,8 @@ final class Geometry {
      * @param array $points Array of [lon, lat] positions
      * @return array [minLon, minLat, maxLon, maxLat]
      */
-    public function mbrFromPoints(array $points): ?array {
+    public function mbrFromPoints(array $points): ?array
+    {
         if (empty($points)) {
             return null;
         }
@@ -118,7 +108,8 @@ final class Geometry {
      * @param array $mbr2 [minLon, minLat, maxLon, maxLat]
      * @return array [minLon, minLat, maxLon, maxLat]
      */
-    private function mbrUnion(array $mbr1, array $mbr2): array {
+    private function mbrUnion(array $mbr1, array $mbr2): array
+    {
         return [
             min($mbr1[0], $mbr2[0]), // minLon
             min($mbr1[1], $mbr2[1]), // minLat
@@ -133,10 +124,15 @@ final class Geometry {
      * @param array $mbr2 [minLon, minLat, maxLon, maxLat]
      * @return bool
      */
-    public function mbrOverlaps(array $mbr1, array $mbr2): bool {
+    public function mbrOverlaps(array $mbr1, array $mbr2): bool
+    {
         // Check if one MBR is completely to the left, right, above, or below the other
-        if ($mbr1[2] < $mbr2[0] || $mbr2[2] < $mbr1[0]) return false; // No horizontal overlap
-        if ($mbr1[3] < $mbr2[1] || $mbr2[3] < $mbr1[1]) return false; // No vertical overlap
+        if ($mbr1[2] < $mbr2[0] || $mbr2[2] < $mbr1[0]) {
+            return false;
+        } // No horizontal overlap
+        if ($mbr1[3] < $mbr2[1] || $mbr2[3] < $mbr1[1]) {
+            return false;
+        } // No vertical overlap
         return true;
     }
 
@@ -149,7 +145,8 @@ final class Geometry {
      * @param float $lat2 Latitude of point 2
      * @return float Distance in meters
      */
-    public function haversineDistance(float $lon1, float $lat1, float $lon2, float $lat2): float {
+    public function haversineDistance(float $lon1, float $lat1, float $lon2, float $lat2): float
+    {
         $earthRadius = 6371000.0; // meters
 
         $latDelta = deg2rad($lat2 - $lat1);
@@ -170,13 +167,11 @@ final class Geometry {
      *
      * @param float $lon Point longitude
      * @param float $lat Point latitude
-     * @param array $polygon GeoJSON Polygon coordinates [[[lon,lat], ...], ...]
+     * @param array $coords GeoJSON Polygon coordinates [[[lon,lat], ...], ...]
      * @return bool
      */
-    public function pointInPolygon(float $lon, float $lat, array $polygon): bool {
-        // Handle GeoJSON Polygon object or raw coordinates
-        $coords = isset($polygon['coordinates']) ? $polygon['coordinates'] : $polygon;
-
+    public function pointInPolygon(float $lon, float $lat, array $coords): bool
+    {
         // Check outer ring
         if (!$this->pointInRing($lon, $lat, $coords[0])) {
             return false;
@@ -195,7 +190,8 @@ final class Geometry {
     /**
      * Check if point is inside a ring using Winding Number algorithm
      */
-    public function pointInRing(float $lon, float $lat, array $ring): bool {
+    public function pointInRing(float $lon, float $lat, array $ring): bool
+    {
         $windingNumber = 0;
         $n = count($ring);
 
@@ -206,19 +202,11 @@ final class Geometry {
             $y2 = $ring[$i + 1][1];
 
             if ($y1 <= $lat) {
-                if ($y2 > $lat) {
-                    // Upward crossing
-                    if ($this->isLeftOfLine($x1, $y1, $x2, $y2, $lon, $lat) > 0) {
-                        $windingNumber++;
-                    }
+                if ($y2 > $lat && ($x2 - $x1) * ($lat - $y1) - ($lon - $x1) * ($y2 - $y1) > 0) {
+                    $windingNumber++; // upward crossing, point left of the edge
                 }
-            } else {
-                if ($y2 <= $lat) {
-                    // Downward crossing
-                    if ($this->isLeftOfLine($x1, $y1, $x2, $y2, $lon, $lat) < 0) {
-                        $windingNumber--;
-                    }
-                }
+            } elseif ($y2 <= $lat && ($x2 - $x1) * ($lat - $y1) - ($lon - $x1) * ($y2 - $y1) < 0) {
+                $windingNumber--; // downward crossing, point right of it
             }
         }
 
@@ -226,25 +214,34 @@ final class Geometry {
     }
 
     /**
-     * Determine if point is left of a line (using cross product)
-     * Returns: >0 if left, <0 if right, =0 if on line
-     */
-    private function isLeftOfLine(float $x1, float $y1, float $x2, float $y2, float $px, float $py): float {
-        return (($x2 - $x1) * ($py - $y1)) - (($px - $x1) * ($y2 - $y1));
-    }
-
-    /**
      * Cross product direction calculation
      */
-    public function crossProductDirection(array $p1, array $p2, array $p3): float {
+    public function crossProductDirection(array $p1, array $p2, array $p3): float
+    {
         return ($p3[0] - $p1[0]) * ($p2[1] - $p1[1]) - ($p2[0] - $p1[0]) * ($p3[1] - $p1[1]);
     }
 
     /**
      * Check if point p is on segment p1-p2
      */
-    public function onSegment(array $p1, array $p2, array $p): bool {
+    public function onSegment(array $p1, array $p2, array $p): bool
+    {
         return min($p1[0], $p2[0]) <= $p[0] && $p[0] <= max($p1[0], $p2[0]) &&
                min($p1[1], $p2[1]) <= $p[1] && $p[1] <= max($p1[1], $p2[1]);
+    }
+
+    /**
+     * True when a point lies on a ring's boundary
+     */
+    public function pointOnRing(float $lon, float $lat, array $ring): bool
+    {
+        $n = count($ring);
+        for ($i = 0; $i < $n - 1; $i++) {
+            if ($this->crossProductDirection($ring[$i], $ring[$i + 1], [$lon, $lat]) == 0
+                && $this->onSegment($ring[$i], $ring[$i + 1], [$lon, $lat])) {
+                return true;
+            }
+        }
+        return false;
     }
 }

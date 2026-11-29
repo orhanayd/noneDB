@@ -1,4 +1,5 @@
 <?php
+
 /**
  * noneDB vs SQLite
  *
@@ -76,7 +77,9 @@ final class NoneDBEngine implements Engine
             $rows[] = record($i);
         }
         $this->db->insert('bench', $rows);
-        $this->db->insert('owners', array_map(function ($u) { return ['uid' => $u, 'owner' => 'O' . $u]; }, range(0, 976)));
+        $this->db->insert('owners', array_map(function ($u) {
+            return ['uid' => $u, 'owner' => 'O' . $u];
+        }, range(0, 976)));
         $this->db->createFieldIndex('owners', 'uid');
     }
 
@@ -291,7 +294,7 @@ function removeDir(string $dir): void
     @rmdir($dir);
 }
 
-echo "noneDB vs SQLite " . SQLite3::version()['versionString'] . " — PHP " . PHP_VERSION . ", " . PHP_OS_FAMILY
+echo "noneDB vs SQLite " . (new PDO('sqlite::memory:'))->getAttribute(PDO::ATTR_SERVER_VERSION) . " — PHP " . PHP_VERSION . ", " . PHP_OS_FAMILY
     . ", runs {$options['runs']}, SQLite synchronous {$options['sync']}, noneDB durability performance\n";
 foreach ($sizes as $size) {
     $samples = [];
@@ -335,6 +338,8 @@ foreach ($sizes as $size) {
         }
         $same = count(array_unique(array_map('json_encode', $results))) <= 1 ? 'yes' : 'semantics differ: ' . json_encode($results);
         echo $options['markdown'] ? "| {$workload} | " . implode(' | ', $cells) . " | {$same} |\n"
-            : sprintf("  %-13s %s  (%s)\n", $workload, implode('   ', array_map(function ($e, $c) { return "$e $c"; }, ENGINES, $cells)), $same);
+            : sprintf("  %-13s %s  (%s)\n", $workload, implode('   ', array_map(function ($e, $c) {
+                return "$e $c";
+            }, ENGINES, $cells)), $same);
     }
 }

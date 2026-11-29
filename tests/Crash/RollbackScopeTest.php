@@ -215,7 +215,9 @@ class RollbackScopeTest extends RegressionTestCase
 
         // Compaction: requested by an update that leaves too much garbage
         $db = $this->db(['shardingEnabled' => false, 'autoCompactThreshold' => 0.1]);
-        $db->insert('cmp', array_map(function ($n) { return ['n' => $n, 'v' => 'a']; }, range(1, 10)));
+        $db->insert('cmp', array_map(function ($n) {
+            return ['n' => $n, 'v' => 'a'];
+        }, range(1, 10)));
         $this->setFaultHook(function ($point, $context) {
             if ($point === 'job:deferred' && $context['job'] === 'compact:main') {
                 throw new \RuntimeException('injected');
@@ -246,14 +248,19 @@ class RollbackScopeTest extends RegressionTestCase
     public function deferredJobFailureKeepsCommittedResult(): void
     {
         $db = $this->db(['shardingEnabled' => false, 'autoCompactThreshold' => 0.1]);
-        $db->insert('dj', array_map(function ($n) { return ['n' => $n, 'g' => $n <= 5 ? 'low' : 'high', 'v' => 'a']; }, range(1, 10)));
+        $db->insert('dj', array_map(function ($n) {
+            return ['n' => $n, 'g' => $n <= 5 ? 'low' : 'high', 'v' => 'a'];
+        }, range(1, 10)));
         $this->setFaultHook(function ($point) {
             if ($point === 'job:compact:main') {
                 throw new \RuntimeException('compaction broke');
             }
         });
-        $this->assertSame(5, $db->update('dj', [['g' => 'low'], ['set' => ['v' => 'b']]])['n'] ?? null,
-            'the update reports its committed result');
+        $this->assertSame(
+            5,
+            $db->update('dj', [['g' => 'low'], ['set' => ['v' => 'b']]])['n'] ?? null,
+            'the update reports its committed result'
+        );
         $this->setFaultHook(null);
         $this->assertSame(['b', 'b', 'b', 'b', 'b', 'a', 'a', 'a', 'a', 'a'], $this->values($db, 'dj'));
         $this->assertCount(15, $this->dataLines($this->dataFile('dj')), 'not compacted');
@@ -434,10 +441,18 @@ class RollbackScopeTest extends RegressionTestCase
         // Every file operation that replaces, renames or removes a file refuses one the scope appended to
         $data = $this->dbPath('mark', 'data');
         $attempts = [
-            'removal' => function () use ($data) { return $this->fsUnlink($data); },
-            'rename' => function () use ($data) { return $this->fsRename($data, $data . '.moved'); },
-            'replacement by rename' => function () use ($data) { return $this->fsRename($data . '.other', $data); },
-            'replacement' => function () use ($data) { return $this->writeFileAtomic($data, "{}\n", 'replace'); },
+            'removal' => function () use ($data) {
+                return $this->fsUnlink($data);
+            },
+            'rename' => function () use ($data) {
+                return $this->fsRename($data, $data . '.moved');
+            },
+            'replacement by rename' => function () use ($data) {
+                return $this->fsRename($data . '.other', $data);
+            },
+            'replacement' => function () use ($data) {
+                return $this->writeFileAtomic($data, "{}\n", 'replace');
+            },
         ];
         foreach ($attempts as $label => $attempt) {
             \noneDB::clearStaticCache();
@@ -524,13 +539,15 @@ class RollbackScopeTest extends RegressionTestCase
 
         // A switch to shards the insert triggered (shardSize reached)
         $db = $this->db(['shardSize' => 5]);
-        $db->insert('dm', array_map(function ($n) { return ['n' => $n]; }, range(1, 4)));
+        $db->insert('dm', array_map(function ($n) {
+            return ['n' => $n];
+        }, range(1, 4)));
         $this->setFaultHook(function ($point) {
             if ($point === 'job:convertToSharded') {
                 throw new \RuntimeException('switch failed');
             }
         });
-        $this->assertSame(['n' => 1], $db->insert('dm', ['n' => 5]));
+        $this->assertSame(['n' => 1, 'keys' => [4]], $db->insert('dm', ['n' => 5]));
         $this->setFaultHook(null);
         $log = $db->getRecoveryLog('dm');
         $this->assertSame(['deferred-failed', 'convertToSharded', 'switch failed'], [end($log)['action'], end($log)['job'], end($log)['error']]);
@@ -612,7 +629,9 @@ class RollbackScopeTest extends RegressionTestCase
     {
         // A-14: the append to shard 2 fails after shard 1's (and after the meta reserved both)
         $db = $this->db(['shardSize' => 5]);
-        $db->insert('ms', array_map(function ($n) { return ['n' => $n]; }, range(0, 4)));
+        $db->insert('ms', array_map(function ($n) {
+            return ['n' => $n];
+        }, range(0, 4)));
         $this->assertFileExists($this->dbPath('ms', 'shards'));
         $this->setFaultHook(function ($point, $context) {
             if ($point === 'append:after' && substr($context['path'], -strlen('/segments/s2.jsonl')) === '/segments/s2.jsonl') {
@@ -620,7 +639,9 @@ class RollbackScopeTest extends RegressionTestCase
             }
         });
         try {
-            $db->insert('ms', array_map(function ($n) { return ['n' => $n]; }, range(5, 12)));
+            $db->insert('ms', array_map(function ($n) {
+                return ['n' => $n];
+            }, range(5, 12)));
             $this->fail('the append to shard 2 must fail');
         } catch (\RuntimeException $e) {
             $this->assertSame('shard 2 failed', $e->getMessage());
@@ -681,7 +702,9 @@ class RollbackScopeTest extends RegressionTestCase
             $this->cleanTestDirectory();
             $db = $this->db(['shardSize' => 4]);
             $db->createFieldIndex('mig', 'c');
-            $db->insert('mig', array_map(function ($n) { return ['n' => $n, 'c' => 'c' . ($n % 2)]; }, range(0, 2)));
+            $db->insert('mig', array_map(function ($n) {
+                return ['n' => $n, 'c' => 'c' . ($n % 2)];
+            }, range(0, 2)));
             \noneDB::clearStaticCache();
             $out = $this->runChild('
                 $db = ' . $this->childDb(['shardSize' => 4]) . ';
@@ -726,20 +749,30 @@ class RollbackScopeTest extends RegressionTestCase
     public function workThatReplacesFilesIsRefusedBeforeTheWriteHasAppended(): void
     {
         $calls = [
-            'dropDB' => function ($db, $name) { return $db->dropDB($name); },
-            'compact' => function ($db, $name) { return $db->compact($name); },
-            'convertToSharded' => function ($db, $name) { return $db->convertToSharded($name); },
+            'dropDB' => function ($db, $name) {
+                return $db->dropDB($name);
+            },
+            'compact' => function ($db, $name) {
+                return $db->compact($name);
+            },
+            'convertToSharded' => function ($db, $name) {
+                return $db->convertToSharded($name);
+            },
         ];
         foreach ($calls as $label => $call) {
             $this->cleanTestDirectory();
             $db = $this->db(['shardingEnabled' => false]);
             $db->insert('ne', [['x' => 0]]);
-            $value = new class($db, $call) implements \JsonSerializable {
+            $value = new class ($db, $call) implements \JsonSerializable {
                 public $thrown = null;
                 private $calls = 0;
                 private $db;
                 private $call;
-                public function __construct($db, $call) { $this->db = $db; $this->call = $call; }
+                public function __construct($db, $call)
+                {
+                    $this->db = $db;
+                    $this->call = $call;
+                }
                 public function jsonSerialize(): mixed
                 {
                     // The first call checks the input, before the lock; the second encodes the line inside the write

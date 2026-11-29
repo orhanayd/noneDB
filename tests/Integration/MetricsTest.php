@@ -90,7 +90,8 @@ class MetricsTest extends RegressionTestCase
 
         $database = $db->getMetrics('u')['database'];
         $this->assertSame(['name', 'exists', 'databaseId', 'generation', 'layout', 'shardSize', 'segments', 'records', 'nextKey',
-            'bufferedRecords', 'fieldIndexes', 'spatialIndexes', 'bytes', 'state', 'integrity'], array_keys($database));
+            'bufferedRecords', 'fieldIndexes', 'spatialIndexes', 'rules', 'bytes', 'state', 'integrity'], array_keys($database));
+        $this->assertSame('none', $database['rules']);
         $this->assertSame(['data', 'indexes', 'buffer', 'metadata', 'recovery', 'other', 'total'], array_keys($database['bytes']));
         $this->assertSame(['buffered', 'recoveryPending'], array_keys($database['state']));
     }
@@ -99,7 +100,9 @@ class MetricsTest extends RegressionTestCase
     public function indexesReadFromDiskAreMissesAndThoseInMemoryHits(): void
     {
         $db = $this->db(['shardingEnabled' => false]);
-        $db->insert('u', array_map(function ($n) { return ['n' => $n]; }, range(0, 499)));
+        $db->insert('u', array_map(function ($n) {
+            return ['n' => $n];
+        }, range(0, 499)));
         $this->assertTrue($db->rebuildIndex('u')['success']); // a checkpoint on disk
         $kix = filesize($this->dbPath('u', 'kix'));
         \noneDB::clearStaticCache(); // nothing cached
@@ -138,7 +141,9 @@ class MetricsTest extends RegressionTestCase
     public function checkpointsAndCompactionsAreCountedAndTimed(): void
     {
         $db = $this->db(['shardSize' => 4, 'autoCompactThreshold' => 1000]);
-        $db->insert('u', array_map(function ($n) { return ['n' => $n, 'c' => 'c' . ($n % 2)]; }, range(0, 11))); // shards 0..2
+        $db->insert('u', array_map(function ($n) {
+            return ['n' => $n, 'c' => 'c' . ($n % 2)];
+        }, range(0, 11))); // shards 0..2
         $db->delete('u', ['c' => 'c0']);
         $before = $this->process($db);
         $this->assertTrue($db->compact('u')['success']);
@@ -185,7 +190,9 @@ class MetricsTest extends RegressionTestCase
             \noneDB::clearStaticCache();
             $writer = $this->db(['lockTimeout' => $timeout]);
             $before = $this->process($writer);
-            $this->assertSame($code, $this->code(function () use ($writer) { $writer->insert('u', ['v' => 2]); }), $case);
+            $this->assertSame($code, $this->code(function () use ($writer) {
+                $writer->insert('u', ['v' => 2]);
+            }), $case);
             $after = $this->process($writer);
             stream_get_contents($pipes[1]);
             stream_get_contents($pipes[2]);
@@ -213,7 +220,9 @@ class MetricsTest extends RegressionTestCase
         $after = $this->process($db);
         $this->assertSame(1, $after['recovery']['events'] - $before['recovery']['events']);
         $this->assertSame(1, ($after['recovery']['actions']['cut-tail'] ?? 0) - ($before['recovery']['actions']['cut-tail'] ?? 0));
-        $logged = array_column(array_map(function ($l) { return json_decode($l, true); }, $this->dataLines($this->dbPath('u', 'recovery'))), 'action');
+        $logged = array_column(array_map(function ($l) {
+            return json_decode($l, true);
+        }, $this->dataLines($this->dbPath('u', 'recovery'))), 'action');
         $this->assertSame(['cut-tail'], $logged, 'the event counted is the one logged');
     }
 
@@ -270,7 +279,9 @@ class MetricsTest extends RegressionTestCase
     {
         $config = ['shardSize' => 4, 'bufferEnabled' => true];
         $db = $this->db($config);
-        $db->insert('u', array_map(function ($n) { return ['n' => $n, 'c' => 'c' . ($n % 2), 'loc' => ['type' => 'Point', 'coordinates' => [$n, $n]]]; }, range(0, 9)));
+        $db->insert('u', array_map(function ($n) {
+            return ['n' => $n, 'c' => 'c' . ($n % 2), 'loc' => ['type' => 'Point', 'coordinates' => [$n, $n]]];
+        }, range(0, 9)));
         $db->flush('u');
         $db->createFieldIndex('u', 'c');
         $db->createSpatialIndex('u', 'loc');
@@ -282,10 +293,14 @@ class MetricsTest extends RegressionTestCase
         $format = $this->openSealedRecord(file_get_contents($this->dbPath('u', 'format')), 'database');
         $current = json_decode(file_get_contents($this->dbPath('u', 'current')), true);
         $meta = json_decode(file_get_contents($this->dbPath('u', 'shards')), true);
-        $this->assertSame(['u', true, $format['databaseId'], $current['generation'], 'sharded', 4],
-            [$database['name'], $database['exists'], $database['databaseId'], $database['generation'], $database['layout'], $database['shardSize']]);
-        $this->assertSame([count($meta['shards']), $meta['totalRecords'], $meta['nextKey'], 2],
-            [$database['segments'], $database['records'], $database['nextKey'], $database['bufferedRecords']]);
+        $this->assertSame(
+            ['u', true, $format['databaseId'], $current['generation'], 'sharded', 4],
+            [$database['name'], $database['exists'], $database['databaseId'], $database['generation'], $database['layout'], $database['shardSize']]
+        );
+        $this->assertSame(
+            [count($meta['shards']), $meta['totalRecords'], $meta['nextKey'], 2],
+            [$database['segments'], $database['records'], $database['nextKey'], $database['bufferedRecords']]
+        );
         $this->assertSame([['c'], ['loc']], [$database['fieldIndexes'], $database['spatialIndexes']]);
         $this->assertSame(['buffered' => true, 'recoveryPending' => false], $database['state']);
 
@@ -293,7 +308,9 @@ class MetricsTest extends RegressionTestCase
         $home = $this->dbPath('u', 'home');
         $gen = 'generations/' . $current['generation'] . '/';
         $bytes = ['data' => 0, 'indexes' => 0, 'buffer' => 0, 'metadata' => 0, 'recovery' => 0, 'other' => 0];
-        foreach (array_keys(array_filter($this->snapshot($home), function ($v) { return $v !== 'dir'; })) as $file) {
+        foreach (array_keys(array_filter($this->snapshot($home), function ($v) {
+            return $v !== 'dir';
+        })) as $file) {
             if (strpos($file, $gen . 'segments/') === 0 && substr($file, -6) === '.jsonl') {
                 $class = 'data';
             } elseif (preg_match('#^' . preg_quote($gen, '#') . '(segments/.*\.kix|indexes/.*\.(fx|gfx)|spatial/.*\.(rx|grx))$#', $file)) {
@@ -362,8 +379,12 @@ class MetricsTest extends RegressionTestCase
         \noneDB::clearStaticCache();
         $db = $this->db();
         $before = $this->snapshot($this->testDbDir);
-        $this->assertSame(\noneDB::FORMAT_DAMAGED, $this->code(function () use ($db) { $db->checkIntegrity('u'); }));
-        $this->assertSame(\noneDB::FORMAT_DAMAGED, $this->code(function () use ($db) { $db->getMetrics('u'); }));
+        $this->assertSame(\noneDB::FORMAT_DAMAGED, $this->code(function () use ($db) {
+            $db->checkIntegrity('u');
+        }));
+        $this->assertSame(\noneDB::FORMAT_DAMAGED, $this->code(function () use ($db) {
+            $db->getMetrics('u');
+        }));
         $this->assertSame($before, $this->snapshot($this->testDbDir));
     }
 }

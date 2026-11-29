@@ -20,7 +20,9 @@ class ConcurrencyRegressionTest extends RegressionTestCase
         $check->flush('c');
         $all = $check->find('c', 0);
         $keys = array_column($all, 'key');
-        $pairs = array_unique(array_map(function ($r) { return $r['w'] . '-' . $r['i']; }, $all));
+        $pairs = array_unique(array_map(function ($r) {
+            return $r['w'] . '-' . $r['i'];
+        }, $all));
 
         $this->assertCount(360, $all, "$label: every insert is visible");
         $this->assertCount(360, array_unique($keys), "$label: keys are unique");

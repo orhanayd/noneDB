@@ -1,10 +1,13 @@
 <?php
+
 // A segment's key index in memory and in its checkpoint {seg}.kix (docs/STORAGE_FORMAT.md §6.4)
+
 namespace noneDB\Internal\Storage;
 
 use function array_combine, array_fill, array_filter, array_intersect_key, array_key_last, array_keys,
-    array_replace, array_slice, array_values, count, crc32, in_array, intdiv, is_array, is_int, is_string,
-    fclose, fopen, fread, fstat, json_decode, json_encode, ksort, max, min, pack, range, rtrim, str_pad, strlen, strrpos, substr, time, unpack;
+array_replace, array_slice, array_values, count, crc32, in_array, intdiv, is_array, is_int, is_string,
+fclose, fopen, fread, fseek, fstat, json_decode, json_encode, ksort, max, min, pack, range, rtrim, str_pad, strlen, strrpos, substr, time, unpack;
+
 use const JSON_UNESCAPED_SLASHES, PHP_INT_MAX, PHP_INT_MIN;
 
 /**
@@ -17,7 +20,8 @@ use const JSON_UNESCAPED_SLASHES, PHP_INT_MAX, PHP_INT_MIN;
  * No per-key array of the whole segment is built: a body costs 12 bytes per slot.
  * @internal
  */
-final class KeyIndex {
+final class KeyIndex
+{
     public const HEADER = 512;
     public const BLOCK = 4096;
     public const DENSE_SLOTS = 341;   // 341 offsets (8 bytes) then 341 lengths (4 bytes) = 4092 bytes + the crc
@@ -26,7 +30,8 @@ final class KeyIndex {
     public const CRC_RESIDUE = 0x2144DF1C;
 
     /** An empty key index */
-    public static function emptyIndex(): array {
+    public static function emptyIndex(): array
+    {
         $now = time();
         return ['n' => 0, 'd' => 0, 't' => 0, 's' => 0, 'e' => null, 'created' => $now, 'updated' => $now,
             'ck' => -1, 'ckh' => null, 'tl' => 0, 'kb' => '', 'kl' => 'dense', 'kbase' => 0, 'kslots' => 0, 'kmax' => -1, 'live' => 0,
@@ -36,18 +41,19 @@ final class KeyIndex {
     // ------------------------------------------------------------------ lookups
 
     /** [offset, length] of a key in the body, or null */
-    public static function baseGet(array $index, int $key): ?array {
+    public static function baseGet(array $index, int $key): ?array
+    {
         $kb = $index['kb'];
-        if($kb === ''){
+        if ($kb === '') {
             return null;
         }
         $local = $key - $index['kbase'];
-        if($local < 0){
+        if ($local < 0) {
             return null;
         }
         $slots = $index['kslots'];
-        if($index['kl'] === 'dense'){
-            if($local >= $slots){
+        if ($index['kl'] === 'dense') {
+            if ($local >= $slots) {
                 return null;
             }
             $block = intdiv($local, self::DENSE_SLOTS);
@@ -59,18 +65,18 @@ final class KeyIndex {
         }
         $lo = 0;
         $hi = $slots - 1;
-        while($lo <= $hi){
+        while ($lo <= $hi) {
             $mid = ($lo + $hi) >> 1;
             $block = intdiv($mid, self::SPARSE_ENTRIES);
             $first = $block * self::SPARSE_ENTRIES;
             $i = $mid - $first;
             $at = $block * self::BLOCK;
             $found = unpack('V', $kb, $at + 4 * $i)[1];
-            if($found === $local){
+            if ($found === $local) {
                 $m = $slots - $first < self::SPARSE_ENTRIES ? $slots - $first : self::SPARSE_ENTRIES;
                 return [unpack('P', $kb, $at + 4 * $m + 8 * $i)[1], unpack('V', $kb, $at + 12 * $m + 4 * $i)[1]];
             }
-            if($found < $local){
+            if ($found < $local) {
                 $lo = $mid + 1;
             } else {
                 $hi = $mid - 1;
@@ -79,23 +85,21 @@ final class KeyIndex {
         return null;
     }
 
-    public static function has(array $index, int $key): bool {
+    public static function has(array $index, int $key): bool
+    {
         return isset($index['p'][$key]) || ($index['kb'] !== '' && !isset($index['x'][$key]) && self::baseGet($index, $key) !== null);
-    }
-
-    public static function count(array $index): int {
-        return $index['live'];
     }
 
     /**
      * Point a key at a line; true when the key had a record before (its old line becomes garbage)
      */
-    public static function set(array &$index, int $key, int $offset, int $length): bool {
+    public static function set(array &$index, int $key, int $offset, int $length): bool
+    {
         $existed = isset($index['p'][$key]) || (!isset($index['x'][$key]) && self::baseGet($index, $key) !== null);
         $index['p'][$key] = $offset;
         $index['l'][$key] = $length;
         unset($index['x'][$key]);
-        if(!$existed){
+        if (!$existed) {
             $index['live']++;
         }
         return $existed;
@@ -105,14 +109,15 @@ final class KeyIndex {
      * Point the keys of appended lines at them: $lines [key => line without "\n"] written in this order from
      * byte $offset. Returns how many keys had a record before (their old lines are garbage now).
      */
-    public static function setLines(array &$index, array $lines, int $offset): int {
+    public static function setLines(array &$index, array $lines, int $offset): int
+    {
         $replaced = 0;
         $added = 0;
         $p = &$index['p'];
         $l = &$index['l'];
-        if($index['kb'] === ''){
-            foreach($lines as $key => $json){
-                if(isset($p[$key])){
+        if ($index['kb'] === '') {
+            foreach ($lines as $key => $json) {
+                if (isset($p[$key])) {
                     $replaced++;
                 } else {
                     $added++;
@@ -123,8 +128,8 @@ final class KeyIndex {
             }
         } else {
             $x = &$index['x'];
-            foreach($lines as $key => $json){
-                if(isset($p[$key]) || (!isset($x[$key]) && self::baseGet($index, $key) !== null)){
+            foreach ($lines as $key => $json) {
+                if (isset($p[$key]) || (!isset($x[$key]) && self::baseGet($index, $key) !== null)) {
                     $replaced++;
                 } else {
                     $added++;
@@ -142,53 +147,45 @@ final class KeyIndex {
     }
 
     /** Delete keys; returns how many had a record */
-    public static function removeMany(array &$index, array $keys): int {
+    public static function removeMany(array &$index, array $keys): int
+    {
         $removed = 0;
-        if($index['kb'] === ''){
+        if ($index['kb'] === '') {
             // A decoded index: its arrays only, no call per key
             $p = &$index['p'];
             $l = &$index['l'];
-            foreach($keys as $key){
-                if(isset($p[$key])){
+            foreach ($keys as $key) {
+                if (isset($p[$key])) {
                     unset($p[$key], $l[$key]);
                     $removed++;
                 }
             }
             unset($p, $l);
-            $index['live'] -= $removed;
-            return $removed;
-        }
-        foreach($keys as $key){
-            if(self::remove($index, (int)$key)){
-                $removed++;
+        } else {
+            foreach ($keys as $key) {
+                $key = (int)$key;
+                if (isset($index['p'][$key])) {
+                    unset($index['p'][$key], $index['l'][$key]);
+                    if (self::baseGet($index, $key) !== null) {
+                        $index['x'][$key] = true;
+                    }
+                    $removed++;
+                } elseif (!isset($index['x'][$key]) && self::baseGet($index, $key) !== null) {
+                    $index['x'][$key] = true;
+                    $removed++;
+                }
             }
         }
+        $index['live'] -= $removed;
         return $removed;
     }
 
-    /** Delete a key; true when it had a record */
-    public static function remove(array &$index, int $key): bool {
-        if(isset($index['p'][$key])){
-            unset($index['p'][$key], $index['l'][$key]);
-            if(self::baseGet($index, $key) !== null){
-                $index['x'][$key] = true;
-            }
-            $index['live']--;
-            return true;
-        }
-        if(isset($index['x'][$key]) || self::baseGet($index, $key) === null){
-            return false;
-        }
-        $index['x'][$key] = true;
-        $index['live']--;
-        return true;
-    }
-
     /** The highest live key (-1: none) */
-    public static function maxKey(array $index): int {
+    public static function maxKey(array $index): int
+    {
         $max = $index['kmax'] >= 0 && !isset($index['x'][$index['kmax']]) ? $index['kmax'] : self::bodyMax($index);
-        foreach($index['p'] as $key => $unused){
-            if($key > $max){
+        foreach ($index['p'] as $key => $unused) {
+            if ($key > $max) {
                 $max = $key;
             }
         }
@@ -197,20 +194,18 @@ final class KeyIndex {
 
 
     /** Every live key: ascending, but in the order of its arrays for a decoded index (the caller sorts) */
-    public static function keys(array $index): array {
-        if($index['kb'] === ''){
+    public static function keys(array $index): array
+    {
+        if ($index['kb'] === '') {
             return array_keys($index['p']);
-        }
-        if(empty($index['p']) && empty($index['x'])){
-            return self::baseKeys($index);
         }
         // The body's keys, the removed ones out, the delta's in (no array per key)
         $live = self::bodyArrays($index)[1];
-        foreach($index['x'] as $key => $unused){
+        foreach ($index['x'] as $key => $unused) {
             unset($live[$key]);
         }
-        if(!empty($index['l'])){
-            foreach($index['l'] as $key => $length){
+        if (!empty($index['l'])) {
+            foreach ($index['l'] as $key => $length) {
                 $live[$key] = $length;
             }
             ksort($live);
@@ -221,10 +216,11 @@ final class KeyIndex {
     /**
      * Offsets and lengths of $keys (all live keys when null) for a batch read: [key => offset], [key => length]
      */
-    public static function locate(array $index, ?array $keys): array {
+    public static function locate(array $index, ?array $keys): array
+    {
         $positions = [];
         $lengths = [];
-        if($keys === null){
+        if ($keys === null) {
             // Every live key: the arrays of a decoded index (the body unpacked in a few C-level calls, the
             // delta applied); in no particular order, the batch read orders by position
             $all = self::materialize($index);
@@ -232,22 +228,12 @@ final class KeyIndex {
         }
         $p = $index['p'];
         $l = $index['l'];
-        if($index['kb'] === ''){
-            // Every key in the arrays (a decoded index): the hot path, no call per key
-            foreach($keys as $key){
-                if(isset($p[$key])){
-                    $positions[$key] = $p[$key];
-                    $lengths[$key] = $l[$key];
-                }
-            }
-            return [$positions, $lengths];
-        }
         $x = $index['x'];
-        foreach($keys as $key){
-            if(isset($p[$key])){
+        foreach ($keys as $key) {
+            if (isset($p[$key])) {
                 $positions[$key] = $p[$key];
                 $lengths[$key] = $l[$key];
-            } elseif(!isset($x[$key]) && ($e = self::baseGet($index, (int)$key)) !== null){
+            } elseif (!isset($x[$key]) && ($e = self::baseGet($index, (int)$key)) !== null) {
                 $positions[$key] = $e[0];
                 $lengths[$key] = $e[1];
             }
@@ -259,15 +245,16 @@ final class KeyIndex {
      * The same index with every key in p/l (no body): lookups at array speed, about 5× the memory of a body.
      * For a segment in repeated use (plan D6: hot segments are kept decoded within the cache budget).
      */
-    public static function materialize(array $index): array {
-        if($index['kb'] === ''){
+    public static function materialize(array $index): array
+    {
+        if ($index['kb'] === '') {
             return $index;
         }
         [$p, $l] = self::bodyArrays($index);
-        foreach($index['x'] as $key => $unused){
+        foreach ($index['x'] as $key => $unused) {
             unset($p[$key], $l[$key]);
         }
-        foreach($index['p'] as $key => $offset){
+        foreach ($index['p'] as $key => $offset) {
             $p[$key] = $offset;
             $l[$key] = $index['l'][$key];
         }
@@ -281,20 +268,21 @@ final class KeyIndex {
     }
 
     /** The body's live keys as [key => offset], [key => length], ascending (a few C-level calls per block) */
-    private static function bodyArrays(array $index): array {
+    private static function bodyArrays(array $index): array
+    {
         $kb = $index['kb'];
         $base = $index['kbase'];
         $slots = $index['kslots'];
         $p = [];
         $l = [];
-        if($index['kl'] === 'dense'){
-            if($slots === 0){
+        if ($index['kl'] === 'dense') {
+            if ($slots === 0) {
                 return [[], []];
             }
             // The offset and length runs of every block joined, then decoded at once
             $offsets = '';
             $lengths = '';
-            for($block = 0, $first = 0; $first < $slots; $block++, $first += self::DENSE_SLOTS){
+            for ($block = 0, $first = 0; $first < $slots; $block++, $first += self::DENSE_SLOTS) {
                 $m = min(self::DENSE_SLOTS, $slots - $first);
                 $at = $block * self::BLOCK;
                 $offsets .= substr($kb, $at, 8 * $m);
@@ -304,21 +292,21 @@ final class KeyIndex {
             $keys = range($base, $base + $slots - 1);
             $l = array_combine($keys, unpack('V*', $lengths));
             $lengths = null;
-            if(in_array(0, $l, true)){
+            if (in_array(0, $l, true)) {
                 $l = array_filter($l); // slots without a record (length 0)
             }
             $p = array_combine($keys, unpack('P*', $offsets));
             $offsets = $keys = null;
-            if(count($l) < $slots){
+            if (count($l) < $slots) {
                 $p = array_intersect_key($p, $l);
             }
             return [$p, $l];
         }
-        for($block = 0, $first = 0; $first < $slots; $block++, $first += self::SPARSE_ENTRIES){
+        for ($block = 0, $first = 0; $first < $slots; $block++, $first += self::SPARSE_ENTRIES) {
             $m = min(self::SPARSE_ENTRIES, $slots - $first);
             $at = $block * self::BLOCK;
             $keys = [];
-            foreach(unpack('V' . $m, $kb, $at) as $local){
+            foreach (unpack('V' . $m, $kb, $at) as $local) {
                 $keys[] = $base + $local;
             }
             $p += array_combine($keys, unpack('P' . $m, $kb, $at + 4 * $m));
@@ -330,30 +318,24 @@ final class KeyIndex {
 
     // ------------------------------------------------------------------ the body
 
-    /** Live entries of the body: key => [offset, length], ascending */
-
-    /** Live keys of the body, ascending */
-    private static function baseKeys(array $index): array {
-        return array_keys(self::bodyArrays($index)[1]);
-    }
-
     /**
      * Encode the live keys of an index as a checkpoint body for a segment whose first key is $base:
      * [layout, slots, body, highest key, live keys]
      */
-    public static function encodeBody(array $index, int $base): array {
+    public static function encodeBody(array $index, int $base): array
+    {
         [$p, $l] = self::allArrays($index);
         $live = count($p);
         $max = $live === 0 ? -1 : (int)array_key_last($p);
         $slots = $max < $base ? 0 : $max - $base + 1;
         $body = '';
-        if($slots <= max(1024, 4 * $live)){
+        if ($slots <= max(1024, 4 * $live)) {
             // Every slot in key order (0 where no record), built without a loop per key
             $zeros = $slots === 0 ? [] : array_fill($base, $slots, 0);
             $offsets = array_values($live === $slots ? $p : array_replace($zeros, $p));
             $lengths = array_values($live === $slots ? $l : array_replace($zeros, $l));
             unset($zeros);
-            for($first = 0; $first < $slots; $first += self::DENSE_SLOTS){
+            for ($first = 0; $first < $slots; $first += self::DENSE_SLOTS) {
                 $m = min(self::DENSE_SLOTS, $slots - $first);
                 $data = pack('P*', ...array_slice($offsets, $first, $m)) . pack('V*', ...array_slice($lengths, $first, $m));
                 $body .= $data . pack('V', crc32($data));
@@ -363,11 +345,11 @@ final class KeyIndex {
         $keys = [];
         $offsets = [];
         $lengths = [];
-        foreach($p as $key => $offset){
+        foreach ($p as $key => $offset) {
             $keys[] = $key - $base;
             $offsets[] = $offset;
             $lengths[] = $l[$key];
-            if(count($keys) === self::SPARSE_ENTRIES){
+            if (count($keys) === self::SPARSE_ENTRIES) {
                 $data = str_pad(pack('V*', ...$keys) . pack('P*', ...$offsets) . pack('V*', ...$lengths), self::BLOCK - 4, "\0");
                 $body .= $data . pack('V', crc32($data));
                 $keys = [];
@@ -375,7 +357,7 @@ final class KeyIndex {
                 $lengths = [];
             }
         }
-        if(!empty($keys)){
+        if (!empty($keys)) {
             $data = str_pad(pack('V*', ...$keys) . pack('P*', ...$offsets) . pack('V*', ...$lengths), self::BLOCK - 4, "\0");
             $body .= $data . pack('V', crc32($data));
         }
@@ -383,24 +365,13 @@ final class KeyIndex {
     }
 
     /** Every live key as [key => offset], [key => length], ascending by key (no pair per key) */
-    private static function allArrays(array $index): array {
-        if($index['kb'] === ''){
-            $p = $index['p'];
-            $l = $index['l'];
-        } else {
-            [$p, $l] = self::bodyArrays($index);
-            foreach($index['x'] as $key => $unused){
-                unset($p[$key], $l[$key]);
-            }
-            foreach($index['p'] as $key => $offset){
-                $p[$key] = $offset;
-                $l[$key] = $index['l'][$key];
-            }
-        }
+    private static function allArrays(array $index): array
+    {
+        ['p' => $p, 'l' => $l] = self::materialize($index);
         // Sorted only when not ascending already (sorting copies arrays the index shares), both by key
         $previous = PHP_INT_MIN;
-        foreach($p as $key => $unused){
-            if($key < $previous){
+        foreach ($p as $key => $unused) {
+            if ($key < $previous) {
                 ksort($p);
                 ksort($l);
                 break;
@@ -411,19 +382,21 @@ final class KeyIndex {
     }
 
     /** A derived file's header: its JSON with its own crc as the last member (§6.5) */
-    public static function sealHeader(string $json): string {
+    public static function sealHeader(string $json): string
+    {
         return substr($json, 0, -1) . ',"crc":' . crc32($json) . '}';
     }
 
     /** The members of a derived file's header, or null when its crc doesn't fit */
-    public static function openHeader(string $line): ?array {
+    public static function openHeader(string $line): ?array
+    {
         $line = rtrim($line, " \n");
         $at = strrpos($line, ',"crc":');
-        if($at === false || substr($line, $at + 7, -1) !== (string)crc32(substr($line, 0, $at) . '}')){
+        if ($at === false || substr($line, $at + 7, -1) !== (string)crc32(substr($line, 0, $at) . '}')) {
             return null;
         }
         $header = json_decode($line, true);
-        if(!is_array($header)){
+        if (!is_array($header)) {
             return null;
         }
         unset($header['crc']);
@@ -431,7 +404,8 @@ final class KeyIndex {
     }
 
     /** The bytes of a checkpoint file: header line and body */
-    public static function encodeFile(array $header, string $body): string {
+    public static function encodeFile(array $header, string $body): string
+    {
         return str_pad(self::sealHeader((string)json_encode($header, JSON_UNESCAPED_SLASHES)), self::HEADER - 1, ' ') . "\n" . $body;
     }
 
@@ -439,12 +413,13 @@ final class KeyIndex {
      * Read a checkpoint file's bytes: [header, body] when its header, body length and every block crc are
      * valid (§6.4), else null
      */
-    public static function decodeFile($raw): ?array {
-        if(!is_string($raw) || strlen($raw) < self::HEADER){
+    public static function decodeFile($raw): ?array
+    {
+        if (!is_string($raw)) {
             return null;
         }
         $header = self::headerOf(substr($raw, 0, self::HEADER));
-        if($header === null || strlen($raw) !== self::HEADER + self::bodyLength($header)){
+        if ($header === null || strlen($raw) !== self::HEADER + self::bodyLength($header)) {
             return null;
         }
         $body = substr($raw, self::HEADER);
@@ -455,22 +430,23 @@ final class KeyIndex {
      * The checkpoint at $path, as decodeFile() returns it, read through one handle: the header, then the
      * body it announces (nothing may follow). Only the body is held, never the file and its body at once.
      */
-    public static function readFile(string $path): ?array {
+    public static function readFile(string $path): ?array
+    {
         $fp = @fopen($path, 'rb');
-        if($fp === false){
+        if ($fp === false) {
             return null;
         }
         try {
             $header = self::headerOf((string)fread($fp, self::HEADER));
-            if($header === null){
+            if ($header === null) {
                 return null;
             }
             $length = self::bodyLength($header);
-            if((fstat($fp)['size'] ?? null) !== self::HEADER + $length){
+            if ((fstat($fp)['size'] ?? null) !== self::HEADER + $length) {
                 return null; // a body the file doesn't hold is never asked for
             }
             $body = $length === 0 ? '' : (string)fread($fp, $length);
-            if(strlen($body) !== $length){
+            if (strlen($body) !== $length) {
                 return null;
             }
             return self::bodyFits($body) ? [$header, $body] : null;
@@ -479,18 +455,71 @@ final class KeyIndex {
         }
     }
 
+    /**
+     * The entries [key => [offset, length]] the body of the checkpoint at $path (whose header is $header) holds for
+     * $keys, reading and checking only the blocks they are in: null when one of them doesn't check, and for a sparse
+     * body (its blocks are searched, not addressed by the key)
+     */
+    public static function entriesAt(string $path, array $header, array $keys): ?array
+    {
+        $fp = $header['layout'] === 'dense' ? @fopen($path, 'rb') : false;
+        if ($fp === false) {
+            return null;
+        }
+        try {
+            $found = [];
+            $blocks = [];
+            foreach ($keys as $key) {
+                $local = $key - $header['base'];
+                if ($local < 0 || $local >= $header['slots']) {
+                    continue;
+                }
+                $block = intdiv($local, self::DENSE_SLOTS);
+                if (!isset($blocks[$block])) {
+                    fseek($fp, self::HEADER + $block * self::BLOCK);
+                    $blocks[$block] = (string)fread($fp, self::BLOCK);
+                    if (crc32($blocks[$block]) !== self::CRC_RESIDUE) {
+                        return null;
+                    }
+                }
+                // The block as a body of its own
+                $entry = self::baseGet(['kb' => $blocks[$block], 'kl' => 'dense', 'kbase' => $header['base'] + $block * self::DENSE_SLOTS,
+                    'kslots' => min(self::DENSE_SLOTS, $header['slots'] - $block * self::DENSE_SLOTS)], $key);
+                if ($entry !== null) {
+                    $found[$key] = $entry;
+                }
+            }
+            return $found;
+        } finally {
+            fclose($fp);
+        }
+    }
+
+    /** Only the header of a checkpoint file, or null when the file is missing or its header is not valid */
+    public static function readHeader(string $path): ?array
+    {
+        $fp = @fopen($path, 'rb');
+        if ($fp === false) {
+            return null;
+        }
+        $head = (string)fread($fp, self::HEADER);
+        fclose($fp);
+        return self::headerOf($head);
+    }
+
     /** The header of a checkpoint (its first HEADER bytes, ending with a newline), or null when it is not valid */
-    private static function headerOf(string $head): ?array {
-        if(strlen($head) !== self::HEADER || $head[self::HEADER - 1] !== "\n"){
+    private static function headerOf(string $head): ?array
+    {
+        if (strlen($head) !== self::HEADER || $head[self::HEADER - 1] !== "\n") {
             return null;
         }
         $header = self::openHeader(substr($head, 0, self::HEADER - 1));
-        if($header === null || ($header['kind'] ?? null) !== 'kix' || ($header['v'] ?? null) !== 1
-            || !in_array($header['layout'] ?? null, ['dense', 'sparse'], true)){
+        if ($header === null || ($header['kind'] ?? null) !== 'kix' || ($header['v'] ?? null) !== 1
+            || !in_array($header['layout'] ?? null, ['dense', 'sparse'], true)) {
             return null;
         }
-        foreach(['base', 'slots', 'live', 'n', 'd', 't', 's'] as $member){
-            if(!is_int($header[$member] ?? null) || $header[$member] < 0){
+        foreach (['base', 'slots', 'live', 'n', 'd', 't', 's'] as $member) {
+            if (!is_int($header[$member] ?? null) || $header[$member] < 0) {
                 return null;
             }
         }
@@ -499,7 +528,8 @@ final class KeyIndex {
     }
 
     /** The body length a valid header announces */
-    private static function bodyLength(array $header): int {
+    private static function bodyLength(array $header): int
+    {
         $dense = $header['layout'] === 'dense';
         $per = $dense ? self::DENSE_SLOTS : self::SPARSE_ENTRIES;
         $slots = $header['slots'];
@@ -508,9 +538,10 @@ final class KeyIndex {
     }
 
     /** True when every block of a body is sealed by its crc (one block at a time, no copy of the body) */
-    private static function bodyFits(string $body): bool {
-        for($at = 0, $length = strlen($body); $at < $length; $at += self::BLOCK){
-            if(crc32(substr($body, $at, self::BLOCK)) !== self::CRC_RESIDUE){
+    private static function bodyFits(string $body): bool
+    {
+        for ($at = 0, $length = strlen($body); $at < $length; $at += self::BLOCK) {
+            if (crc32(substr($body, $at, self::BLOCK)) !== self::CRC_RESIDUE) {
                 return false;
             }
         }
@@ -520,10 +551,11 @@ final class KeyIndex {
     /**
      * A key index from a decoded checkpoint (fits checked by the caller)
      */
-    public static function fromFile(array $header, string $body): array {
+    public static function fromFile(array $header, string $body): array
+    {
         $index = self::emptyIndex();
-        foreach(['n', 'd', 't', 's', 'created', 'updated', 'z', 'sid'] as $member){
-            if(isset($header[$member])){
+        foreach (['n', 'd', 't', 's', 'created', 'updated', 'z', 'sid'] as $member) {
+            if (isset($header[$member])) {
                 $index[$member] = $header[$member];
             }
         }
@@ -542,20 +574,21 @@ final class KeyIndex {
      * The highest key of the body that the delta didn't remove (-1: none), from the top down: no array of the
      * body is made (a deleted highest key of a large segment costs a few lookups, not a decode)
      */
-    private static function bodyMax(array $index): int {
-        if($index['kl'] === 'sparse'){
-            for($i = $index['kslots'] - 1; $i >= 0; $i--){
+    private static function bodyMax(array $index): int
+    {
+        if ($index['kl'] === 'sparse') {
+            for ($i = $index['kslots'] - 1; $i >= 0; $i--) {
                 $block = intdiv($i, self::SPARSE_ENTRIES);
                 $key = $index['kbase'] + unpack('V', $index['kb'], $block * self::BLOCK + 4 * ($i - $block * self::SPARSE_ENTRIES))[1];
-                if(!isset($index['x'][$key])){
+                if (!isset($index['x'][$key])) {
                     return $key;
                 }
             }
             return -1;
         }
-        for($local = $index['kslots'] - 1; $local >= 0; $local--){
+        for ($local = $index['kslots'] - 1; $local >= 0; $local--) {
             $key = $index['kbase'] + $local;
-            if(!isset($index['x'][$key]) && self::baseGet($index, $key) !== null){
+            if (!isset($index['x'][$key]) && self::baseGet($index, $key) !== null) {
                 return $key;
             }
         }
@@ -565,7 +598,8 @@ final class KeyIndex {
     /**
      * The index after a checkpoint of it was written: the new body, no delta
      */
-    public static function rebased(array $index, string $layout, int $slots, string $body, int $max, int $base): array {
+    public static function rebased(array $index, string $layout, int $slots, string $body, int $max, int $base): array
+    {
         $index['kb'] = $body;
         $index['kl'] = $layout;
         $index['kbase'] = $base;

@@ -1,4 +1,5 @@
 <?php
+
 /**
  * noneDB performance gate: is a candidate noneDB.php slower than a baseline copy?
  *
@@ -64,7 +65,8 @@ exit(2);
 /**
  * Fixture specs: records inserted in batches of 1000, then the listed indexes created
  */
-function fixtureSpecs(): array {
+function fixtureSpecs(): array
+{
     return [
         'empty'      => ['records' => 0,     'config' => ['shardingEnabled' => false]],
         'emptySh'    => ['records' => 0,     'config' => ['shardSize' => 1000]],
@@ -86,11 +88,13 @@ function fixtureSpecs(): array {
     ];
 }
 
-function makeMatrixRecord(int $n, int $shards): array {
+function makeMatrixRecord(int $n, int $shards): array
+{
     return ['u' => 'u' . $n, 'g' => 'g' . ($n % max(1, 32 * $shards)), 'n' => $n];
 }
 
-function makeRecord(int $n): array {
+function makeRecord(int $n): array
+{
     return [
         'n' => $n,
         'c' => 'c' . ($n % 5),
@@ -105,8 +109,11 @@ function makeRecord(int $n): array {
  * kind: warm (k timed operations after 3 untimed ones), cold (new noneDB + first operation),
  *       bulk (one timed operation after the index is loaded), conc (parallel processes)
  */
-function workloads(): array {
-    $key = function () { return mt_rand(0, 9999); };
+function workloads(): array
+{
+    $key = function () {
+        return mt_rand(0, 9999);
+    };
     $box = function () {
         $x = mt_rand(-170, 160);
         $y = mt_rand(-80, 70);
@@ -115,58 +122,110 @@ function workloads(): array {
     $w = [];
     // Single operations, warm cache
     $w['find_key_warm'] = ['fixture' => 'plain10k', 'kind' => 'warm', 'k' => 2000,
-        'op' => function ($db) use ($key) { $db->find(GATE_DB, ['key' => $key()]); }];
+        'op' => function ($db) use ($key) {
+            $db->find(GATE_DB, ['key' => $key()]);
+        }];
     $w['insert_one_100_warm'] = ['fixture' => 'plain100', 'kind' => 'warm', 'k' => 150,
-        'op' => function ($db, $i) { $db->insert(GATE_DB, makeRecord(100000 + $i)); }];
+        'op' => function ($db, $i) {
+            $db->insert(GATE_DB, makeRecord(100000 + $i));
+        }];
     $w['insert_one_10k_warm'] = ['fixture' => 'plain10k', 'kind' => 'warm', 'k' => 40,
-        'op' => function ($db, $i) { $db->insert(GATE_DB, makeRecord(100000 + $i)); }];
+        'op' => function ($db, $i) {
+            $db->insert(GATE_DB, makeRecord(100000 + $i));
+        }];
     $w['update_one_10k_warm'] = ['fixture' => 'plain10k', 'kind' => 'warm', 'k' => 40,
-        'op' => function ($db, $i) use ($key) { $db->update(GATE_DB, [['key' => $key()], ['set' => ['p' => $i + 0.5]]]); }];
+        'op' => function ($db, $i) use ($key) {
+            $db->update(GATE_DB, [['key' => $key()], ['set' => ['p' => $i + 0.5]]]);
+        }];
     $w['delete_one_10k_warm'] = ['fixture' => 'plain10k', 'kind' => 'warm', 'k' => 100,
-        'op' => function ($db, $i) { $db->delete(GATE_DB, ['key' => ($i * 2477) % 10000]); }];
+        'op' => function ($db, $i) {
+            $db->delete(GATE_DB, ['key' => ($i * 2477) % 10000]);
+        }];
     $w['insert_one_indexed_warm'] = ['fixture' => 'indexed10k', 'kind' => 'warm', 'k' => 40,
-        'op' => function ($db, $i) { $db->insert(GATE_DB, makeRecord(100000 + $i)); }];
+        'op' => function ($db, $i) {
+            $db->insert(GATE_DB, makeRecord(100000 + $i));
+        }];
     // Updates of an unindexed field next to two field indexes: 400 lines reach an index checkpoint (64 KiB)
     $w['update_indexed_10k_warm'] = ['fixture' => 'fields10k', 'kind' => 'warm', 'k' => 400,
-        'op' => function ($db, $i) { $db->update(GATE_DB, [['key' => (($i + 10) * 2477) % 10000], ['set' => ['n2' => $i]]]); }];
+        'op' => function ($db, $i) {
+            $db->update(GATE_DB, [['key' => (($i + 10) * 2477) % 10000], ['set' => ['n2' => $i]]]);
+        }];
     // A range on an indexed numeric field (about 5% of the records)
     $w['range_indexed_warm'] = ['fixture' => 'fields10k', 'kind' => 'warm', 'k' => 20,
-        'op' => function ($db) { $x = mt_rand(0, 9500) / 100; $db->between(GATE_DB, 'p', $x, $x + 5); }];
+        'op' => function ($db) {
+            $x = mt_rand(0, 9500) / 100;
+            $db->between(GATE_DB, 'p', $x, $x + 5);
+        }];
     $w['find_indexed_eq_warm'] = ['fixture' => 'indexed10k', 'kind' => 'warm', 'k' => 60,
-        'op' => function ($db) { $db->find(GATE_DB, ['g' => 'g' . mt_rand(0, 99)]); }];
+        'op' => function ($db) {
+            $db->find(GATE_DB, ['g' => 'g' . mt_rand(0, 99)]);
+        }];
     $w['count_filter_warm'] = ['fixture' => 'plain10k', 'kind' => 'warm', 'k' => 4,
-        'op' => function ($db) { $db->count(GATE_DB, ['c' => 'c' . mt_rand(0, 4)]); }];
+        'op' => function ($db) {
+            $db->count(GATE_DB, ['c' => 'c' . mt_rand(0, 4)]);
+        }];
     $w['sort_limit_warm'] = ['fixture' => 'plain10k', 'kind' => 'warm', 'k' => 4,
-        'op' => function ($db) { $db->query(GATE_DB)->where(['c' => 'c' . mt_rand(0, 4)])->sort('p', 'desc')->limit(10)->get(); }];
+        'op' => function ($db) {
+            $db->query(GATE_DB)->where(['c' => 'c' . mt_rand(0, 4)])->sort('p', 'desc')->limit(10)->get();
+        }];
     $w['within_bbox_warm'] = ['fixture' => 'indexed10k', 'kind' => 'warm', 'k' => 200,
-        'op' => function ($db) use ($box) { $b = $box(); $db->withinBBox(GATE_DB, 'loc', $b[0], $b[1], $b[2], $b[3]); }];
+        'op' => function ($db) use ($box) {
+            $b = $box();
+            $db->withinBBox(GATE_DB, 'loc', $b[0], $b[1], $b[2], $b[3]);
+        }];
     $w['within_distance_warm'] = ['fixture' => 'indexed10k', 'kind' => 'warm', 'k' => 200,
-        'op' => function ($db) { $db->withinDistance(GATE_DB, 'loc', mt_rand(-170, 170), mt_rand(-80, 80), 300000); }];
+        'op' => function ($db) {
+            $db->withinDistance(GATE_DB, 'loc', mt_rand(-170, 170), mt_rand(-80, 80), 300000);
+        }];
     $w['nearest_warm'] = ['fixture' => 'indexed10k', 'kind' => 'warm', 'k' => 120,
-        'op' => function ($db) { $db->nearest(GATE_DB, 'loc', mt_rand(-170, 170), mt_rand(-80, 80), 10); }];
+        'op' => function ($db) {
+            $db->nearest(GATE_DB, 'loc', mt_rand(-170, 170), mt_rand(-80, 80), 10);
+        }];
     $w['sharded_find_key_warm'] = ['fixture' => 'sharded10k', 'kind' => 'warm', 'k' => 2000,
-        'op' => function ($db) use ($key) { $db->find(GATE_DB, ['key' => $key()]); }];
+        'op' => function ($db) use ($key) {
+            $db->find(GATE_DB, ['key' => $key()]);
+        }];
     $w['sharded_find_indexed_warm'] = ['fixture' => 'sharded10k', 'kind' => 'warm', 'k' => 60,
-        'op' => function ($db) { $db->find(GATE_DB, ['g' => 'g' . mt_rand(0, 99)]); }];
+        'op' => function ($db) {
+            $db->find(GATE_DB, ['g' => 'g' . mt_rand(0, 99)]);
+        }];
     $w['sharded_insert_one_warm'] = ['fixture' => 'sharded10k', 'kind' => 'warm', 'k' => 100,
-        'op' => function ($db, $i) { $db->insert(GATE_DB, makeRecord(100000 + $i)); }];
+        'op' => function ($db, $i) {
+            $db->insert(GATE_DB, makeRecord(100000 + $i));
+        }];
     // Store rules: a read of a missing database (the dbDir is checked every time), the first operation
     // after another process changed the epoch (caches dropped, layout and store checked again)
     $w['find_missing_db_warm'] = ['fixture' => 'plain10k', 'kind' => 'warm', 'k' => 400,
-        'op' => function ($db) { $db->find('missing' . mt_rand(0, 9), 0); }];
+        'op' => function ($db) {
+            $db->find('missing' . mt_rand(0, 9), 0);
+        }];
     $w['find_key_after_epoch_change'] = ['fixture' => 'plain10k', 'kind' => 'warm', 'k' => 40,
-        'op' => function ($db) use ($key) { newLockEpoch($GLOBALS['gateDir']); $db->find(GATE_DB, ['key' => $key()]); }];
+        'op' => function ($db) use ($key) {
+            newLockEpoch($GLOBALS['gateDir']);
+            $db->find(GATE_DB, ['key' => $key()]);
+        }];
     // Single operations, cold (new process, empty static caches)
     $w['find_key_cold'] = ['fixture' => 'plain10k', 'kind' => 'cold',
-        'op' => function ($db) use ($key) { $db->find(GATE_DB, ['key' => $key()]); }];
+        'op' => function ($db) use ($key) {
+            $db->find(GATE_DB, ['key' => $key()]);
+        }];
     $w['insert_one_cold'] = ['fixture' => 'plain10k', 'kind' => 'cold',
-        'op' => function ($db) { $db->insert(GATE_DB, makeRecord(100000)); }];
+        'op' => function ($db) {
+            $db->insert(GATE_DB, makeRecord(100000));
+        }];
     $w['find_indexed_cold'] = ['fixture' => 'indexed10k', 'kind' => 'cold',
-        'op' => function ($db) { $db->find(GATE_DB, ['g' => 'g' . mt_rand(0, 99)]); }];
+        'op' => function ($db) {
+            $db->find(GATE_DB, ['g' => 'g' . mt_rand(0, 99)]);
+        }];
     $w['within_bbox_cold'] = ['fixture' => 'indexed10k', 'kind' => 'cold',
-        'op' => function ($db) use ($box) { $b = $box(); $db->withinBBox(GATE_DB, 'loc', $b[0], $b[1], $b[2], $b[3]); }];
+        'op' => function ($db) use ($box) {
+            $b = $box();
+            $db->withinBBox(GATE_DB, 'loc', $b[0], $b[1], $b[2], $b[3]);
+        }];
     $w['sharded_find_indexed_cold'] = ['fixture' => 'sharded10k', 'kind' => 'cold',
-        'op' => function ($db) { $db->find(GATE_DB, ['g' => 'g' . mt_rand(0, 99)]); }];
+        'op' => function ($db) {
+            $db->find(GATE_DB, ['g' => 'g' . mt_rand(0, 99)]);
+        }];
     // Bulk operations
     foreach ([1000 => '1k', 10000 => '10k', 100000 => '100k'] as $size => $label) {
         $w['bulk_insert_' . $label] = ['fixture' => 'empty', 'kind' => 'bulk',
@@ -177,7 +236,9 @@ function workloads(): array {
                 }
                 return $rows;
             },
-            'op' => function ($db, $rows) { $db->insert(GATE_DB, $rows); }];
+            'op' => function ($db, $rows) {
+                $db->insert(GATE_DB, $rows);
+            }];
     }
     $w['sharded_bulk_insert_10k'] = ['fixture' => 'emptySh', 'kind' => 'bulk',
         'prepare' => function () {
@@ -187,15 +248,25 @@ function workloads(): array {
             }
             return $rows;
         },
-        'op' => function ($db, $rows) { $db->insert(GATE_DB, $rows); }];
+        'op' => function ($db, $rows) {
+            $db->insert(GATE_DB, $rows);
+        }];
     $w['find_all_10k'] = ['fixture' => 'plain10k', 'kind' => 'warm', 'k' => 3,
-        'op' => function ($db) { $db->find(GATE_DB, 0); }];
+        'op' => function ($db) {
+            $db->find(GATE_DB, 0);
+        }];
     $w['filter_unindexed_10k'] = ['fixture' => 'plain10k', 'kind' => 'warm', 'k' => 3,
-        'op' => function ($db) { $db->find(GATE_DB, ['c' => 'c' . mt_rand(0, 4)]); }];
+        'op' => function ($db) {
+            $db->find(GATE_DB, ['c' => 'c' . mt_rand(0, 4)]);
+        }];
     $w['bulk_update_10k'] = ['fixture' => 'plain10k', 'kind' => 'bulk',
-        'op' => function ($db) { $db->update(GATE_DB, [['c' => 'c1'], ['set' => ['flag' => true]]]); }];
+        'op' => function ($db) {
+            $db->update(GATE_DB, [['c' => 'c1'], ['set' => ['flag' => true]]]);
+        }];
     $w['bulk_delete_10k'] = ['fixture' => 'plain10k', 'kind' => 'bulk',
-        'op' => function ($db) { $db->delete(GATE_DB, ['c' => 'c1']); }];
+        'op' => function ($db) {
+            $db->delete(GATE_DB, ['c' => 'c1']);
+        }];
     $w['buffer_insert_flush'] = ['fixture' => 'buffer1k', 'kind' => 'bulk',
         'op' => function ($db) {
             for ($i = 0; $i < 1000; $i++) {
@@ -205,15 +276,26 @@ function workloads(): array {
         }];
     // Maintenance (data file replacement, index builds)
     $w['compact_10k'] = ['fixture' => 'garbage10k', 'kind' => 'bulk',
-        'op' => function ($db) { $db->compact(GATE_DB); }];
+        'op' => function ($db) {
+            $db->compact(GATE_DB);
+        }];
     $w['sharded_compact_10k'] = ['fixture' => 'garbageSh10k', 'kind' => 'bulk',
-        'op' => function ($db) { $db->compact(GATE_DB); }];
+        'op' => function ($db) {
+            $db->compact(GATE_DB);
+        }];
     $w['delete_autocompact_10k'] = ['fixture' => 'plain10k', 'kind' => 'bulk', // 40%: crosses the 30% garbage threshold
-        'op' => function ($db) { $db->delete(GATE_DB, ['c' => ['$in' => ['c1', 'c2']]]); }];
+        'op' => function ($db) {
+            $db->delete(GATE_DB, ['c' => 'c1']);
+            $db->delete(GATE_DB, ['c' => 'c2']);
+        }];
     $w['create_field_index_10k'] = ['fixture' => 'plain10k', 'kind' => 'bulk',
-        'op' => function ($db) { $db->createFieldIndex(GATE_DB, 'g'); }];
+        'op' => function ($db) {
+            $db->createFieldIndex(GATE_DB, 'g');
+        }];
     $w['rebuild_index_10k'] = ['fixture' => 'plain10k', 'kind' => 'bulk',
-        'op' => function ($db) { $db->rebuildIndex(GATE_DB); }];
+        'op' => function ($db) {
+            $db->rebuildIndex(GATE_DB);
+        }];
     // Concurrent processes on one database (unit = wall time from a common start)
     $w['conc_writers_4'] = ['fixture' => 'plain10k', 'kind' => 'conc', 'runs' => 30, 'roles' => ['w' => 4], 'k' => ['w' => 60]];
     $w['conc_writers_8'] = ['fixture' => 'plain10k', 'kind' => 'conc', 'runs' => 30, 'roles' => ['w' => 8], 'k' => ['w' => 60]];
@@ -224,17 +306,29 @@ function workloads(): array {
     // (1M records at 1000 shards are too big to copy per run): lookups run before the inserts.
     foreach ([1, 10, 100, 1000] as $shards) {
         $fixture = 'matrix' . $shards;
-        $u = function () use ($shards) { return 'u' . mt_rand(0, $shards * 1000 - 101); };
+        $u = function () use ($shards) {
+            return 'u' . mt_rand(0, $shards * 1000 - 101);
+        };
         $w["m{$shards}_lookup_hit_warm"] = ['fixture' => $fixture, 'kind' => 'warm', 'k' => 200, 'inPlace' => true,
-            'op' => function ($db) use ($u) { $db->find(GATE_DB, ['u' => $u()]); }];
+            'op' => function ($db) use ($u) {
+                $db->find(GATE_DB, ['u' => $u()]);
+            }];
         $w["m{$shards}_lookup_miss_warm"] = ['fixture' => $fixture, 'kind' => 'warm', 'k' => 200, 'inPlace' => true,
-            'op' => function ($db, $i) { $db->find(GATE_DB, ['u' => 'absent' . $i]); }];
+            'op' => function ($db, $i) {
+                $db->find(GATE_DB, ['u' => 'absent' . $i]);
+            }];
         $w["m{$shards}_g_lookup_warm"] = ['fixture' => $fixture, 'kind' => 'warm', 'k' => 100, 'inPlace' => true,
-            'op' => function ($db) use ($shards) { $db->find(GATE_DB, ['g' => 'g' . mt_rand(0, max(1, 32 * $shards) - 1), 'n' => -1]); }];
+            'op' => function ($db) use ($shards) {
+                $db->find(GATE_DB, ['g' => 'g' . mt_rand(0, max(1, 32 * $shards) - 1), 'n' => -1]);
+            }];
         $w["m{$shards}_lookup_hit_cold"] = ['fixture' => $fixture, 'kind' => 'cold', 'inPlace' => true,
-            'op' => function ($db) use ($u) { $db->find(GATE_DB, ['u' => $u()]); }];
+            'op' => function ($db) use ($u) {
+                $db->find(GATE_DB, ['u' => $u()]);
+            }];
         $w["m{$shards}_lookup_miss_cold"] = ['fixture' => $fixture, 'kind' => 'cold', 'inPlace' => true,
-            'op' => function ($db) { $db->find(GATE_DB, ['u' => 'absent']); }];
+            'op' => function ($db) {
+                $db->find(GATE_DB, ['u' => 'absent']);
+            }];
         $w["m{$shards}_insert_warm"] = ['fixture' => $fixture, 'kind' => 'warm', 'k' => 25, 'inPlace' => true,
             'op' => function ($db, $i) use ($shards) {
                 static $next = 0;
@@ -244,17 +338,22 @@ function workloads(): array {
     return $w;
 }
 
-function dbConfig(string $dir, string $fixture, array $extra): array {
+function dbConfig(string $dir, string $fixture, array $extra): array
+{
     $spec = fixtureSpecs()[$fixture];
-    return array_merge(['secretKey' => GATE_SECRET, 'dbDir' => $dir, 'autoCreateDB' => true, 'lockTimeout' => 60],
-        $spec['config'], $extra);
+    return array_merge(
+        ['secretKey' => GATE_SECRET, 'dbDir' => $dir, 'autoCreateDB' => true, 'lockTimeout' => 60],
+        $spec['config'],
+        $extra
+    );
 }
 
 // ======================================================================
 // Child processes
 // ======================================================================
 
-function installErrorHandler(): void {
+function installErrorHandler(): void
+{
     set_error_handler(function ($no, $str, $file, $line) {
         if (!(error_reporting() & $no)) {
             return false; // suppressed with @ by noneDB itself
@@ -263,7 +362,8 @@ function installErrorHandler(): void {
     });
 }
 
-function fixtureMain(array $args): int {
+function fixtureMain(array $args): int
+{
     [$lib, $fixture, $dir, $extraJson] = $args;
     installErrorHandler();
     require $lib;
@@ -307,7 +407,8 @@ function fixtureMain(array $args): int {
 /**
  * One measured run: prints {"unit": seconds, "ops": [seconds...], "mem": bytes}
  */
-function childMain(array $args): int {
+function childMain(array $args): int
+{
     [$lib, $name, $dir, $seed, $extraJson] = $args;
     $GLOBALS['gateDir'] = $dir;
     installErrorHandler();
@@ -372,7 +473,8 @@ function childMain(array $args): int {
     return 0;
 }
 
-function concurrentChildMain(array $args): int {
+function concurrentChildMain(array $args): int
+{
     [$lib, $name, $dir, $role, $k, $startAt, $seed, $extraJson] = $args;
     installErrorHandler();
     mt_srand((int)$seed);
@@ -399,7 +501,8 @@ function concurrentChildMain(array $args): int {
 // Parent: runs
 // ======================================================================
 
-function parseOptions(array $args): array {
+function parseOptions(array $args): array
+{
     $o = [];
     foreach ($args as $a) {
         if (preg_match('/^--([a-z-]+)(?:=(.*))?$/s', $a, $m)) {
@@ -409,7 +512,8 @@ function parseOptions(array $args): array {
     return $o;
 }
 
-function spawn(array $cmd): array {
+function spawn(array $cmd): array
+{
     // Same limits for both libraries; bulk workloads need more than the default 128M
     array_splice($cmd, 1, 0, ['-d', 'memory_limit=-1']);
     $proc = proc_open($cmd, [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
@@ -419,7 +523,8 @@ function spawn(array $cmd): array {
     return [$proc, $pipes];
 }
 
-function collect(array $spawned, string $what): string {
+function collect(array $spawned, string $what): string
+{
     [$proc, $pipes] = $spawned;
     $out = stream_get_contents($pipes[1]);
     $err = stream_get_contents($pipes[2]);
@@ -432,7 +537,8 @@ function collect(array $spawned, string $what): string {
     return $out;
 }
 
-function runChild(array $cmd, string $what): array {
+function runChild(array $cmd, string $what): array
+{
     $out = collect(spawn($cmd), $what);
     $lines = array_values(array_filter(explode("\n", trim($out)), 'strlen'));
     $data = json_decode((string)end($lines), true);
@@ -446,7 +552,8 @@ function runChild(array $cmd, string $what): array {
  * Give the fixture database's lock state record a new epoch, as another process replacing a data file
  * would (both storage layouts: "{gen}:{epoch}[ flags]" padded in place)
  */
-function newLockEpoch(string $dir): void {
+function newLockEpoch(string $dir): void
+{
     foreach (array_merge(glob($dir . '/*.ndb4/LOCK') ?: [], glob($dir . '/*.nonedb.lock') ?: []) as $lock) {
         $fp = fopen($lock, 'c+');
         flock($fp, LOCK_EX);
@@ -460,7 +567,8 @@ function newLockEpoch(string $dir): void {
     }
 }
 
-function removeTree(string $dir): void {
+function removeTree(string $dir): void
+{
     if (!is_dir($dir)) {
         return;
     }
@@ -471,7 +579,8 @@ function removeTree(string $dir): void {
     rmdir($dir);
 }
 
-function copyTree(string $from, string $to): void {
+function copyTree(string $from, string $to): void
+{
     mkdir($to, 0700, true);
     foreach (scandir($from) as $f) {
         if ($f !== '.' && $f !== '..') {
@@ -480,7 +589,8 @@ function copyTree(string $from, string $to): void {
     }
 }
 
-function env(): array {
+function env(): array
+{
     $fs = trim((string)@shell_exec('df -P ' . escapeshellarg(sys_get_temp_dir()) . ' 2>/dev/null | tail -1'));
     return [
         'date' => date('c'),
@@ -493,7 +603,8 @@ function env(): array {
     ];
 }
 
-function runMain(array $o): int {
+function runMain(array $o): int
+{
     foreach (['baseline', 'candidate', 'out'] as $required) {
         if (!isset($o[$required]) || !is_string($o[$required])) {
             fwrite(STDERR, "--$required is required\n");
@@ -585,8 +696,14 @@ function runMain(array $o): int {
         $result['workloads'][$name] = ['kind' => $w['kind'], 'fixture' => $w['fixture'], 'runs' => $runs]
             + analyse($samples, $w['kind'], $aa, $quick);
         $s = $result['workloads'][$name];
-        fwrite(STDERR, sprintf("    median ratio %.3f [%.3f, %.3f] p=%.4f  status=%s\n",
-            $s['median']['ratio'], $s['median']['ci'][0], $s['median']['ci'][1], $s['median']['p'], $s['status']));
+        fwrite(STDERR, sprintf(
+            "    median ratio %.3f [%.3f, %.3f] p=%.4f  status=%s\n",
+            $s['median']['ratio'],
+            $s['median']['ci'][0],
+            $s['median']['ci'][1],
+            $s['median']['p'],
+            $s['status']
+        ));
         // Partial results survive an interrupted run
         file_put_contents($o['out'] . '.partial', json_encode($result, JSON_PRETTY_PRINT | JSON_PRESERVE_ZERO_FRACTION) . "\n");
     }
@@ -605,11 +722,13 @@ function runMain(array $o): int {
     return 0;
 }
 
-function runChildRaw(array $cmd, string $what): void {
+function runChildRaw(array $cmd, string $what): void
+{
     collect(spawn($cmd), $what);
 }
 
-function concurrentRun(string $lib, string $name, array $w, string $dir, int $seed, string $extra): array {
+function concurrentRun(string $lib, string $name, array $w, string $dir, int $seed, string $extra): array
+{
     for ($attempt = 0; $attempt < 3; $attempt++) {
         $startAt = microtime(true) + 1.0 + $attempt;
         $children = [];
@@ -639,7 +758,8 @@ function concurrentRun(string $lib, string $name, array $w, string $dir, int $se
 // Statistics
 // ======================================================================
 
-function quantile(array $sorted, float $p): float {
+function quantile(array $sorted, float $p): float
+{
     $n = count($sorted);
     if ($n === 0) {
         return NAN;
@@ -650,17 +770,20 @@ function quantile(array $sorted, float $p): float {
     return $sorted[$lo] + ($h - $lo) * ($sorted[$hi] - $sorted[$lo]);
 }
 
-function median(array $values): float {
+function median(array $values): float
+{
     sort($values);
     return quantile($values, 0.5);
 }
 
-function p95(array $values): float {
+function p95(array $values): float
+{
     sort($values);
     return quantile($values, 0.95);
 }
 
-function erfcApprox(float $x): float {
+function erfcApprox(float $x): float
+{
     // Numerical Recipes erfcc, fractional error < 1.2e-7
     $z = abs($x);
     $t = 1.0 / (1.0 + 0.5 * $z);
@@ -669,7 +792,8 @@ function erfcApprox(float $x): float {
     return $x >= 0 ? $r : 2.0 - $r;
 }
 
-function normalCdf(float $z): float {
+function normalCdf(float $z): float
+{
     return 0.5 * erfcApprox(-$z / M_SQRT2);
 }
 
@@ -677,7 +801,8 @@ function normalCdf(float $z): float {
  * One-sided Mann-Whitney U test, H1: values of $b tend to be larger than values of $a
  * (normal approximation with tie and continuity correction)
  */
-function mannWhitneyGreater(array $a, array $b): float {
+function mannWhitneyGreater(array $a, array $b): float
+{
     $nA = count($a);
     $nB = count($b);
     $n = $nA + $nB;
@@ -691,7 +816,9 @@ function mannWhitneyGreater(array $a, array $b): float {
     foreach ($b as $v) {
         $all[] = [$v, 1];
     }
-    usort($all, function ($x, $y) { return $x[0] <=> $y[0]; });
+    usort($all, function ($x, $y) {
+        return $x[0] <=> $y[0];
+    });
     $rankB = 0.0;
     $ties = 0.0;
     for ($i = 0; $i < $n;) {
@@ -717,7 +844,8 @@ function mannWhitneyGreater(array $a, array $b): float {
     return 1.0 - normalCdf(($u - $nA * $nB / 2 - 0.5) / sqrt($var));
 }
 
-function hodgesLehmann(array $a, array $b): float {
+function hodgesLehmann(array $a, array $b): float
+{
     $d = [];
     foreach ($a as $x) {
         foreach ($b as $y) {
@@ -731,7 +859,8 @@ function hodgesLehmann(array $a, array $b): float {
  * Percentile bootstrap CI (99%) of stat(B) / stat(A); groups are resampled independently.
  * $a and $b hold whatever $stat takes (samples, or runs of latencies for a cluster bootstrap).
  */
-function bootstrapRatio(array $a, array $b, callable $stat, int $iterations, int $seed): array {
+function bootstrapRatio(array $a, array $b, callable $stat, int $iterations, int $seed): array
+{
     mt_srand($seed);
     $nA = count($a);
     $nB = count($b);
@@ -752,7 +881,8 @@ function bootstrapRatio(array $a, array $b, callable $stat, int $iterations, int
     return [quantile($ratios, 0.005), quantile($ratios, 0.995)];
 }
 
-function analyse(array $samples, string $kind, bool $aa, bool $quick): array {
+function analyse(array $samples, string $kind, bool $aa, bool $quick): array
+{
     $unitA = array_column($samples['A'], 'unit');
     $unitB = array_column($samples['B'], 'unit');
     $medA = median($unitA);
@@ -776,7 +906,9 @@ function analyse(array $samples, string $kind, bool $aa, bool $quick): array {
     $pooledB = $opsB ? array_merge(...$opsB) : [];
     $p95Decides = $kind === 'warm' && count($pooledA) >= 100 && count($pooledB) >= 100;
     if ($p95Decides) {
-        $pool = function (array $runs) { return p95(array_merge(...$runs)); };
+        $pool = function (array $runs) {
+            return p95(array_merge(...$runs));
+        };
         $p95A = p95($pooledA);
         $out['p95'] = ['A' => $p95A, 'B' => p95($pooledB), 'ratio' => $p95A > 0 ? p95($pooledB) / $p95A : INF,
             'ci' => bootstrapRatio($opsA, $opsB, $pool, 1000, 11), 'samples' => [count($pooledA), count($pooledB)]];
@@ -830,11 +962,13 @@ function analyse(array $samples, string $kind, bool $aa, bool $quick): array {
 // Reports
 // ======================================================================
 
-function fmtCi(array $ci): string {
+function fmtCi(array $ci): string
+{
     return sprintf('[%.3f, %.3f]', $ci[0], $ci[1]);
 }
 
-function markdownReport(array $r): string {
+function markdownReport(array $r): string
+{
     $m = $r['meta'];
     $md = "# noneDB performance gate ({$m['mode']})\n\n";
     $md .= "- date: {$m['date']}, PHP {$m['php']}, " . ($m['quick'] ? 'QUICK (no decisions)' : 'full') . ", warm-up " . ($m['warmUp'] ?? 3) . ", {$m['seconds']} s\n";
@@ -851,9 +985,20 @@ function markdownReport(array $r): string {
         if (isset($s['stable'])) {
             $status .= sprintf(' noise ±%.1f%%%s', $s['noise'] * 100, $s['stable'] ? '' : ' UNSTABLE');
         }
-        $md .= sprintf("| %s | %d | %.3f | %.3f | %.3f %s | %.4f | %+.1f%% | %s | %.3f | %s |\n",
-            $name, $s['runs'], $s['median']['A'] * 1000, $s['median']['B'] * 1000, $s['median']['ratio'], fmtCi($s['median']['ci']),
-            $s['median']['p'], $s['median']['hodgesLehmann'] * 100, $p95, $s['memory']['ratio'], $status);
+        $md .= sprintf(
+            "| %s | %d | %.3f | %.3f | %.3f %s | %.4f | %+.1f%% | %s | %.3f | %s |\n",
+            $name,
+            $s['runs'],
+            $s['median']['A'] * 1000,
+            $s['median']['B'] * 1000,
+            $s['median']['ratio'],
+            fmtCi($s['median']['ci']),
+            $s['median']['p'],
+            $s['median']['hodgesLehmann'] * 100,
+            $p95,
+            $s['memory']['ratio'],
+            $status
+        );
     }
     return $md;
 }
@@ -862,7 +1007,8 @@ function markdownReport(array $r): string {
  * Absolute budgets for the fixed costs of the fail-closed store (user's decision, 2026-10-28): seconds a
  * workload may add per operation before its time counts as a regression. Every cold workload (a new instance and its first operation) has the cold-open budget.
  */
-function timeBudget(string $name, array $workload): ?float {
+function timeBudget(string $name, array $workload): ?float
+{
     $budgets = ['find_missing_db_warm' => 0.0001, 'find_key_after_epoch_change' => 0.0001];
     if (isset($budgets[$name])) {
         return $budgets[$name];
@@ -871,14 +1017,18 @@ function timeBudget(string $name, array $workload): ?float {
 }
 
 /** Median seconds a run of a workload adds per operation (warm: a run is k operations) */
-function addedPerOperation(array $result, array $workload): float {
+function addedPerOperation(array $result, array $workload): float
+{
     $k = ($workload['kind'] ?? null) === 'warm' ? (int)$workload['k'] : 1;
     return ($result['median']['B'] - $result['median']['A']) / max(1, $k);
 }
 
-function verifyMain(array $args): int {
+function verifyMain(array $args): int
+{
     $o = parseOptions($args);
-    $files = array_values(array_filter($args, function ($a) { return strncmp($a, '--', 2) !== 0; }));
+    $files = array_values(array_filter($args, function ($a) {
+        return strncmp($a, '--', 2) !== 0;
+    }));
     if (count($files) !== 2) {
         fwrite(STDERR, "verify needs two run files\n");
         return 2;
@@ -912,8 +1062,10 @@ function verifyMain(array $args): int {
         if ($both && $budget !== null && $timeOnly === []
             && max(addedPerOperation($first, $definition), addedPerOperation($second, $definition)) <= $budget) {
             // The time regression is a fixed cost within its absolute budget (both runs)
-            $verdict = sprintf('within budget (+%.3f ms ≤ %.2f ms per operation)', 1000 * max(addedPerOperation($first, $definition),
-                addedPerOperation($second, $definition)), 1000 * $budget);
+            $verdict = sprintf('within budget (+%.3f ms ≤ %.2f ms per operation)', 1000 * max(
+                addedPerOperation($first, $definition),
+                addedPerOperation($second, $definition)
+            ), 1000 * $budget);
         } elseif ($both) {
             $verdict = 'VERIFIED REGRESSION (' . implode(', ', $both) . ')';
             $verified++;
@@ -924,8 +1076,15 @@ function verifyMain(array $args): int {
         } else {
             $verdict = 'no verified change';
         }
-        $md .= sprintf("| %s | %s %.3f | %s %.3f | %s |\n", $name, $first['status'], $first['median']['ratio'],
-            $second['status'], $second['median']['ratio'], $verdict);
+        $md .= sprintf(
+            "| %s | %s %.3f | %s %.3f | %s |\n",
+            $name,
+            $first['status'],
+            $first['median']['ratio'],
+            $second['status'],
+            $second['median']['ratio'],
+            $verdict
+        );
     }
     $md .= "\nVerified regressions: $verified\n";
     if (isset($o['md']) && is_string($o['md'])) {

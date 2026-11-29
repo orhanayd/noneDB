@@ -98,7 +98,8 @@ class RTreeTest extends RegressionTestCase
                         $this->assertSame(
                             array_column($plain->withinDistance('sp', 'g', $x, $y, $radius, ['includeDistance' => true]), '_distance', 'key'),
                             array_column($db->withinDistance('sp', 'g', $x, $y, $radius, ['includeDistance' => true]), '_distance', 'key'),
-                            'withinDistance ' . json_encode([$config, $round, $x, $y, $radius]));
+                            'withinDistance ' . json_encode([$config, $round, $x, $y, $radius])
+                        );
                         $this->assertSame(array_column($plain->nearest('sp', 'g', $x, $y, 3), 'key'), array_column($db->nearest('sp', 'g', $x, $y, 3), 'key'));
                     }
                 }
@@ -112,7 +113,9 @@ class RTreeTest extends RegressionTestCase
     {
         mt_srand(5);
         $db = $this->db(['shardingEnabled' => false]);
-        $tree = (function () { return $this->newRTree('g', 4); })->call(\noneDB\Tests\Support\Testing::service($db, 'newRTree'));
+        $tree = (function () {
+            return $this->newRTree('g', 4);
+        })->call(\noneDB\Tests\Support\Testing::service($db, 'newRTree'));
         $boxes = [];
         $op = function (string $method, ...$args) use ($db, &$tree) {
             return (function () use ($method, $args, &$tree) {
@@ -154,7 +157,9 @@ class RTreeTest extends RegressionTestCase
         $this->assertSame($boxes, $seen);
         $this->assertSame(count($boxes), $tree['cnt']);
         // Bulk load gives the same answers as the tree built one by one
-        $bulk = (function () { return $this->newRTree('g', 4); })->call(\noneDB\Tests\Support\Testing::service($db, 'newRTree'));
+        $bulk = (function () {
+            return $this->newRTree('g', 4);
+        })->call(\noneDB\Tests\Support\Testing::service($db, 'newRTree'));
         (function () use (&$bulk, $boxes) {
             // The entries as columns: keys, then the boxes' minX, minY, maxX, maxY
             $columns = [[], [], [], [], []];
@@ -171,7 +176,9 @@ class RTreeTest extends RegressionTestCase
             $y = mt_rand(-1000, 1000);
             $query = [[$x, $y, $x + 200, $y + 200]];
             $a = $op('rtreeSearch', $query);
-            $b = (function () use ($bulk, $query) { return $this->rtreeSearch($bulk, $query); })->call(\noneDB\Tests\Support\Testing::service($db, 'newRTree'));
+            $b = (function () use ($bulk, $query) {
+                return $this->rtreeSearch($bulk, $query);
+            })->call(\noneDB\Tests\Support\Testing::service($db, 'newRTree'));
             sort($a);
             sort($b);
             $expected = [];
@@ -238,7 +245,9 @@ class RTreeTest extends RegressionTestCase
     {
         $db = $this->db(['shardingEnabled' => false]);
         $db->createSpatialIndex('wt', 'g');
-        $db->insert('wt', array_map(function ($n) { return ['g' => ['type' => 'Point', 'coordinates' => [$n / 10, 1]]]; }, range(0, 99)));
+        $db->insert('wt', array_map(function ($n) {
+            return ['g' => ['type' => 'Point', 'coordinates' => [$n / 10, 1]]];
+        }, range(0, 99)));
         $file = $this->dbPath('wt', 'rx', 'g');
         $bytes = file_get_contents($file);
         for ($i = 0; $i < 10; $i++) {

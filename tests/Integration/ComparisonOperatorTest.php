@@ -1,4 +1,5 @@
 <?php
+
 /**
  * Comparison Operator Tests
  * MongoDB-style operators: $gt, $gte, $lt, $lte, $ne, $eq, $in, $nin, $exists, $like, $regex, $contains

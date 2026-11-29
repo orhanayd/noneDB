@@ -2,7 +2,6 @@
 
 namespace noneDB\Tests;
 
-
 /**
  * Base class for the CODE_REVIEW.md regression tests.
  *
@@ -76,6 +75,12 @@ abstract class RegressionTestCase extends noneDBTestCase
     protected function childDb(array $config = []): string
     {
         $config = array_merge(['secretKey' => self::SECRET, 'dbDir' => $this->testDbDir], $config);
+        if (getenv('NONEDB_CACHE_CHECK_SINK') && !isset($config['lockTimeout'])) {
+            // A NONEDB_CACHE_CHECK run: every session of every process holds its lock while it is checked, and locks
+            // are not fair (a process that takes turns with others can wait for all of them): a test that sets no
+            // timeout of its own is not about waiting, so its processes wait as long as the check needs
+            $config['lockTimeout'] = 120;
+        }
         return 'new \noneDB(' . var_export($config, true) . ')';
     }
 
@@ -87,23 +92,45 @@ abstract class RegressionTestCase extends noneDBTestCase
     {
         $path = sys_get_temp_dir() . '/nonedb_regression_' . bin2hex(random_bytes(6)) . '.php';
         // The test build (test seams included) and the test interface, as in this process
+        // In a NONEDB_CACHE_CHECK run (noneDBTestCase::setUp) the process checks its lock sessions as this one does
+        $check = "if (getenv('NONEDB_CACHE_CHECK_SINK')) {\n    require " . var_export(realpath(__DIR__ . '/Support/Formats.php'), true)
+            . ";\n    require " . var_export(realpath(__DIR__ . '/Support/CacheCoherence.php'), true)
+            . ";\n    \\noneDB\\Tests\\Support\\CacheCoherence::enable(" . self::CACHE_CHECK_LIMIT . ", getenv('NONEDB_CACHE_CHECK_SINK'));\n}\n";
         file_put_contents($path, "<?php\nerror_reporting(E_ALL);\nini_set('display_errors', 'stderr');\nrequire " . var_export(NONEDB_TEST_LIBRARY, true)
-            . ";\nrequire " . var_export(realpath(__DIR__ . '/Support/Testing.php'), true) . ";\n" . $body);
+            . ";\nrequire " . var_export(realpath(__DIR__ . '/Support/Testing.php'), true) . ";\n" . $check . $body);
         $this->tempFiles[] = $path;
         return $path;
     }
 
     /**
-     * Run PHP code in a separate process and return its stdout (stderr appended)
+     * Run PHP code in a separate process and return its stdout (stderr into it). No shell: the arguments arrive as
+     * they are given (on Windows escapeshellarg() turns every double quote into a space, so JSON would not)
      */
-    protected function runChild(string $body, array $args = []): string
+    protected function runChild(string $body, array $args = [], array $flags = []): string
     {
         $script = $this->childScript($body);
-        $cmd = escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg($script);
-        foreach ($args as $arg) {
-            $cmd .= ' ' . escapeshellarg((string)$arg);
+        $command = array_merge([PHP_BINARY], $flags, [$script], array_map('strval', $args));
+        $process = proc_open($command, [1 => ['pipe', 'w'], 2 => ['redirect', 1]], $pipes);
+        $output = stream_get_contents($pipes[1]);
+        fclose($pipes[1]);
+        proc_close($process);
+        return trim((string)$output);
+    }
+
+    /** @return string[] The flags that turn opcache on for a command-line process, or [] where there is none */
+    protected function opcacheFlags(): array
+    {
+        $flags = ['-d', 'opcache.enable=1', '-d', 'opcache.enable_cli=1', '-d', 'opcache.file_update_protection=0'];
+        foreach ([[], ['-d', 'zend_extension=opcache']] as $load) {
+            $probe = array_merge([PHP_BINARY], $load, $flags, ['-r', 'echo (int)(function_exists("opcache_get_status") && (opcache_get_status(false)["opcache_enabled"] ?? false));']);
+            $process = proc_open($probe, [1 => ['pipe', 'w'], 2 => ['file', self::NULL_DEVICE, 'w']], $pipes);
+            $answer = stream_get_contents($pipes[1]);
+            proc_close($process);
+            if (trim((string)$answer) === '1') {
+                return array_merge($load, $flags);
+            }
         }
-        return trim((string)shell_exec($cmd . ' 2>&1'));
+        return [];
     }
 
     /**
@@ -140,7 +167,7 @@ abstract class RegressionTestCase extends noneDBTestCase
      */
     protected function lockState(string $dbName): array
     {
-        $tokens = explode(' ', trim((string)file_get_contents($this->dbPath($dbName, 'lock')), " \0"));
+        $tokens = explode(' ', trim(\noneDB\Tests\Support\Formats::lockFileBytes($this->dbPath($dbName, 'lock'), 0, 128), " \0")); // the record: what follows is the transaction area
         $state = (string)array_shift($tokens);
         $epoch = strpos($state, ':') !== false ? substr($state, strpos($state, ':') + 1) : null;
         return ['gen' => (int)$state, 'epoch' => $epoch, 'flags' => array_values(array_filter($tokens, 'strlen'))];
@@ -169,7 +196,12 @@ abstract class RegressionTestCase extends noneDBTestCase
      */
     protected function plain(array $records): array
     {
-        usort($records, function ($a, $b) { return $a['key'] <=> $b['key']; });
-        return array_map(function ($r) { unset($r['key']); return $r; }, $records);
+        usort($records, function ($a, $b) {
+            return $a['key'] <=> $b['key'];
+        });
+        return array_map(function ($r) {
+            unset($r['key']);
+            return $r;
+        }, $records);
     }
 }

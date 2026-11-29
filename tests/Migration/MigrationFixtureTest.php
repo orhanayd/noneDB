@@ -86,6 +86,7 @@ class MigrationFixtureTest extends MigrationTestCase
                 foreach ($migrated as $db_name) {
                     $this->assertDatabase($label, $db, $scan, $db_name, $this->oracleRecords($data, $oracle, $db_name), $fixtureDir, $key, $name);
                 }
+                $this->assertSame([], glob($dir . '*.ndb4/generations/*/rules'), "$label: the tool writes no rules file");
             } else {
                 try {
                     $this->v4($dir)->find('users', 0);
@@ -116,7 +117,11 @@ class MigrationFixtureTest extends MigrationTestCase
         $label .= " $name";
         $this->assertSame($expected, $this->v4Records($db, $name), "$label: records");
         $this->assertSame(count($expected), $db->count($name), "$label: count");
-        $this->assertTrue($db->checkIntegrity($name)['ok'], "$label: checkIntegrity");
+        $integrity = $db->checkIntegrity($name);
+        $this->assertTrue($integrity['ok'], "$label: checkIntegrity");
+        // The tool's own checks read this `ok` (Verifier::totals(), Migration::finish()). It is also false for rules
+        // that don't hold (SPEC §9.4), which a migrated database can't have: the tool writes none
+        $this->assertSame(['ok' => true, 'file' => 'none', 'violations' => []], $integrity['rules'], "$label: no rules");
         $info = $db->getShardInfo($name);
         $this->assertSame($this->expectedNextKey($fixtureDir, $key, $name, $expected), $info['nextKey'], "$label: next key (§5)");
         $meta = json_decode((string)@file_get_contents($fixtureDir . '/' . hash_pbkdf2('sha256', $name, $key, 1000, 20) . "-$name.nonedb.meta"), true);
@@ -126,7 +131,9 @@ class MigrationFixtureTest extends MigrationTestCase
         $fields = strpos($fixture, 'field-index') !== false || ($fixture === '3.2-two-databases' && $name === 'orders') ? ['city'] : [];
         $this->assertSame($fields, $db->getFieldIndexes($name)['fields'], "$label: field indexes");
         foreach ($fields === [] ? [] : ['ist', 'ank', 'izm', 'bur', 'van', 'none'] as $city) {
-            $keys = array_keys(array_filter($expected, function ($r) use ($city) { return ($r['city'] ?? null) === $city; }));
+            $keys = array_keys(array_filter($expected, function ($r) use ($city) {
+                return ($r['city'] ?? null) === $city;
+            }));
             $this->assertSame($keys, $this->keysOf($db->find($name, ['city' => $city])), "$label: city $city");
         }
         $spatial = strpos($fixture, 'spatial') !== false;

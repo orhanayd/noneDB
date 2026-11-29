@@ -99,7 +99,9 @@ class FieldIndexCheckpointTest extends RegressionTestCase
     {
         $db = $this->db(['shardingEnabled' => false]);
         $db->createFieldIndex('sw', 'c');
-        $db->insert('sw', array_map(function ($n) { return ['c' => 'c' . ($n % 5), 'n' => $n]; }, range(0, 99)));
+        $db->insert('sw', array_map(function ($n) {
+            return ['c' => 'c' . ($n % 5), 'n' => $n];
+        }, range(0, 99)));
         $file = $this->fx('sw', 'c');
         clearstatcache();
         $bytes = file_get_contents($file);
@@ -122,7 +124,7 @@ class FieldIndexCheckpointTest extends RegressionTestCase
     /** @test */
     public function aLongTailIsCheckpointed(): void
     {
-        $db = $this->db(['shardingEnabled' => false]);
+        $db = $this->db(['shardingEnabled' => false, 'cacheMemoryLimit' => 0]); // room for its caches whatever the runner holds
         $db->createFieldIndex('lt', 'c');
         $db->insert('lt', ['c' => 'first']);
         $before = $this->header($this->fx('lt', 'c'))['s'];
@@ -132,7 +134,9 @@ class FieldIndexCheckpointTest extends RegressionTestCase
         $covered = $before;
         $checkpoints = 0;
         for ($i = 0; $i < 30; $i++) {
-            $db->insert('lt', array_map(function ($n) use ($i) { return ['c' => 'c' . ($n % 7), 'pad' => str_repeat('x', 100), 'i' => $i]; }, range(0, 19)));
+            $db->insert('lt', array_map(function ($n) use ($i) {
+                return ['c' => 'c' . ($n % 7), 'pad' => str_repeat('x', 100), 'i' => $i];
+            }, range(0, 19)));
             clearstatcache();
             if (filesize($data) - $covered >= 65536) {
                 $covered = filesize($data);
@@ -147,6 +151,44 @@ class FieldIndexCheckpointTest extends RegressionTestCase
         $this->assertSame(1, $after['v']); // STORAGE_FORMAT.md §6.5.1
         $this->assertSame('fx', $after['kind']);
         $this->assertCount(90, $db->find('lt', ['c' => 'c3']));
+    }
+
+    /**
+     * @test The same rule for an R-tree (STORAGE_FORMAT.md §6.5: derived files are written at session end past a
+     * threshold): a writer that holds the tree, and no field index, checkpoints it once 64 KiB of data are new
+     */
+    public function aLongTailOfAnRTreeIsCheckpointedByTheWriterThatHoldsIt(): void
+    {
+        \noneDB::clearStaticCache();
+        $db = $this->db(['shardingEnabled' => false, 'cacheMemoryLimit' => 0]); // room for its caches whatever the runner holds
+        $db->insert('rt', ['loc' => ['type' => 'Point', 'coordinates' => [1, 1]]]);
+        $db->createSpatialIndex('rt', 'loc');
+        $this->assertCount(1, $db->withinBBox('rt', 'loc', 0, 0, 2, 2), 'the process holds the tree');
+        // ... and nothing else of an index: the list of the indexes it read is held beside the field indexes, and is
+        // dropped here as the cache limit drops it when it was used least recently
+        \noneDB\Tests\Support\Testing::set('staticFieldIndexCache', []);
+        $this->assertNotSame([], $this->getStatic('staticSpatialIndexCache'));
+        $rx = $this->dbPath('rt', 'rx', 'loc');
+        $before = $this->header($rx)['s'];
+        $data = $this->dbPath('rt', 'data');
+        $covered = $before;
+        $checkpoints = 0;
+        for ($i = 0; $i < 30; $i++) {
+            $db->insert('rt', array_map(function ($n) use ($i) {
+                return ['loc' => ['type' => 'Point', 'coordinates' => [$n % 10, $i % 10]], 'pad' => str_repeat('x', 100), 'i' => $i];
+            }, range(0, 19)));
+            clearstatcache();
+            if (filesize($data) - $covered >= 65536) {
+                $covered = filesize($data);
+                $checkpoints++;
+            }
+        }
+        clearstatcache();
+        $after = $this->header($rx);
+        $this->assertGreaterThanOrEqual(1, $checkpoints, 'precondition: more than 64 KiB written');
+        $this->assertGreaterThan($before, $after['s'], 'checkpointed after about 64 KiB of data');
+        $this->assertSame($covered, $after['s'], 'at the end of the last session that reached 64 KiB');
+        $this->assertCount(60, $db->withinBBox('rt', 'loc', 2.5, -1, 3.5, 10));
     }
 
     /** @test */
@@ -165,7 +207,10 @@ class FieldIndexCheckpointTest extends RegressionTestCase
             $shard = $sharded ? 1 : null;
             $fx = $this->fx('wr', 'c', $shard);
             $rx = $this->dbPath('wr', 'rx', 'loc', $shard);
-            $files = function () use ($fx, $rx) { clearstatcache(); return [file_get_contents($fx), file_get_contents($rx)]; };
+            $files = function () use ($fx, $rx) {
+                clearstatcache();
+                return [file_get_contents($fx), file_get_contents($rx)];
+            };
             \noneDB::clearStaticCache();
             $writer = $this->db($config);
             $before = $files();
@@ -175,8 +220,12 @@ class FieldIndexCheckpointTest extends RegressionTestCase
                 }, range(0, 19)));
             }
             $this->assertSame($before, $files(), 'the writer wrote no index file');
-            $loaded = array_filter(array_keys($this->getStatic('staticFieldIndexCache') + $this->getStatic('staticSpatialIndexCache')),
-                function ($key) { return preg_match('~(^|[./])(fx|rx)($|\.)~', basename($key)) === 1; }); // a segment's .fx / .rx
+            $loaded = array_filter(
+                array_keys($this->getStatic('staticFieldIndexCache') + $this->getStatic('staticSpatialIndexCache')),
+                function ($key) {
+                    return preg_match('~(^|[./])(fx|rx)($|\.)~', basename($key)) === 1;
+                }
+            ); // a segment's .fx / .rx
             $this->assertSame([], array_values($loaded), 'and loaded none');
             $this->assertTrue($writer->checkIntegrity('wr')['ok']);
             $this->assertSame($before, $files(), 'checkIntegrity() writes nothing');
@@ -210,12 +259,18 @@ class FieldIndexCheckpointTest extends RegressionTestCase
         $db = $this->db(['shardingEnabled' => false]);
         $db->createFieldIndex('old', 'c');
         $db->createFieldIndex('old', 'd');
-        $db->insert('old', array_map(function ($n) { return ['c' => 'c' . ($n % 3), 'd' => $n % 2]; }, range(0, 9)));
+        $db->insert('old', array_map(function ($n) {
+            return ['c' => 'c' . ($n % 3), 'd' => $n % 2];
+        }, range(0, 9)));
         $stale = file_get_contents($this->fx('old', 'c'));
-        $db->insert('old', array_map(function ($n) { return ['c' => 'c' . ($n % 3), 'd' => $n % 2, 'pad' => str_repeat('y', 300)]; }, range(0, 299)));
+        $db->insert('old', array_map(function ($n) {
+            return ['c' => 'c' . ($n % 3), 'd' => $n % 2, 'pad' => str_repeat('y', 300)];
+        }, range(0, 299)));
         $db->update('old', [['c' => 'c1'], ['set' => ['c' => 'c4']]]);
         $plain = $this->db(['shardingEnabled' => false, 'fieldIndexEnabled' => false]);
-        $expect = function ($field, $value) use ($plain) { return array_column($plain->find('old', [$field => $value]), 'key'); };
+        $expect = function ($field, $value) use ($plain) {
+            return array_column($plain->find('old', [$field => $value]), 'key');
+        };
 
         // An older checkpoint of the same data file: its tail is replayed
         file_put_contents($this->fx('old', 'c'), $stale);
@@ -252,7 +307,9 @@ class FieldIndexCheckpointTest extends RegressionTestCase
         foreach (['city', 'City', $long] as $field) {
             $this->assertTrue($db->createFieldIndex('cv', $field)['success'], $field);
         }
-        $db->insert('cv', array_map(function ($n) use ($long) { return ['city' => 'a' . ($n % 2), 'City' => 'b' . ($n % 3), $long => $n % 4]; }, range(0, 19)));
+        $db->insert('cv', array_map(function ($n) use ($long) {
+            return ['city' => 'a' . ($n % 2), 'City' => 'b' . ($n % 3), $long => $n % 4];
+        }, range(0, 19)));
         $plain = $this->db(['shardSize' => 5, 'fieldIndexEnabled' => false]);
         foreach ([['city', 'a1'], ['City', 'b2'], [$long, 3]] as [$field, $value]) {
             $this->assertSame(array_column($plain->find('cv', [$field => $value]), 'key'), array_column($db->find('cv', [$field => $value]), 'key'));

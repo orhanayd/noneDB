@@ -86,7 +86,9 @@ class DurabilityConfigTest extends RegressionTestCase
     /** @test §1 on the platform the tests run on (no override) */
     public function theRealPlatformDecides(): void
     {
-        $code = $this->code(function () { $this->db(['durability' => 'durable']); });
+        $code = $this->code(function () {
+            $this->db(['durability' => 'durable']);
+        });
         if (PHP_OS_FAMILY === 'Linux') {
             $this->assertNull($code);
         } else {
@@ -154,7 +156,10 @@ class DurabilityConfigTest extends RegressionTestCase
     public function operationsAreNamed(): void
     {
         $db = $this->db(['shardingEnabled' => false]);
-        $op = function () use ($db) { $last = $db->getDurability()['lastOperation']; return $last === null ? null : [$last['op'], $last['db'], $last['outcome']]; };
+        $op = function () use ($db) {
+            $last = $db->getDurability()['lastOperation'];
+            return $last === null ? null : [$last['op'], $last['db'], $last['outcome']];
+        };
         $db->createDB('ops');
         $this->assertSame(['createDB', 'ops', 'committed'], $op());
         $db->insert('ops', [['v' => 1], ['v' => 2], ['v' => 3]]);
@@ -194,13 +199,15 @@ class DurabilityConfigTest extends RegressionTestCase
         Testing::set('syncFn', function ($handle, string $kind, $path) {
             return !($kind === 'file' && substr((string)$path, -11) === '/main.jsonl');
         });
+        $thrown = null;
         try {
             $db->insert('err', ['v' => 2]);
-            $this->fail('a failed sync must fail the write');
         } catch (\RuntimeException $e) {
-            $this->assertStringNotContainsString($this->testDbDir, $e->getMessage());
-            $this->assertStringNotContainsString(self::SECRET, $e->getMessage());
+            $thrown = $e;
         }
+        $this->assertNotNull($thrown, 'a failed sync must fail the write');
+        $this->assertStringNotContainsString($this->testDbDir, $thrown->getMessage());
+        $this->assertStringNotContainsString(self::SECRET, $thrown->getMessage());
         Testing::set('syncFn', null);
         $error = $db->getDurability()['lastSyncError'];
         $this->assertSame(['path', 'op', 'time'], array_keys($error));

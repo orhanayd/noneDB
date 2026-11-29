@@ -19,7 +19,9 @@ class ShardFiltersTest extends noneDBTestCase
             'none' => [],
             'one' => ['sx'],
             'integers' => ['i1', 'i2', 'i-7', 'i9223372036854775807'],
-            'many' => array_map(function ($n) { return 's' . "user{$n}@test.com"; }, range(0, 9999)),
+            'many' => array_map(function ($n) {
+                return 's' . "user{$n}@test.com";
+            }, range(0, 9999)),
         ];
         foreach ([64, 2048, 1 << 19] as $bits) {
             foreach ($sets as $label => $ids) {
@@ -31,7 +33,10 @@ class ShardFiltersTest extends noneDBTestCase
     /**
      * @test §6.5.2 "Lookup": from a body held in memory, the shards a value may be in are those whose filter has all six of
      * its probe bits, ascending. Filters and pages from the test's own model; one page, many, and pages of a single row;
-     * values present, and values of no shard (a saturated filter holds them too, by the model)
+     * values present, and values of no shard (a saturated filter holds them too, by the model). Its own process: the
+     * bodies of the larger cases are megabytes, and the runner's peak counts for the engine in every later test
+     * (CacheManager::evictBetweenSegments(): a process near memory_limit).
+     * @runInSeparateProcess
      */
     public function aHeldBodyAnswersWithTheShardsWhoseFiltersHoldTheValue(): void
     {
@@ -43,7 +48,9 @@ class ShardFiltersTest extends noneDBTestCase
             $filters = [];
             $present = [];
             for ($shard = 0; $shard < $shards; $shard++) {
-                $ids = array_map(function ($n) use ($shard) { return "s$shard-$n"; }, range(0, 19));
+                $ids = array_map(function ($n) use ($shard) {
+                    return "s$shard-$n";
+                }, range(0, 19));
                 $present = array_merge($present, array_slice($ids, 0, 2));
                 $filters[$shard] = $this->shardFilterOfIds($ids, $bits);
                 foreach ($ids as $id) {
@@ -53,7 +60,9 @@ class ShardFiltersTest extends noneDBTestCase
                     }
                 }
             }
-            foreach (array_merge($present, array_map(function ($n) { return "none$n"; }, range(0, 199))) as $id) {
+            foreach (array_merge($present, array_map(function ($n) {
+                return "none$n";
+            }, range(0, 199))) as $id) {
                 $expected = [];
                 foreach ($filters as $shard => $filter) {
                     $all = true;
@@ -94,8 +103,11 @@ class ShardFiltersTest extends noneDBTestCase
                 }
                 $label = "width $width ($per rows per page), shard $shard, page $page";
                 $this->assertSame($expected, Testing::callStatic('ShardFilters::withColumn', $rows, $first, $rb, $shard, $filter), $label);
-                $this->assertSame(str_repeat("\0", $per * $rb) | ($expected & $this->columnOnly($per, $rb, $shard)),
-                    Testing::callStatic('ShardFilters::withColumn', str_repeat("\0", $per * $rb), $first, $rb, $shard, $filter), "$label, from empty rows");
+                $this->assertSame(
+                    str_repeat("\0", $per * $rb) | ($expected & $this->columnOnly($per, $rb, $shard)),
+                    Testing::callStatic('ShardFilters::withColumn', str_repeat("\0", $per * $rb), $first, $rb, $shard, $filter),
+                    "$label, from empty rows"
+                );
             }
         }
     }

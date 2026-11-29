@@ -70,7 +70,9 @@ class CacheLimitTest extends RegressionTestCase
     {
         $config = ['shardSize' => 10];
         $db = $this->db($config);
-        $db->insert('held', array_map(function ($n) { return ['g' => 'g' . intdiv($n, 10)]; }, range(0, 99)));
+        $db->insert('held', array_map(function ($n) {
+            return ['g' => 'g' . intdiv($n, 10)];
+        }, range(0, 99)));
         $db->createFieldIndex('held', 'g');
         $gfx = $this->dbPath('held', 'gfx', 'g');
         [$before, $filters] = $this->readGlobalFieldFile($gfx);
@@ -91,8 +93,11 @@ class CacheLimitTest extends RegressionTestCase
                 $seen['kept'] = isset(Testing::get('staticFieldIndexCache')[$gfx]['cols'][3]);
             });
         })->call(Testing::engine($db));
-        $this->assertSame(['g3' => [30, 31, 32, 33, 34, 36, 37, 38, 39], 'unwritten' => true, 'all' => 100], array_intersect_key($seen, ['g3' => 0, 'unwritten' => 0, 'all' => 0]),
-            'precondition: shard 3\'s index built in the session, its filter not yet written');
+        $this->assertSame(
+            ['g3' => [30, 31, 32, 33, 34, 36, 37, 38, 39], 'unwritten' => true, 'all' => 100],
+            array_intersect_key($seen, ['g3' => 0, 'unwritten' => 0, 'all' => 0]),
+            'precondition: shard 3\'s index built in the session, its filter not yet written'
+        );
         $this->assertGreaterThan(0, $seen['evicted'], 'evicted between the segments of the read');
         $this->assertTrue($seen['kept'], 'the unwritten global index stays');
         [$after, $written] = $this->readGlobalFieldFile($gfx);
@@ -104,7 +109,7 @@ class CacheLimitTest extends RegressionTestCase
 
     /**
      * @test The end of a write session leaves a touched segment whose key index the cache dropped to the next
-     * reader that loads it (docs/STORAGE_FORMAT.md §6.4, CLAUDE.md "Memory"): one write over many segments loads
+     * reader that loads it (docs/STORAGE_FORMAT.md §6.4, docs/ARCHITECTURE.md "Memory"): one write over many segments loads
      * each segment's key index once, the session's end loads none again. Answers stay exact.
      */
     public function aWriteSessionLeavesTheSegmentsTheCacheDroppedToTheirNextReader(): void
@@ -113,7 +118,9 @@ class CacheLimitTest extends RegressionTestCase
         // (each one loads its segment again) out of the operation
         $config = ['shardSize' => 10, 'autoCompactThreshold' => 0.9];
         $db = $this->db($config);
-        $db->insert('drop', array_map(function ($n) { return ['g' => 'g' . ($n % 7)]; }, range(0, 99)));
+        $db->insert('drop', array_map(function ($n) {
+            return ['g' => 'g' . ($n % 7)];
+        }, range(0, 99)));
         $db->createFieldIndex('drop', 'g');
         \noneDB::clearStaticCache();
         $db = $this->db($config + ['cacheMemoryLimit' => 1]);
@@ -122,11 +129,18 @@ class CacheLimitTest extends RegressionTestCase
         $this->assertSame(['n' => 100], $db->update('drop', [[], ['set' => ['seen' => true]]]));
         $this->assertGreaterThan(0, Testing::get('metrics')['evictions'] - $evictions, 'precondition: evicted between the segments');
         $this->assertSame(10, Testing::get('indexStats')['loads'] - $loads, 'each of the 10 key indexes loaded once, none again at the end');
-        $model = array_map(function ($n) { return ['g' => 'g' . ($n % 7), 'seen' => true, 'key' => $n]; }, range(0, 99));
+        $model = array_map(function ($n) {
+            return ['g' => 'g' . ($n % 7), 'seen' => true, 'key' => $n];
+        }, range(0, 99));
         $this->assertSame($model, $this->db($config + ['cacheMemoryLimit' => 0])->find('drop', 0));
         foreach (['g0', 'g3', 'g6'] as $value) {
-            $this->assertSame(array_values(array_filter($model, function ($r) use ($value) { return $r['g'] === $value; })),
-                $db->find('drop', ['g' => $value]), $value);
+            $this->assertSame(
+                array_values(array_filter($model, function ($r) use ($value) {
+                    return $r['g'] === $value;
+                })),
+                $db->find('drop', ['g' => $value]),
+                $value
+            );
         }
     }
 
@@ -138,7 +152,9 @@ class CacheLimitTest extends RegressionTestCase
     public function recountingTheShardsHoldsOneKeyIndexAtATime(): void
     {
         $config = ['shardSize' => 10];
-        $this->db($config)->insert('rc', array_map(function ($n) { return ['n' => $n]; }, range(0, 99)));
+        $this->db($config)->insert('rc', array_map(function ($n) {
+            return ['n' => $n];
+        }, range(0, 99)));
         \noneDB::clearStaticCache();
         $db = $this->db($config + ['cacheMemoryLimit' => 1]);
         $held = null;
@@ -162,19 +178,29 @@ class CacheLimitTest extends RegressionTestCase
     public function integrityChecksAndJoinSnapshotsEvictBetweenSegments(): void
     {
         $config = ['shardSize' => 10];
-        $this->db($config)->insert('ia', array_map(function ($n) { return ['n' => $n, 'g' => 'g' . ($n % 3)]; }, range(0, 99)));
-        $this->db($config)->insert('ib', array_map(function ($n) { return ['n' => $n]; }, range(0, 99)));
+        $this->db($config)->insert('ia', array_map(function ($n) {
+            return ['n' => $n, 'g' => 'g' . ($n % 3)];
+        }, range(0, 99)));
+        $this->db($config)->insert('ib', array_map(function ($n) {
+            return ['n' => $n];
+        }, range(0, 99)));
         $this->db($config)->createFieldIndex('ia', 'g');
         \noneDB::clearStaticCache();
         $db = $this->db($config + ['cacheMemoryLimit' => 1]);
-        $between = function () { return Testing::get('indexStats')['evictionsBetween']; };
+        $between = function () {
+            return Testing::get('indexStats')['evictionsBetween'];
+        };
         $before = $between();
         $this->assertTrue($db->checkIntegrity('ia')['ok']);
         $this->assertGreaterThan($before, $between(), 'checkIntegrity() over 10 shards');
         \noneDB::clearStaticCache();
         $db = $this->db($config + ['cacheMemoryLimit' => 1]);
         $before = $between();
-        $this->assertSame('in', (function () { return $this->withSnapshot(['ia', 'ib'], function () { return 'in'; }); })->call(Testing::engine($db)));
+        $this->assertSame('in', (function () {
+            return $this->withSnapshot(['ia', 'ib'], function () {
+                return 'in';
+            });
+        })->call(Testing::engine($db)));
         $this->assertGreaterThan($before, $between(), 'the snapshot\'s first pass over 2 x 10 shards');
     }
 
@@ -186,7 +212,9 @@ class CacheLimitTest extends RegressionTestCase
     {
         $config = ['shardSize' => 10];
         $db = $this->db($config);
-        $db->insert('es', array_map(function ($n) { return ['n' => $n]; }, range(0, 99)));
+        $db->insert('es', array_map(function ($n) {
+            return ['n' => $n];
+        }, range(0, 99)));
         $this->assertSame(['n' => 30], $db->delete('es', ['key' => range(20, 49)])); // shards 2-4 empty
         \noneDB::clearStaticCache();
         $db = $this->db($config + ['cacheMemoryLimit' => 1]);
@@ -273,7 +301,9 @@ class CacheLimitTest extends RegressionTestCase
     {
         $writer = $this->db(['shardingEnabled' => false]);
         for ($i = 0; $i < 20; $i++) {
-            $writer->insert('db' . $i, array_map(function ($n) use ($i) { return ['i' => $i, 'n' => $n]; }, range(0, 4999)));
+            $writer->insert('db' . $i, array_map(function ($n) use ($i) {
+                return ['i' => $i, 'n' => $n];
+            }, range(0, 4999)));
         }
         \noneDB::clearStaticCache();
         gc_collect_cycles();
@@ -287,7 +317,9 @@ class CacheLimitTest extends RegressionTestCase
         $this->assertGreaterThan(0, $count);
         $this->assertLessThan(20, $count, 'some were dropped');
         // The kept ones are the most recently used: the last $count of the access order
-        $order = array_map(function ($i) { return 'db' . $i; }, range(0, 19));
+        $order = array_map(function ($i) {
+            return 'db' . $i;
+        }, range(0, 19));
         $this->assertSame(array_slice($order, -$count), $kept);
 
         // Using the oldest again: it is loaded again and becomes the newest; the least recently used go
@@ -387,10 +419,14 @@ class CacheLimitTest extends RegressionTestCase
         }
         $db->insert('ev', $rows);
         $db->createFieldIndex('ev', 'g');
-        $expected = array_values(array_filter(range(0, 2999), function ($k) { return $k % 40 === 7; }));
+        $expected = array_values(array_filter(range(0, 2999), function ($k) {
+            return $k % 40 === 7;
+        }));
         \noneDB::clearStaticCache();
         $db = $this->db($config + ['cacheMemoryLimit' => 1]);
-        $within = function () { return $this->stat('indexStats')['evictionsBetween']; };
+        $within = function () {
+            return $this->stat('indexStats')['evictionsBetween'];
+        };
 
         $before = $within();
         $this->assertSame($expected, array_column($db->find('ev', ['g' => 'g7']), 'key'));
@@ -418,10 +454,20 @@ class CacheLimitTest extends RegressionTestCase
      */
     public function nearMemoryLimitTheFreedMemoryGoesBackBetweenSegments(): void
     {
-        $limit = 16 * 1048576;
-        $config = ['shardSize' => 10, 'cacheMemoryLimit' => $limit];
-        $this->db($config)->insert('freed', array_map(function ($n) { return ['n' => $n]; }, range(0, 99)));
+        $this->db(['shardSize' => 10])->insert('freed', array_map(function ($n) {
+            return ['n' => $n];
+        }, range(0, 99)));
         \noneDB::clearStaticCache();
+        // The cache limit of the test lies above what a process holds that has only loaded the library and read the
+        // database (that grows with the library and differs by PHP version: PHP takes memory in chunks of 2 MiB), by
+        // two such chunks
+        $floor = (int)$this->runChild('$db = ' . $this->childDb(['shardSize' => 10, 'cacheMemoryLimit' => 0]) . ';
+            $db->find("freed", ["n" => 7]);
+            gc_mem_caches();
+            echo memory_get_usage(true);');
+        $this->assertGreaterThan(2 * 1048576, $floor, 'the state of the test');
+        $limit = $floor + 4 * 1048576;
+        $config = ['shardSize' => 10, 'cacheMemoryLimit' => $limit];
         $helpers = <<<'PHP'
             $allocateAndFree = function (int $bytes) {
                 $blocks = [];
@@ -492,7 +538,7 @@ class CacheLimitTest extends RegressionTestCase
         }
 
         // Near memory_limit, with PHP holding less than the cache limit: nothing is dropped
-        $roomy = 20 * 1048576;
+        $roomy = $limit + 4 * 1048576;
         $output = $this->runChild('$db = ' . $this->childDb(['cacheMemoryLimit' => $roomy] + $config) . ";\n" . $helpers . <<<'PHP'
             ini_set('memory_limit', '48M');
             $allocateAndFree(44 * 1048576);

@@ -1,4 +1,5 @@
 <?php
+
 // The PHP examples of the documentation, run against the built library: every ```php block of a
 // document, in order, in one process per document, in a directory of its own with a .nonedb next to the script
 // (so `new noneDB()` works as the documents show it) and NONEDB_SECRET in the environment. A block preceded by the line <!-- doctest: skip --> is not

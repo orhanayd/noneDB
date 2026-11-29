@@ -125,7 +125,9 @@ class LockEpochTest extends RegressionTestCase
     public function theSwitchToShardsShardRemovalAndNewLockFilesChangeTheEpoch(): void
     {
         $db = $this->db(['shardSize' => 3, 'shardingEnabled' => false]);
-        $db->insert('mig', array_map(function ($n) { return ['n' => $n]; }, range(0, 7)));
+        $db->insert('mig', array_map(function ($n) {
+            return ['n' => $n];
+        }, range(0, 7)));
         $epoch = $this->epoch('mig');
         $this->assertSame(['success' => true, 'status' => 'converted'], $db->convertToSharded('mig'));
         $this->assertNotSame($epoch, $this->epoch('mig'), 'the main data file was replaced by shards (generation switch)');
@@ -186,8 +188,14 @@ class LockEpochTest extends RegressionTestCase
         $shared = function (callable $fn) {
             return $this->withLock('ep', false, $fn);
         };
-        foreach (['no lock' => function () use ($bump, $db) { $bump->call(\noneDB\Tests\Support\Testing::engine($db)); },
-                  'shared lock' => function () use ($bump, $shared, $db) { $shared->call(\noneDB\Tests\Support\Testing::engine($db), function () use ($bump, $db) { $bump->call(\noneDB\Tests\Support\Testing::engine($db)); }); }] as $label => $attempt) {
+        foreach (['no lock' => function () use ($bump, $db) {
+            $bump->call(\noneDB\Tests\Support\Testing::engine($db));
+        },
+                  'shared lock' => function () use ($bump, $shared, $db) {
+                      $shared->call(\noneDB\Tests\Support\Testing::engine($db), function () use ($bump, $db) {
+                          $bump->call(\noneDB\Tests\Support\Testing::engine($db));
+                      });
+                  }] as $label => $attempt) {
             try {
                 $attempt();
                 $this->fail($label . ': refused');
@@ -205,7 +213,7 @@ class LockEpochTest extends RegressionTestCase
      */
     public function cachesAreRefreshedOnAnotherGenerationAndDroppedOnAnotherEpoch(): void
     {
-        $config = ['shardingEnabled' => false];
+        $config = ['shardingEnabled' => false, 'cacheMemoryLimit' => 0]; // room for its caches whatever the runner holds
         $db = $this->db($config);
         $db->createSpatialIndex('xp', 'loc');
         $db->insert('xp', [['n' => 1, 'loc' => ['type' => 'Point', 'coordinates' => [1, 1]]], ['n' => 2]]);

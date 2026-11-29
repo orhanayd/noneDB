@@ -1,4 +1,5 @@
 <?php
+
 /**
  * noneDB Performance Benchmark
  * Tests all operations from 100 to 500K records
@@ -14,31 +15,68 @@ $benchDir = sys_get_temp_dir() . '/nonedb_performance_benchmark/';
 if (!is_dir($benchDir)) {
     mkdir($benchDir, 0777, true);
 }
+
+// The whole directory: a database is a directory of its own ({locator}.ndb4/), and a store made again with the same
+// key opens it with its old records (a store record removed under it is a damaged store: "the store record is missing")
+function wipe($dir)
+{
+    if (!is_dir($dir)) {
+        return;
+    }
+    foreach (array_diff(scandir($dir) ?: [], ['.', '..']) as $entry) {
+        $path = rtrim($dir, '/') . '/' . $entry;
+        if (is_dir($path) && !is_link($path)) {
+            wipe($path . '/');
+            rmdir($path);
+        } else {
+            unlink($path);
+        }
+    }
+}
 $db = new noneDB(['secretKey' => 'nonedb-benchmark-key-not-for-production', 'dbDir' => $benchDir]);
 
 // Test sizes (override: php tests/Performance/performance_benchmark.php 100,1000)
 $sizes = isset($argv[1]) ? array_map('intval', explode(',', $argv[1])) : [100, 1000, 10000, 50000, 100000, 500000];
 
 // Colors
-function green($t) { return "\033[32m{$t}\033[0m"; }
-function yellow($t) { return "\033[33m{$t}\033[0m"; }
-function blue($t) { return "\033[34m{$t}\033[0m"; }
-function cyan($t) { return "\033[36m{$t}\033[0m"; }
+function green($t)
+{
+    return "\033[32m{$t}\033[0m";
+}
+function yellow($t)
+{
+    return "\033[33m{$t}\033[0m";
+}
+function blue($t)
+{
+    return "\033[34m{$t}\033[0m";
+}
+function cyan($t)
+{
+    return "\033[36m{$t}\033[0m";
+}
 
 // Format time
-function formatTime($ms) {
-    if ($ms < 1) return "<1 ms";
-    if ($ms >= 1000) return round($ms / 1000, 1) . " s";
+function formatTime($ms)
+{
+    if ($ms < 1) {
+        return "<1 ms";
+    }
+    if ($ms >= 1000) {
+        return round($ms / 1000, 1) . " s";
+    }
     return round($ms) . " ms";
 }
 
 // Sub-millisecond times with 3 decimals
-function formatFine($ms) {
+function formatFine($ms)
+{
     return $ms < 1 ? number_format($ms, 3) . " ms" : formatTime($ms);
 }
 
 // Generate test record
-function generateRecord($i) {
+function generateRecord($i)
+{
     $cities = ['Istanbul', 'Ankara', 'Izmir', 'Bursa', 'Antalya'];
     $depts = ['IT', 'HR', 'Sales', 'Marketing', 'Finance'];
     return [
@@ -77,10 +115,7 @@ foreach ($sizes as $size) {
     echo yellow("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n");
 
     // Clean up the benchmark folder for fair benchmarking
-    $files = glob($benchDir . '*');
-    foreach ($files as $f) {
-        if (is_file($f)) @unlink($f);
-    }
+    wipe($benchDir);
     noneDB::clearStaticCache();  // Clear static cache for accurate benchmarks
     clearstatcache(true);
     if (function_exists('memory_reset_peak_usage')) {
@@ -120,10 +155,7 @@ foreach ($sizes as $size) {
     echo "    delete():     " . green(formatTime($deleteTime)) . "\n";
 
     // Re-insert for read tests (clean the benchmark folder)
-    $files = glob($benchDir . '*');
-    foreach ($files as $f) {
-        if (is_file($f)) @unlink($f);
-    }
+    wipe($benchDir);
     noneDB::clearStaticCache();
     clearstatcache(true);
     $db->insert($dbName, $data);
@@ -288,9 +320,6 @@ foreach ($sizes as $size) {
 
     $results['storage']['memory'][$size] = memory_get_peak_usage(true);
 
-    // Cleanup
-    $files = glob($benchDir . '*' . $dbName . '*');
-    foreach ($files as $f) @unlink($f);
 
     echo "\n";
 }
@@ -300,7 +329,8 @@ echo blue("\n╔═════════════════════�
 echo blue("║                    MARKDOWN TABLES FOR README                       ║\n");
 echo blue("╚════════════════════════════════════════════════════════════════════╝\n\n");
 
-function printTable($title, $data, $sizes) {
+function printTable($title, $data, $sizes)
+{
     echo "### {$title}\n";
     echo "| Operation |";
     foreach ($sizes as $s) {
@@ -308,7 +338,9 @@ function printTable($title, $data, $sizes) {
         echo " {$label} |";
     }
     echo "\n|-----------|";
-    foreach ($sizes as $s) echo "-----|";
+    foreach ($sizes as $s) {
+        echo "-----|";
+    }
     echo "\n";
 
     foreach ($data as $op => $times) {
@@ -337,13 +369,9 @@ foreach ($sizes as $s) {
 }
 echo "\n";
 
-// Remove the benchmark's own directory (dot files such as the hash cache too)
+// Remove the benchmark's own directory: the store and its databases
 \noneDB::clearStaticCache();
-foreach (array_diff(scandir($benchDir) ?: [], ['.', '..']) as $leftover) {
-    if (is_file($benchDir . $leftover)) {
-        unlink($benchDir . $leftover);
-    }
-}
+wipe($benchDir);
 @rmdir($benchDir);
 
 echo green("\nBenchmark completed!\n");

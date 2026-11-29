@@ -51,6 +51,35 @@ class ArchitectureTest extends TestCase
         return $out;
     }
 
+    /**
+     * The significant tokens of a build (noneDB.php), one bracketed namespace block at a time: the tokens of the whole
+     * 1 MB file at once take about 100 MiB on PHP 8.1 (9 MiB a block at a time)
+     * @return \Generator<array{0: int|null, 1: string, 2: int}>
+     */
+    private function buildTokens(string $file): \Generator
+    {
+        $code = (string)file_get_contents($file);
+        $before = 0; // lines before the block
+        foreach (preg_split('/^(?=namespace\b)/m', $code) as $i => $block) {
+            $first = true;
+            foreach (token_get_all($i === 0 ? $block : "<?php\n" . $block) as $token) {
+                $token = is_array($token) ? $token : [null, $token, 0];
+                if (in_array($token[0], [T_WHITESPACE, T_COMMENT, T_DOC_COMMENT], true) || ($i > 0 && $token[0] === T_OPEN_TAG)) {
+                    continue;
+                }
+                if ($i > 0 && $first) {
+                    $this->assertSame(T_NAMESPACE, $token[0], "block $i of " . basename($file) . ' starts with its namespace');
+                }
+                $first = false;
+                if ($token[2] > 0) {
+                    $token[2] += $before - ($i === 0 ? 0 : 1);
+                }
+                yield $token;
+            }
+            $before += substr_count($block, "\n");
+        }
+    }
+
     private static function relative(string $file): string
     {
         return str_replace('\\', '/', substr($file, strlen(self::root()) + 1));
@@ -103,16 +132,28 @@ class ArchitectureTest extends TestCase
         $this->assertSame([], $found);
     }
 
-    /** @test the migration tool is separate: the engine artifact has none of its symbols */
+    /**
+     * @test the migration tool is separate: the engine artifact has none of its symbols. Its own process: it reads
+     * the whole artifact's tokens once, 32 MB that would stay the runner's peak
+     * @runInSeparateProcess
+     */
     public function theEngineHasNoMigrationToolSymbols(): void
     {
         $found = [];
-        foreach (self::tokens(self::root() . '/noneDB.php') as [$id, $text, $line]) {
+        $tokens = 0;
+        foreach ($this->buildTokens(self::root() . '/noneDB.php') as [$id, $text, $line]) {
+            $tokens++;
             if (in_array($id, [T_NAME_QUALIFIED, T_NAME_FULLY_QUALIFIED, T_STRING], true) && preg_match('/\bMigrate\b|\\\\Migrate\\\\|noneDBMigrate/', $text)) {
                 $found[] = "$line $text";
             }
         }
         $this->assertSame([], $found);
+        // Block by block, the same tokens as the whole file: PhpToken counts them in one go (objects, a third of the memory)
+        $whole = 0;
+        foreach (\PhpToken::tokenize((string)file_get_contents(self::root() . '/noneDB.php')) as $token) {
+            $whole += in_array($token->id, [T_WHITESPACE, T_COMMENT, T_DOC_COMMENT], true) ? 0 : 1;
+        }
+        $this->assertSame($whole, $tokens);
         $this->assertDoesNotMatchRegularExpression('/^namespace noneDB\\\\Migrate/m', (string)file_get_contents(self::root() . '/noneDB.php'));
     }
 
@@ -123,7 +164,21 @@ class ArchitectureTest extends TestCase
      */
     public function theEngineHasNoTraceOfEarlierVersions(): void
     {
-        $code = (string)file_get_contents(self::root() . '/noneDB.php');
+        // The artifact and its build with the comments of the class files, which the artifact leaves out (T42)
+        foreach ([(string)file_get_contents(self::root() . '/noneDB.php'), self::buildWithComments()] as $code) {
+            $this->assertNoTraceOfEarlierVersions($code);
+        }
+    }
+
+    /** The production build of src/ with the comments of its class files (tools/build.php) */
+    private static function buildWithComments(): string
+    {
+        require_once self::root() . '/tools/build.php';
+        return nonedb_build(self::root(), false, true)['code'];
+    }
+
+    private function assertNoTraceOfEarlierVersions(string $code): void
+    {
         $patterns = [
             'old file names' => '/jidx|fidx|gfidx|\bsidx|gsidx|nonedbinfo|\.nonedb\.(meta|buffer|indexes|recovery|lock)\b|_s[0-9]+\.nonedb|hash_cache|pbkdf2/',
             'old conversions' => '/migrateToJsonl|convertSegmentIndexes|upgradeIndexes|"data":\[|legacy/i',
@@ -160,11 +215,13 @@ class ArchitectureTest extends TestCase
      */
     public function theEngineHoldsNoTestCode(): void
     {
-        $code = (string)file_get_contents(self::root() . '/noneDB.php');
-        foreach (['class Testing', '@test', '@prod', 'faultHook', '->fault(', 'syncFn', 'flushFn', 'writeFn', 'renameFn', 'mbstringFn',
-                  'sweepBudget', 'segmentPairTests', 'pointEdgeTests', 'geometryValidations', 'segmentReads', 'directoryListings',
-                  'indexStats', 'cacheEvictions', '$counter'] as $name) {
-            $this->assertStringNotContainsString($name, $code, $name);
+        // The artifact and its build with the comments of the class files: a seam marker is a comment (T42)
+        foreach ([(string)file_get_contents(self::root() . '/noneDB.php'), self::buildWithComments()] as $code) {
+            foreach (['class Testing', '@test', '@prod', 'faultHook', 'sessionHook', '->fault(', 'syncFn', 'flushFn', 'writeFn', 'renameFn', 'sleepFn', 'mbstringFn',
+                      'sweepBudget', 'segmentPairTests', 'pointEdgeTests', 'geometryValidations', 'segmentReads', 'directoryListings',
+                      'indexStats', 'cacheEvictions', '$counter'] as $name) {
+                $this->assertStringNotContainsString($name, $code, $name);
+            }
         }
         $this->assertFileDoesNotExist(self::root() . '/src/Internal/Testing.php');
     }
@@ -192,11 +249,33 @@ class ArchitectureTest extends TestCase
     /** @test noneDB-migrate.php holds only the tool: its crash points exist in the test build only */
     public function theMigrationToolHoldsNoTestCode(): void
     {
-        $code = (string)file_get_contents(self::root() . '/noneDB-migrate.php');
-        foreach (['@test', '@prod', 'NONEDB_MIGRATE_KILL', 'posix_kill', 'self::point('] as $name) {
-            $this->assertStringNotContainsString($name, $code, $name);
+        // The artifact and its build with the comments of the class files: a seam marker is a comment (T42)
+        require_once self::root() . '/tools/build.php';
+        foreach ([(string)file_get_contents(self::root() . '/noneDB-migrate.php'), nonedb_build_tool(self::root(), false, true)['code']] as $code) {
+            foreach (['@test', '@prod', 'NONEDB_MIGRATE_KILL', 'posix_kill', 'self::point('] as $name) {
+                $this->assertStringNotContainsString($name, $code, $name);
+            }
         }
         $this->assertStringContainsString('NONEDB_MIGRATE_KILL', (string)file_get_contents(NONEDB_TEST_TOOL), 'the test build has them');
+    }
+
+    /**
+     * @test "$float + 0.0" is how -0.0 was made 0.0. Opcache's optimizer takes that sum for the float itself where it
+     * knows the type (tests/Integration/OptimizerTest.php): the sources compare instead ($v == 0 ? 0.0 : $v)
+     */
+    public function noFloatIsMadeItselfByAddingZero(): void
+    {
+        $found = [];
+        foreach (array_merge(self::files('src'), self::files('migrate')) as $file) {
+            $tokens = self::tokens($file);
+            foreach ($tokens as $i => $token) {
+                if ($token[0] === T_DNUMBER && (float)$token[1] === 0.0
+                    && (($tokens[$i - 1][1] ?? null) === '+' || ($tokens[$i + 1][1] ?? null) === '+')) {
+                    $found[] = self::relative($file) . ':' . $token[2];
+                }
+            }
+        }
+        $this->assertSame([], $found, 'a sum with the float zero');
     }
 
     /** @test tests reach the engine through noneDB\Tests\Support\Testing only (plan D8), never through Reflection */

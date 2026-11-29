@@ -698,7 +698,8 @@ class TypeEdgeCasesTest extends noneDBTestCase
         $this->assertSame($this->activeGroups(), $this->groupsByValue($results));
         // A valid condition next to it still applies
         $this->assertSame(['vtrue' => ['count' => 2, 'names' => ['Alice', 'Charlie']]], $this->groupsByValue(
-            $this->noneDB->query($this->testDbName)->groupBy('active')->having('count', '==', 0)->having('count', '>', 1)->get()));
+            $this->noneDB->query($this->testDbName)->groupBy('active')->having('count', '==', 0)->having('count', '>', 1)->get()
+        ));
     }
 
     /**
@@ -715,7 +716,8 @@ class TypeEdgeCasesTest extends noneDBTestCase
 
         $this->assertSame([], $results);
         $this->assertSame($this->activeGroups(), $this->groupsByValue(
-            $this->noneDB->query($this->testDbName)->groupBy('active')->having('sum:name', '=', 0)->get()));
+            $this->noneDB->query($this->testDbName)->groupBy('active')->having('sum:name', '=', 0)->get()
+        ));
     }
 
     /**
@@ -1002,7 +1004,7 @@ class TypeEdgeCasesTest extends noneDBTestCase
             ->where(['name' => 'NonExistent'])
             ->sum('age');
 
-        $this->assertSame(0.0, $sum);
+        $this->assertSame(0, $sum);
     }
 
     /**
@@ -1014,9 +1016,9 @@ class TypeEdgeCasesTest extends noneDBTestCase
             ->sum('name');
 
         // Non-numeric values should be skipped
-        $this->assertSame(0.0, $sum);
+        $this->assertSame(0, $sum);
         // Booleans are not numbers either (true is not 1)
-        $this->assertSame(0.0, $this->noneDB->query($this->testDbName)->sum('active'));
+        $this->assertSame(0, $this->noneDB->query($this->testDbName)->sum('active'));
     }
 
     /**
@@ -1028,7 +1030,7 @@ class TypeEdgeCasesTest extends noneDBTestCase
             ->sum('age');
 
         // null should be skipped, 25 + 30 = 55
-        $this->assertSame(55.0, $sum);
+        $this->assertSame(55, $sum);
         // int and float together: 85.5 + 90.0 + 75
         $this->assertSame(250.5, $this->noneDB->query($this->testDbName)->sum('score'));
     }

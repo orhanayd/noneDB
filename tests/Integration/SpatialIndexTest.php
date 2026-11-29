@@ -1,4 +1,5 @@
 <?php
+
 /**
  * Spatial Index Feature Tests
  * Tests spatial index creation, CRUD integration, and queries
@@ -189,9 +190,13 @@ class SpatialIndexTest extends noneDBTestCase
         $this->noneDB->createSpatialIndex($this->testDbName, 'location');
 
         // BBox covering Sultanahmet area
-        $results = $this->noneDB->withinBBox($this->testDbName, 'location',
-            28.97, 41.00,  // minLon, minLat
-            28.99, 41.02   // maxLon, maxLat
+        $results = $this->noneDB->withinBBox(
+            $this->testDbName,
+            'location',
+            28.97,
+            41.00,  // minLon, minLat
+            28.99,
+            41.02   // maxLon, maxLat
         );
 
         $this->assertIsArray($results);
@@ -208,8 +213,13 @@ class SpatialIndexTest extends noneDBTestCase
         $this->noneDB->createSpatialIndex($this->testDbName, 'location');
 
         // BBox far from Istanbul
-        $results = $this->noneDB->withinBBox($this->testDbName, 'location',
-            0, 0, 1, 1  // Near Africa
+        $results = $this->noneDB->withinBBox(
+            $this->testDbName,
+            'location',
+            0,
+            0,
+            1,
+            1  // Near Africa
         );
 
         $this->assertIsArray($results);
@@ -381,8 +391,10 @@ class SpatialIndexTest extends noneDBTestCase
         $this->assertSame([], $results);
         $moved = self::PLACES;
         $moved['Hagia Sophia'] = [32.8597, 39.9334];
-        $this->assertSame(array_keys($this->expectedWithin(28.9803, 41.0086, 5000, $moved)),
-            array_column($this->noneDB->withinDistance($this->testDbName, 'location', 28.9803, 41.0086, 5000), 'name'));
+        $this->assertSame(
+            array_keys($this->expectedWithin(28.9803, 41.0086, 5000, $moved)),
+            array_column($this->noneDB->withinDistance($this->testDbName, 'location', 28.9803, 41.0086, 5000), 'name')
+        );
     }
 
     // ========== Query Builder Integration ==========

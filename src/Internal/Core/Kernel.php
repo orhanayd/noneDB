@@ -1,5 +1,7 @@
 <?php
+
 // One noneDB instance: its values and its services (the composition root)
+
 namespace noneDB\Internal\Core;
 
 use function array_fill_keys, get_object_vars, is_object;
@@ -9,7 +11,8 @@ use noneDB\Internal\Cache\Runtime;
 /**
  * @internal
  */
-final class Kernel {
+final class Kernel
+{
     /** @var Runtime */
     public $rt;
     /** @var array<string, true> values linked to the process-wide caches (shared by every instance) */
@@ -42,6 +45,8 @@ final class Kernel {
     public $recoveryLog;
     /** @var \noneDB\Internal\Recovery\Recovery */
     public $recovery;
+    /** @var \noneDB\Internal\Recovery\TxnJournal */
+    public $txnJournal;
     /** @var \noneDB\Internal\Durability\FileIO */
     public $io;
     /** @var \noneDB\Internal\Durability\Sync */
@@ -58,6 +63,8 @@ final class Kernel {
     public $secondary;
     /** @var \noneDB\Internal\Index\FieldIndex */
     public $fieldIndex;
+    /** @var \noneDB\Internal\Index\GlobalFieldIndex */
+    public $globalFieldIndex;
     /** @var \noneDB\Internal\Index\FieldIndexApi */
     public $fieldIndexApi;
     /** @var \noneDB\Internal\Index\Spatial\GeoJson */
@@ -70,8 +77,6 @@ final class Kernel {
     public $spatialIndexApi;
     /** @var \noneDB\Internal\Query\FindFilter */
     public $findFilter;
-    /** @var \noneDB\Internal\Query\Values */
-    public $values;
     /** @var \noneDB\Internal\Query\Planner */
     public $planner;
     /** @var \noneDB\Internal\Query\QueryMethods */
@@ -84,6 +89,8 @@ final class Kernel {
     public $spatialQueries;
     /** @var \noneDB\Internal\Core\Crud */
     public $crud;
+    /** @var \noneDB\Internal\Core\Transaction */
+    public $transaction;
     /** @var \noneDB\Internal\Core\DatabaseOps */
     public $db;
     /** @var \noneDB\Internal\Diagnostics\Integrity */
@@ -98,6 +105,12 @@ final class Kernel {
     public $keyMaintenance;
     /** @var \noneDB\Internal\Maintenance\BackupRestore */
     public $backupRestore;
+    /** @var \noneDB\Internal\Rules\Rules */
+    public $rules;
+    /** @var \noneDB\Internal\Rules\Unique */
+    public $unique;
+    /** @var \noneDB\Internal\Rules\Ttl */
+    public $ttl;
 
 
     public $dbDir = null;      // Set via .nonedb config file or constructor
@@ -105,40 +118,40 @@ final class Kernel {
     public $devMode = false;
 
     // Sharding configuration
-    public $shardingEnabled=true;   // A database switches to the sharded layout once it has assigned shardSize keys
-    public $shardSize=10000;         // Records per shard of databases created from now on (each keeps the size in its FORMAT)
+    public $shardingEnabled = true;   // A database switches to the sharded layout once it has assigned shardSize keys
+    public $shardSize = 10000;         // Records per shard of databases created from now on (each keeps the size in its FORMAT)
 
     // File locking configuration
-    public $lockTimeout=5;           // Max seconds to wait for a database lock (0 = wait forever)
-    public $lockRetryDelay=10000;    // Microseconds between lock attempts (10ms)
+    public $lockTimeout = 5;           // Max seconds to wait for a database lock (0 = wait forever)
+    public $lockRetryDelay = 10000;    // Microseconds between lock attempts (10ms)
+    public $writerPriority = false;    // A waiting writer stops new readers (a turnstile per database, STORAGE_FORMAT.md §4.2.2)
 
     // Write buffer configuration (off by default: direct writes are faster and always visible)
-    public $bufferEnabled=false;             // Enable/disable write buffering
-    public $bufferSizeLimit=1048576;         // 1MB buffer size limit per buffer
-    public $bufferCountLimit=10000;          // Max records per buffer (safety limit)
-    public $bufferFlushInterval=30;          // Seconds between auto-flush (0 = disabled)
-    public $bufferAutoFlushOnShutdown=true;  // Register shutdown handler for flush
+    public $bufferEnabled = false;             // Enable/disable write buffering
+    public $bufferSizeLimit = 1048576;         // 1MB buffer size limit per buffer
+    public $bufferCountLimit = 10000;          // Max records per buffer (safety limit)
+    public $bufferFlushInterval = 30;          // Seconds between auto-flush (0 = disabled)
 
     // Buffer state tracking (runtime)
-    public $bufferLastFlush=[];              // Track last flush time per DB/shard
-    public $shutdownHandlerRegistered=false; // Track if shutdown handler is registered
+    public $bufferLastFlush = [];              // Track last flush time per DB/shard
+    public $shutdownHandlerRegistered = false; // Track if shutdown handler is registered
 
     // Performance caches (runtime). All keys are full file paths (or key-fingerprint|dbname for hashes),
     // so instances with different dbDir/secretKey never see each other's entries.
-    public $hashCache=[];                    // keyFingerprint|dbname -> locator
-    public $metaCache=[];                    // meta path -> meta data
+    public $hashCache = [];                    // keyFingerprint|dbname -> locator
+    public $metaCache = [];                    // metadata records read (shards.json, rules): path -> record
 
     // Index configuration
-    public $indexCache=[];                   // checkpoint path -> key index of the segment (Checkpoints, KeyIndex)
-    public $verifiedIndexes=[];              // checkpoint path -> true: the cached index covers the data file as it is
-    public $shardedCache=[];                 // meta path -> bool
+    public $indexCache = [];                   // checkpoint path -> key index of the segment (Checkpoints, KeyIndex)
+    public $verifiedIndexes = [];              // checkpoint path -> true: the cached index covers the data file as it is
+    public $generationFiles = [];              // generation directory -> what is known of its optional files (Segments)
 
     // JSONL Storage Engine
-    public $autoCompactThreshold=0.3;       // Trigger compaction when garbage > 30% of live records
-    public $generations=[];                  // per-instance view of $staticGenerations
+    public $autoCompactThreshold = 0.3;       // Trigger compaction when garbage > 30% of live records
+    public $generations = [];                  // per-instance view of $staticGenerations
 
     // Durability mode (docs/DURABILITY.md): true = 'durable', every sync of §3 is done and required
-    public $durable=false;
+    public $durable = false;
 
     // Permissions of what noneDB creates in dbDir, whatever the umask (docs/STORAGE_FORMAT.md §3)
     public $filePermissions = 0640;
@@ -152,14 +165,13 @@ final class Kernel {
     public $spatialIndexEnabled = true;      // Enable spatial R-tree indexing
     public $spatialIndexCache = [];          // spatial index path -> index
     public $globalSpatialIndexCache = [];    // global spatial index path -> index
-    public $rtreeNodeSize = 32;              // Max entries per R-tree node
     public $appendMismatch = false;          // appendToFile(): the file didn't have the expected size
     public $dataSizes = [];                  // data path -> size, until another process writes (global index skips)
     public $dataEpochs = [];                 // data path -> segment epoch read from its checkpoint (global index entries)
     public $shardFilesUpTo = [];             // database file prefix -> highest shard number with files (setOrphanShardsAside)
     public $globalSkip = [];                 // lock path -> global field index path -> shards a lookup checks (globalCheckShards)
     public $segWrites = [];                  // lock path -> ['seq' => n, 'paths' => [data path => seq]]: data files this process wrote
-    public $writableIndexes = [];            // checkpoint path -> lock session id in which it was checked against its data file
+    public $writableIndexes = [];            // checkpoint path -> true: a writer of this process has compared the index with its data file (writableSegmentIndex)
     public $indexedCandidates = [];          // key => true: the last spatialCandidates() found it in an R-tree (valid geometry)
 
     public $keyFingerprint = null;           // HMAC of the secret, used to bind caches to the key
@@ -203,6 +215,7 @@ final class Kernel {
         'scope' => \noneDB\Internal\Recovery\RollbackScope::class,
         'recoveryLog' => \noneDB\Internal\Recovery\RecoveryLog::class,
         'recovery' => \noneDB\Internal\Recovery\Recovery::class,
+        'txnJournal' => \noneDB\Internal\Recovery\TxnJournal::class,
         'io' => \noneDB\Internal\Durability\FileIO::class,
         'sync' => \noneDB\Internal\Durability\Sync::class,
         'shardMeta' => \noneDB\Internal\Sharding\ShardMeta::class,
@@ -211,19 +224,20 @@ final class Kernel {
         'shardInfo' => \noneDB\Internal\Sharding\ShardInfo::class,
         'secondary' => \noneDB\Internal\Index\SecondaryFiles::class,
         'fieldIndex' => \noneDB\Internal\Index\FieldIndex::class,
+        'globalFieldIndex' => \noneDB\Internal\Index\GlobalFieldIndex::class,
         'fieldIndexApi' => \noneDB\Internal\Index\FieldIndexApi::class,
         'geoJson' => \noneDB\Internal\Index\Spatial\GeoJson::class,
         'geometry' => \noneDB\Internal\Index\Spatial\Geometry::class,
         'rtree' => \noneDB\Internal\Index\Spatial\RTree::class,
         'spatialIndexApi' => \noneDB\Internal\Index\Spatial\SpatialIndexApi::class,
         'findFilter' => \noneDB\Internal\Query\FindFilter::class,
-        'values' => \noneDB\Internal\Query\Values::class,
         'planner' => \noneDB\Internal\Query\Planner::class,
         'queryMethods' => \noneDB\Internal\Query\QueryMethods::class,
         'aggregation' => \noneDB\Internal\Query\Aggregation::class,
         'utility' => \noneDB\Internal\Query\Utility::class,
         'spatialQueries' => \noneDB\Internal\Query\SpatialQueries::class,
         'crud' => \noneDB\Internal\Core\Crud::class,
+        'transaction' => \noneDB\Internal\Core\Transaction::class,
         'db' => \noneDB\Internal\Core\DatabaseOps::class,
         'integrity' => \noneDB\Internal\Diagnostics\Integrity::class,
         'metrics' => \noneDB\Internal\Diagnostics\Metrics::class,
@@ -231,11 +245,15 @@ final class Kernel {
         'compaction' => \noneDB\Internal\Maintenance\Compaction::class,
         'keyMaintenance' => \noneDB\Internal\Maintenance\KeyMaintenance::class,
         'backupRestore' => \noneDB\Internal\Maintenance\BackupRestore::class,
+        'rules' => \noneDB\Internal\Rules\Rules::class,
+        'unique' => \noneDB\Internal\Rules\Unique::class,
+        'ttl' => \noneDB\Internal\Rules\Ttl::class,
     ];
 
-    public function __construct($config = null){
+    public function __construct($config = null)
+    {
         $this->rt = Runtime::get();
-        unset($this->config, $this->cache, $this->store, $this->layout, $this->segments, $this->checkpoints, $this->records, $this->writer, $this->buffer, $this->locks, $this->snapshot, $this->scope, $this->recoveryLog, $this->recovery, $this->io, $this->sync, $this->shardMeta, $this->shardRouter, $this->layoutSwitch, $this->shardInfo, $this->secondary, $this->fieldIndex, $this->fieldIndexApi, $this->geoJson, $this->geometry, $this->rtree, $this->spatialIndexApi, $this->findFilter, $this->values, $this->planner, $this->queryMethods, $this->aggregation, $this->utility, $this->spatialQueries, $this->crud, $this->db, $this->integrity, $this->metrics, $this->maintenance, $this->compaction, $this->keyMaintenance, $this->backupRestore);
+        $this->unsetServices();
         $this->linkCaches();
         $this->config->initialize($config);
     }
@@ -244,9 +262,10 @@ final class Kernel {
      * A service, created on first use: it binds the kernel's values by reference (after linkCaches(), so
      * its references follow the links)
      */
-    public function __get(string $name) {
+    public function __get(string $name)
+    {
         $class = self::SERVICES[$name] ?? null;
-        if($class === null){
+        if ($class === null) {
             throw new \LogicException('noneDB: no service ' . $name);
         }
         $service = new $class($this);
@@ -258,39 +277,43 @@ final class Kernel {
     /**
      * Link the instance's caches to the process-wide ones (static cache sharing): before any service exists
      */
-    private function linkCaches(): void {
+    private function linkCaches(): void
+    {
+        $rt = $this->rt;
         // Link instance caches to static caches for cross-instance sharing
-        if($this->rt->staticCacheEnabled){
-            $this->indexCache = &$this->rt->staticIndexCache;
-            $this->verifiedIndexes = &$this->rt->staticVerifiedIndexes;
-            $this->shardedCache = &$this->rt->staticShardedCache;
-            $this->metaCache = &$this->rt->staticMetaCache;
-            $this->hashCache = &$this->rt->staticHashCache;
-            $this->fieldIndexCache = &$this->rt->staticFieldIndexCache;
-            $this->spatialIndexCache = &$this->rt->staticSpatialIndexCache;
-            $this->globalSpatialIndexCache = &$this->rt->staticGlobalSpatialIndexCache;
-            $this->generations = &$this->rt->staticGenerations;
-            $this->writableIndexes = &$this->rt->staticWritableIndexes;
-            $this->dataSizes = &$this->rt->staticDataSizes;
-            $this->globalSkip = &$this->rt->staticGlobalSkip;
-            $this->segWrites = &$this->rt->staticSegWrites;
-            $this->dataEpochs = &$this->rt->staticDataEpochs;
-            $this->shardFilesUpTo = &$this->rt->staticShardFilesUpTo;
-            $this->currentGenerations = &$this->rt->staticCurrentGenerations;
-            $this->formatRecords = &$this->rt->staticFormatRecords;
-            $this->linked = array_fill_keys(['indexCache', 'verifiedIndexes', 'shardedCache', 'metaCache', 'hashCache', 'fieldIndexCache', 'spatialIndexCache', 'globalSpatialIndexCache', 'generations', 'writableIndexes', 'dataSizes', 'globalSkip', 'segWrites', 'dataEpochs', 'shardFilesUpTo', 'currentGenerations', 'formatRecords'], true);
+        if ($rt->staticCacheEnabled) {
+            $this->indexCache = &$rt->staticIndexCache;
+            $this->verifiedIndexes = &$rt->staticVerifiedIndexes;
+            $this->generationFiles = &$rt->staticGenerationFiles;
+            $this->metaCache = &$rt->staticMetaCache;
+            $this->hashCache = &$rt->staticHashCache;
+            $this->fieldIndexCache = &$rt->staticFieldIndexCache;
+            $this->spatialIndexCache = &$rt->staticSpatialIndexCache;
+            $this->globalSpatialIndexCache = &$rt->staticGlobalSpatialIndexCache;
+            $this->generations = &$rt->staticGenerations;
+            $this->writableIndexes = &$rt->staticWritableIndexes;
+            $this->dataSizes = &$rt->staticDataSizes;
+            $this->globalSkip = &$rt->staticGlobalSkip;
+            $this->segWrites = &$rt->staticSegWrites;
+            $this->dataEpochs = &$rt->staticDataEpochs;
+            $this->shardFilesUpTo = &$rt->staticShardFilesUpTo;
+            $this->currentGenerations = &$rt->staticCurrentGenerations;
+            $this->formatRecords = &$rt->staticFormatRecords;
+            $this->linked = array_fill_keys(['indexCache', 'verifiedIndexes', 'generationFiles', 'metaCache', 'hashCache', 'fieldIndexCache', 'spatialIndexCache', 'globalSpatialIndexCache', 'generations', 'writableIndexes', 'dataSizes', 'globalSkip', 'segWrites', 'dataEpochs', 'shardFilesUpTo', 'currentGenerations', 'formatRecords'], true);
         }
     }
 
-    private function unsetServices(): void {
-        unset($this->config, $this->cache, $this->store, $this->layout, $this->segments, $this->checkpoints, $this->records, $this->writer, $this->buffer, $this->locks, $this->snapshot, $this->scope, $this->recoveryLog, $this->recovery, $this->io, $this->sync, $this->shardMeta, $this->shardRouter, $this->layoutSwitch, $this->shardInfo, $this->secondary, $this->fieldIndex, $this->fieldIndexApi, $this->geoJson, $this->geometry, $this->rtree, $this->spatialIndexApi, $this->findFilter, $this->values, $this->planner, $this->queryMethods, $this->aggregation, $this->utility, $this->spatialQueries, $this->crud, $this->db, $this->integrity, $this->metrics, $this->maintenance, $this->compaction, $this->keyMaintenance, $this->backupRestore);
+    private function unsetServices(): void
+    {
+        unset($this->config, $this->cache, $this->store, $this->layout, $this->segments, $this->checkpoints, $this->records, $this->writer, $this->buffer, $this->locks, $this->snapshot, $this->scope, $this->recoveryLog, $this->recovery, $this->txnJournal, $this->io, $this->sync, $this->shardMeta, $this->shardRouter, $this->layoutSwitch, $this->shardInfo, $this->secondary, $this->fieldIndex, $this->globalFieldIndex, $this->fieldIndexApi, $this->geoJson, $this->geometry, $this->rtree, $this->spatialIndexApi, $this->findFilter, $this->planner, $this->queryMethods, $this->aggregation, $this->utility, $this->spatialQueries, $this->crud, $this->transaction, $this->db, $this->integrity, $this->metrics, $this->maintenance, $this->compaction, $this->keyMaintenance, $this->backupRestore, $this->rules, $this->unique, $this->ttl);
     }
 
     /**
      * A copy for a cloned noneDB instance: its own values (settings, per-instance caches), the same links to
      * the process-wide caches, its own services
      */
-    public function cloneKernel(): self {
+    public function cloneKernel(): self
+    {
         $copy = clone $this;
         // The services hold the kernel's values by reference, so a plain clone would share every value with
         // this kernel. Only the caches linked to the process-wide ones are shared; everything else is copied.
@@ -311,7 +334,8 @@ final class Kernel {
      * cycles the memory is freed at once, not by the cycle collector later. Values bound by reference
      * (settings, caches, hooks) are not touched; only handles to engine objects are cleared.
      */
-    public function release(): void {
+    public function release(): void
+    {
         foreach (self::SERVICES as $name => $class) {
             if (isset($this->$name)) {
                 $this->$name->unbind();
@@ -323,9 +347,12 @@ final class Kernel {
     /**
      * The kernel of a noneDB instance
      */
-    public static function of(\noneDB $db): self {
+    public static function of(\noneDB $db): self
+    {
         static $id = null;
-        $id = $id ?? \Closure::bind(function (\noneDB $db) { return $db->id; }, null, \noneDB::class);
+        $id = $id ?? \Closure::bind(function (\noneDB $db) {
+            return $db->id;
+        }, null, \noneDB::class);
         return self::$instances[$id($db)];
     }
 }

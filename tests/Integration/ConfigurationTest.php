@@ -152,7 +152,7 @@ class ConfigurationTest extends TestCase
         $this->assertSame($this->testDbDir, $db->__debugInfo()['dbDir']);
 
         $result = $db->insert('full-config-test', ['data' => 'test']);
-        $this->assertSame(['n' => 1], $result);
+        $this->assertSame(['n' => 1, 'keys' => [0]], $result);
         // shardingEnabled false: never sharded, whatever the size
         $this->assertFalse($db->getShardInfo('full-config-test')['sharded']);
     }
@@ -334,8 +334,29 @@ class ConfigurationTest extends TestCase
         $this->assertSame(self::resolvedDir($dir . '/test_db/'), $db->__debugInfo()['dbDir']);
 
         $result = $db->insert('relative-test', ['data' => 'test']);
-        $this->assertSame(['n' => 1], $result);
+        $this->assertSame(['n' => 1, 'keys' => [0]], $result);
         $this->assertFileExists($this->dataFile($dir . '/test_db/', 'relative-test', 'relative_path_test'));
+    }
+
+    /**
+     * @test docs/CONFIGURATION.md: in an array a relative dbDir is relative to the entry script's directory, "the
+     * working directory when there is none, as for `php -r`" (whose SCRIPT_FILENAME is empty)
+     */
+    public function relativeDbDirWithoutAnEntryScriptIsResolvedInTheWorkingDirectory(): void
+    {
+        $dir = $this->scratch('noscript');
+        $_SERVER['SCRIPT_FILENAME'] = '';
+        \noneDB::clearConfigCache();
+        $cwd = getcwd();
+        chdir($dir);
+        try {
+            $db = new \noneDB(['secretKey' => 'no_script_test', 'dbDir' => './test_db/', 'autoCreateDB' => true]);
+            $this->assertSame(self::resolvedDir($dir . '/test_db/'), $db->__debugInfo()['dbDir']);
+            $this->assertSame(['n' => 1, 'keys' => [0]], $db->insert('no-script', ['data' => 'test']));
+        } finally {
+            chdir($cwd);
+        }
+        $this->assertFileExists($this->dataFile($dir . '/test_db/', 'no-script', 'no_script_test'));
     }
 
     /**
@@ -353,7 +374,7 @@ class ConfigurationTest extends TestCase
         $this->assertSame($this->testDbDir, $db->__debugInfo()['dbDir'], 'slash added');
 
         $result = $db->insert('slash-test', ['data' => 'test']);
-        $this->assertSame(['n' => 1], $result);
+        $this->assertSame(['n' => 1, 'keys' => [0]], $result);
         // Inside the directory, not next to it ("test_db" + "{locator}.ndb4" would be a sibling)
         $this->assertFileExists($this->dataFile($this->testDbDir, 'slash-test', 'trailing_slash_test'));
     }
@@ -409,7 +430,7 @@ class ConfigurationTest extends TestCase
             } catch (\InvalidArgumentException $e) {
                 $this->assertStringContainsString($message, $e->getMessage(), (string)$key);
                 $this->assertStringContainsString('the settings are: secretKey, dbDir, autoCreateDB, shardingEnabled, shardSize, '
-                    . 'autoCompactThreshold, lockTimeout, lockRetryDelay, bufferEnabled, fieldIndexEnabled, spatialIndexEnabled, '
+                    . 'autoCompactThreshold, lockTimeout, lockRetryDelay, writerPriority, bufferEnabled, fieldIndexEnabled, spatialIndexEnabled, '
                     . 'durability, cacheMemoryLimit, filePermissions, directoryPermissions', $e->getMessage(), (string)$key);
             }
         }
@@ -436,7 +457,7 @@ class ConfigurationTest extends TestCase
     {
         $base = ['secretKey' => 'strict-null-test', 'dbDir' => $this->testDbDir];
         $settings = ['dbDir', 'autoCreateDB', 'shardingEnabled', 'shardSize', 'autoCompactThreshold', 'lockTimeout', 'lockRetryDelay',
-            'bufferEnabled', 'fieldIndexEnabled', 'spatialIndexEnabled', 'durability', 'cacheMemoryLimit', 'filePermissions', 'directoryPermissions'];
+            'writerPriority', 'bufferEnabled', 'fieldIndexEnabled', 'spatialIndexEnabled', 'durability', 'cacheMemoryLimit', 'filePermissions', 'directoryPermissions'];
         foreach ($settings as $setting) {
             try {
                 new \noneDB([$setting => null] + $base);
@@ -455,9 +476,9 @@ class ConfigurationTest extends TestCase
         }
 
         $db = new \noneDB($base + ['autoCreateDB' => true, 'shardingEnabled' => true, 'shardSize' => 100, 'autoCompactThreshold' => 0.5,
-            'lockTimeout' => 2.5, 'lockRetryDelay' => 5000, 'bufferEnabled' => false, 'fieldIndexEnabled' => true, 'spatialIndexEnabled' => true,
+            'lockTimeout' => 2.5, 'lockRetryDelay' => 5000, 'writerPriority' => true, 'bufferEnabled' => false, 'fieldIndexEnabled' => true, 'spatialIndexEnabled' => true,
             'durability' => 'performance', 'cacheMemoryLimit' => 'auto', 'filePermissions' => '0640', 'directoryPermissions' => 0750]);
-        $this->assertSame(['n' => 1], $db->insert('all-settings', ['a' => 1]));
+        $this->assertSame(['n' => 1, 'keys' => [0]], $db->insert('all-settings', ['a' => 1]));
     }
 
     /**
@@ -478,7 +499,7 @@ class ConfigurationTest extends TestCase
         $this->assertFalse($this->prop(new \noneDB(['autoCreateDB' => 'false'] + $config), 'autoCreateDB'), '"false" means false');
 
         $result = $db->insert('invalid-config-test', ['data' => 'test']);
-        $this->assertSame(['n' => 1], $result);
+        $this->assertSame(['n' => 1, 'keys' => [0]], $result);
 
         // Anything else is an error, never a silent cast (A-10)
         $this->expectException(\InvalidArgumentException::class);
@@ -501,7 +522,7 @@ class ConfigurationTest extends TestCase
         $this->assertFalse($db->__debugInfo()['devMode']);
 
         $result = $db->insert('minimal-test', ['data' => 'test']);
-        $this->assertSame(['n' => 1], $result);
+        $this->assertSame(['n' => 1, 'keys' => [0]], $result);
         $this->assertFileExists($this->dataFile($this->testDbDir, 'minimal-test', 'minimal_config'));
 
         // The defaults of everything else, in a process without any .nonedb file (docs/CONFIGURATION.md tables)

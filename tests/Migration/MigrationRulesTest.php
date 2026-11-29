@@ -52,6 +52,47 @@ class MigrationRulesTest extends MigrationTestCase
         return $out['migrated'];
     }
 
+    /**
+     * @test §6.2: a data file that decodes neither as W nor as JSONL lines stops, with --rebuild-from-data too (that
+     * option replays a JSONL file whose index is lost, it never reads a W file that a crash cut as an empty one); a JSONL
+     * file whose first record begins with a field "data" is JSONL all the same
+     */
+    public function aWholeFileThatACrashCutStopsWithEveryOption(): void
+    {
+        $dir = $this->testDbDir . 'r/';
+        foreach (['one line' => '{"data":[{"n":"a"},{"n":"b"},{"n":', 'printed' => "{\n    \"data\": [\n        {\n            \"n\": \"a\"\n        },\n        {\n"] as $case => $cut) {
+            $this->cleanTestDirectory();
+            $this->old($dir, 'users', ['.nonedb' => $cut]);
+            foreach ([[], ['--rebuild-from-data']] as $options) {
+                [$status, $report] = $this->dryRun($dir, $options);
+                $this->assertSame([2, 'AMBIGUOUS_SOURCE'], [$status, $report['result']], "$case " . json_encode($options));
+            }
+        }
+        $this->cleanTestDirectory();
+        [$data, $o] = $this->jsonl([['data' => 'x', 'key' => 0], ['data' => 'y', 'key' => 1]]);
+        $this->old($dir, 'users', ['.nonedb' => $data, '.nonedb.jidx' => json_encode(['v' => 3, 'format' => 'jsonl', 'n' => 2, 'o' => $o])]);
+        $this->assertSame('READY', $this->dryRun($dir)[1]['result'], 'JSONL with an index');
+        $this->old($dir, 'users', ['.nonedb.jidx' => 'not an index']);
+        $this->assertSame('READY', $this->dryRun($dir, ['--rebuild-from-data'])[1]['result'], 'JSONL replayed');
+        $this->migrate($dir, ['--rebuild-from-data']);
+        $this->assertSame([['data' => 'x', 'key' => 0], ['data' => 'y', 'key' => 1]], $this->v4($dir)->find('users', 0));
+    }
+
+    /**
+     * @test §2: a relative --dir is the directory under the working directory, for the tool's own reads and for the
+     * engine it checks the result with (which would resolve a relative dbDir against the entry script's directory)
+     */
+    public function aRelativeDirectoryIsTheOneUnderTheWorkingDirectory(): void
+    {
+        $dir = $this->testDbDir . 'r/';
+        [$data, $o] = $this->jsonl([['n' => 'a', 'key' => 0], ['n' => 'b', 'key' => 1]]);
+        $this->old($dir, 'users', ['.nonedb' => $data, '.nonedb.jidx' => json_encode(['v' => 3, 'format' => 'jsonl', 'n' => 2, 'o' => $o])]);
+        [$status, $out, $stdout, $stderr] = $this->tool(['--dir=r', '--backup-dir=' . $this->testDbDir . 'backup/', '--confirm-stopped', '--verify'], self::KEY, self::TARGET, $this->testDbDir);
+        $this->assertSame(0, $status, $stdout . $stderr);
+        $this->assertSame([['n' => 'a', 'key' => 0], ['n' => 'b', 'key' => 1]], $this->v4($dir)->find('users', 0));
+        $this->assertFileDoesNotExist($dir . '.nonedb-maintenance/journal.json', 'the run ended');
+    }
+
     /** @test §4.1 J30: an index entry of length 0 is not live; lines the map doesn't point at are not live */
     public function aJ30EntryOfLengthZeroIsNotLive(): void
     {
@@ -167,8 +208,11 @@ class MigrationRulesTest extends MigrationTestCase
         $this->assertSame(2, $report['databases']['users']['buffered']);
         $this->assertSame(2, $report['databases']['users']['notCarried']['buffer lines that are not a record']);
         $this->migrate($dir);
-        $this->assertSame([0 => ['n' => 'a', 'key' => 0], 1 => ['n' => 'x', 'key' => 1], 2 => ['n' => 'y', 'key' => 2]],
-            $this->v4Records($this->v4($dir), 'users'), 'a "key" member of a buffered record is replaced by the assigned key');
+        $this->assertSame(
+            [0 => ['n' => 'a', 'key' => 0], 1 => ['n' => 'x', 'key' => 1], 2 => ['n' => 'y', 'key' => 2]],
+            $this->v4Records($this->v4($dir), 'users'),
+            'a "key" member of a buffered record is replaced by the assigned key'
+        );
     }
 
     /** @test §4.2: a shard with more entries than the meta's shard size, or a meta with a repeated shard id, stops */
@@ -177,7 +221,9 @@ class MigrationRulesTest extends MigrationTestCase
         $dir = $this->testDbDir . 'r/';
         $meta = function (array $ids) {
             return json_encode(['version' => 1, 'shardSize' => 2, 'totalRecords' => 3, 'deletedCount' => 0, 'nextKey' => 3,
-                'shards' => array_map(function ($id) { return ['id' => $id, 'file' => "_s$id", 'count' => 1, 'deleted' => 0]; }, $ids)]);
+                'shards' => array_map(function ($id) {
+                    return ['id' => $id, 'file' => "_s$id", 'count' => 1, 'deleted' => 0];
+                }, $ids)]);
         };
         $this->old($dir, 'users', ['.nonedb.meta' => $meta([0]), '_s0.nonedb' => '{"data":[{"n":1},{"n":2},{"n":3}]}']);
         $this->assertStringContainsString('more entries', $this->dryRun($dir)[1]['databases']['users']['reasons'][0]);

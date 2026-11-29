@@ -1,4 +1,5 @@
 <?php
+
 /**
  * noneDB vs SleekDB Comprehensive Benchmark
  * Tests all operations from 100 to 100K records
@@ -21,23 +22,65 @@ if (!is_dir($benchDir)) {
     mkdir($benchDir, 0777, true);
 }
 
+// The whole directory: a database is a directory of its own ({locator}.ndb4/), and a store made again with the same
+// key opens it with its old records (a store record removed under it is a damaged store: "the store record is missing")
+function wipe($dir)
+{
+    if (!is_dir($dir)) {
+        return;
+    }
+    foreach (array_diff(scandir($dir) ?: [], ['.', '..']) as $entry) {
+        $path = rtrim($dir, '/') . '/' . $entry;
+        if (is_dir($path) && !is_link($path)) {
+            wipe($path . '/');
+            rmdir($path);
+        } else {
+            unlink($path);
+        }
+    }
+}
+
 // Colors
-function green($t) { return "\033[32m{$t}\033[0m"; }
-function red($t) { return "\033[31m{$t}\033[0m"; }
-function yellow($t) { return "\033[33m{$t}\033[0m"; }
-function blue($t) { return "\033[34m{$t}\033[0m"; }
-function cyan($t) { return "\033[36m{$t}\033[0m"; }
-function bold($t) { return "\033[1m{$t}\033[0m"; }
+function green($t)
+{
+    return "\033[32m{$t}\033[0m";
+}
+function red($t)
+{
+    return "\033[31m{$t}\033[0m";
+}
+function yellow($t)
+{
+    return "\033[33m{$t}\033[0m";
+}
+function blue($t)
+{
+    return "\033[34m{$t}\033[0m";
+}
+function cyan($t)
+{
+    return "\033[36m{$t}\033[0m";
+}
+function bold($t)
+{
+    return "\033[1m{$t}\033[0m";
+}
 
 // Format time
-function formatTime($ms) {
-    if ($ms < 1) return "<1ms";
-    if ($ms >= 1000) return round($ms / 1000, 2) . "s";
+function formatTime($ms)
+{
+    if ($ms < 1) {
+        return "<1ms";
+    }
+    if ($ms >= 1000) {
+        return round($ms / 1000, 2) . "s";
+    }
     return round($ms) . "ms";
 }
 
 // Generate test record
-function generateRecord($i) {
+function generateRecord($i)
+{
     $cities = ['Istanbul', 'Ankara', 'Izmir', 'Bursa', 'Antalya'];
     $depts = ['IT', 'HR', 'Sales', 'Marketing', 'Finance'];
     return [
@@ -52,18 +95,28 @@ function generateRecord($i) {
 }
 
 // Winner indicator
-function winner($nonedb, $sleekdb) {
-    if ($nonedb < $sleekdb * 0.9) return green("noneDB ✓");
-    if ($sleekdb < $nonedb * 0.9) return red("SleekDB ✓");
+function winner($nonedb, $sleekdb)
+{
+    if ($nonedb < $sleekdb * 0.9) {
+        return green("noneDB ✓");
+    }
+    if ($sleekdb < $nonedb * 0.9) {
+        return red("SleekDB ✓");
+    }
     return yellow("~tie");
 }
 
 // Ratio
-function ratio($nonedb, $sleekdb) {
-    if ($sleekdb == 0) return "∞";
+function ratio($nonedb, $sleekdb)
+{
+    if ($sleekdb == 0) {
+        return "∞";
+    }
     $r = $sleekdb / max($nonedb, 0.1);
-    if ($r >= 1) return green(round($r, 1) . "x faster");
-    return red(round(1/$r, 1) . "x slower");
+    if ($r >= 1) {
+        return green(round($r, 1) . "x faster");
+    }
+    return red(round(1 / $r, 1) . "x slower");
 }
 
 echo blue("╔══════════════════════════════════════════════════════════════════════════╗\n");
@@ -86,10 +139,7 @@ foreach ($sizes as $size) {
     $sleekdbDir = sys_get_temp_dir() . "/sleekdb_benchmark_" . $size;
 
     // Clean the noneDB benchmark folder
-    $files = glob($benchDir . '*');
-    foreach ($files as $f) {
-        if (is_file($f)) @unlink($f);
-    }
+    wipe($benchDir);
     \noneDB::clearStaticCache();
     clearstatcache(true);
 
@@ -101,7 +151,9 @@ foreach ($sizes as $size) {
             foreach ($files as $f) {
                 if (is_dir($f)) {
                     $subfiles = glob($f . '/*');
-                    foreach ($subfiles as $sf) @unlink($sf);
+                    foreach ($subfiles as $sf) {
+                        @unlink($sf);
+                    }
                     @rmdir($f);
                 } else {
                     @unlink($f);
@@ -293,14 +345,18 @@ foreach ($sizes as $size) {
 
     // Cleanup
     $files = glob($benchDir . '*benchmark-nonedb-' . $size . '*');
-    foreach ($files as $f) @unlink($f);
+    foreach ($files as $f) {
+        @unlink($f);
+    }
 
     if (is_dir($sleekdbDir)) {
         $files = glob($sleekdbDir . '/*');
         foreach ($files as $f) {
             if (is_dir($f)) {
                 $subfiles = glob($f . '/*');
-                foreach ($subfiles as $sf) @unlink($sf);
+                foreach ($subfiles as $sf) {
+                    @unlink($sf);
+                }
                 @rmdir($f);
             } else {
                 @unlink($f);
@@ -335,7 +391,9 @@ foreach ($sizes as $s) {
     echo " {$label} noneDB | {$label} SleekDB |";
 }
 echo "\n|-----------|";
-foreach ($sizes as $s) echo "--------|--------|";
+foreach ($sizes as $s) {
+    echo "--------|--------|";
+}
 echo "\n";
 
 // Data rows
@@ -356,7 +414,9 @@ foreach ($sizes as $s) {
     echo " {$label} |";
 }
 echo "\n|-----------|";
-foreach ($sizes as $s) echo "------|";
+foreach ($sizes as $s) {
+    echo "------|";
+}
 echo "\n";
 
 foreach ($operations as $key => $label) {
@@ -382,13 +442,9 @@ foreach ($operations as $key => $label) {
     echo "\n";
 }
 
-// Remove the benchmark's own directory (dot files such as the hash cache too)
+// Remove the benchmark's own directory: the store and its databases
 \noneDB::clearStaticCache();
-foreach (array_diff(scandir($benchDir) ?: [], ['.', '..']) as $leftover) {
-    if (is_file($benchDir . $leftover)) {
-        unlink($benchDir . $leftover);
-    }
-}
+wipe($benchDir);
 @rmdir($benchDir);
 
 echo green("\n\nBenchmark completed!\n");

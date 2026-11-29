@@ -471,7 +471,7 @@ class ChainingTest extends noneDBTestCase
     {
         $sum = $this->noneDB->query($this->testDbName)->sum('score');
 
-        $this->assertSame(425.0, $sum); // 85+90+75+95+80, the builder's sum() returns a float
+        $this->assertSame(425, $sum); // 85+90+75+95+80: ints add up to an int
     }
 
     /**
@@ -483,8 +483,8 @@ class ChainingTest extends noneDBTestCase
             ->where(['city' => 'Istanbul'])
             ->sum('score');
 
-        $this->assertSame(240.0, $sum); // 85+75+80
-        $this->assertSame(0.0, $this->noneDB->query($this->testDbName)->where(['city' => 'Nowhere'])->sum('score'));
+        $this->assertSame(240, $sum); // 85+75+80
+        $this->assertSame(0, $this->noneDB->query($this->testDbName)->where(['city' => 'Nowhere'])->sum('score'));
     }
 
     /**

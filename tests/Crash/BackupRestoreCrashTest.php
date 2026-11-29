@@ -42,8 +42,12 @@ class BackupRestoreCrashTest extends RegressionTestCase
     private function pairs(\noneDB $db, string $name): array
     {
         $records = $db->find($name, 0);
-        usort($records, function ($a, $b) { return $a['key'] <=> $b['key']; });
-        return array_map(function ($r) { return [$r['v'], $r['key']]; }, $records);
+        usort($records, function ($a, $b) {
+            return $a['key'] <=> $b['key'];
+        });
+        return array_map(function ($r) {
+            return [$r['v'], $r['key']];
+        }, $records);
     }
 
     private function code(callable $fn): ?int
@@ -109,7 +113,9 @@ class BackupRestoreCrashTest extends RegressionTestCase
 
     private function seed(\noneDB $db, int $from, int $to): void
     {
-        $db->insert('u', array_map(function ($n) { return ['v' => $n, 'c' => 'c' . ($n % 2)]; }, range($from, $to)));
+        $db->insert('u', array_map(function ($n) {
+            return ['v' => $n, 'c' => 'c' . ($n % 2)];
+        }, range($from, $to)));
     }
 
     /** @test §10.3 step 5, present database: §5.2 decides */
@@ -138,9 +144,13 @@ class BackupRestoreCrashTest extends RegressionTestCase
             $published = in_array($point, ['generation:published', 'generation:cleaned'], true);
             $expected = $published ? $restored : $old;
             $this->assertSame($expected, $this->pairs($db, 'u'), "$label: the old or the restored database, never a mix");
-            $odd = array_values(array_filter($expected, function ($p) { return $p[0] % 2 === 1; }));
+            $odd = array_values(array_filter($expected, function ($p) {
+                return $p[0] % 2 === 1;
+            }));
             $this->assertSame(array_column($odd, 1), array_column($db->find('u', ['c' => 'c1']), 'key'), "$label: its field index");
-            $this->assertSame([], array_values(array_filter($this->lockState('u')['flags'], function ($f) { return $f[0] === 'g'; })), "$label: recovered");
+            $this->assertSame([], array_values(array_filter($this->lockState('u')['flags'], function ($f) {
+                return $f[0] === 'g';
+            })), "$label: recovered");
 
             $result = $db->restore($dir, 'u');
             $this->assertSame(10, $result['nextKey'], "$label: keys 0..9 were handed out");
@@ -214,12 +224,18 @@ class BackupRestoreCrashTest extends RegressionTestCase
                 if ($point === 'restore:published') {
                     $this->assertSame($restored, $this->pairs($db, 'u'), "$label: CURRENT names X: the commit point");
                     if ($formatToo) {
-                        $this->assertContains('format-repaired', array_column(array_map(function ($l) { return json_decode($l, true); },
-                            $this->dataLines($this->dbPath('u', 'recovery'))), 'action'), "$label: FORMAT repaired from X's metadata (§8.3)");
+                        $this->assertContains('format-repaired', array_column(array_map(
+                            function ($l) {
+                                return json_decode($l, true);
+                            },
+                            $this->dataLines($this->dbPath('u', 'recovery'))
+                        ), 'action'), "$label: FORMAT repaired from X's metadata (§8.3)");
                     }
                     $expectedTarget = 'present'; // the second run finds a present database
                 } else {
-                    $this->assertSame(\noneDB::FORMAT_DAMAGED, $this->code(function () use ($db) { $db->find('u', 0); }), "$label: still damaged");
+                    $this->assertSame(\noneDB::FORMAT_DAMAGED, $this->code(function () use ($db) {
+                        $db->find('u', 0);
+                    }), "$label: still damaged");
                     $this->assertContains(1, $this->generations('u'), "$label: the damaged generation is kept");
                     $expectedTarget = 'damaged';
                 }
@@ -248,7 +264,9 @@ class BackupRestoreCrashTest extends RegressionTestCase
             $this->assertSame($before, $this->snapshot($this->testDbDir), "$label: the database is untouched");
             $this->assertFileDoesNotExist("$dir/manifest.json", $label);
             $db = $this->db(['shardSize' => 4]);
-            $this->assertSame(\noneDB::RESTORE_REFUSED, $this->code(function () use ($db, $dir) { $db->restore($dir, 'u'); }), $label);
+            $this->assertSame(\noneDB::RESTORE_REFUSED, $this->code(function () use ($db, $dir) {
+                $db->restore($dir, 'u');
+            }), $label);
             $this->assertSame($before, $this->snapshot($this->testDbDir), "$label: nothing restored");
             // The killed backup's locks went with it
             $db->insert('u', ['v' => 6, 'c' => 'c0']);

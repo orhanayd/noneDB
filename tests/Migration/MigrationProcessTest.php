@@ -230,8 +230,11 @@ class MigrationProcessTest extends MigrationTestCase
                 $this->assertSame(0, $status, "$point, abort: $stdout");
                 $after = $this->snapshot($dir);
                 $this->assertSame($before, array_intersect_key($after, $before), "$point, abort: the old files are untouched");
-                $this->assertSame([], array_values(array_diff(array_keys($after), array_keys($before), ['STORE.LOCK'])),
-                    "$point, abort: nothing of the run is left but STORE.LOCK");
+                $this->assertSame(
+                    [],
+                    array_values(array_diff(array_keys($after), array_keys($before), ['STORE.LOCK'])),
+                    "$point, abort: nothing of the run is left but STORE.LOCK"
+                );
             }
         }
     }
@@ -252,8 +255,13 @@ class MigrationProcessTest extends MigrationTestCase
         $this->assertSame('AMBIGUOUS_SOURCE', $out['result']);
         $this->assertStringContainsString(basename($data), $out['message']);
         $after = $this->snapshot($dir);
-        $this->assertSame(array_filter($before, function ($file) { return strpos($file, '.nonedb-maintenance/') !== 0; }, ARRAY_FILTER_USE_KEY),
-            array_intersect_key($after, $before), 'the old files are untouched');
+        $this->assertSame(
+            array_filter($before, function ($file) {
+                return strpos($file, '.nonedb-maintenance/') !== 0;
+            }, ARRAY_FILTER_USE_KEY),
+            array_intersect_key($after, $before),
+            'the old files are untouched'
+        );
         $this->assertFileDoesNotExist($dir . '.nonedb-maintenance/journal.json');
         $this->assertSame([], glob($dir . '*.ndb4'), 'nothing published');
     }
@@ -300,8 +308,13 @@ class MigrationProcessTest extends MigrationTestCase
         $this->assertSame([2, 'AMBIGUOUS_SOURCE'], [$status, $out['result']]);
         $this->assertSame(1, count(array_keys($points, 'published', true)), 'one database published, the other not');
         $this->assertNotContains('state:COMMITTED', $points);
-        $this->assertSame(array_filter($changed, function ($file) { return strpos($file, '.nonedb-maintenance/') !== 0; }, ARRAY_FILTER_USE_KEY),
-            array_intersect_key($after, $changed), 'the old files are as the other process left them');
+        $this->assertSame(
+            array_filter($changed, function ($file) {
+                return strpos($file, '.nonedb-maintenance/') !== 0;
+            }, ARRAY_FILTER_USE_KEY),
+            array_intersect_key($after, $changed),
+            'the old files are as the other process left them'
+        );
         $this->assertFileDoesNotExist($dir . '.nonedb-maintenance/journal.json');
         $this->assertSame([], glob($dir . '*.ndb4'), 'the published database was taken back');
     }
@@ -316,8 +329,13 @@ class MigrationProcessTest extends MigrationTestCase
         $this->assertSame([2, 'AMBIGUOUS_SOURCE'], [$status, $out['result']]);
         $this->assertSame(2, count(array_keys($points, 'published', true)), 'precondition: both databases published');
         $this->assertNotContains('state:COMMITTED', $points);
-        $this->assertSame(array_filter($changed, function ($file) { return strpos($file, '.nonedb-maintenance/') !== 0; }, ARRAY_FILTER_USE_KEY),
-            array_intersect_key($after, $changed), 'the old files are as the other process left them');
+        $this->assertSame(
+            array_filter($changed, function ($file) {
+                return strpos($file, '.nonedb-maintenance/') !== 0;
+            }, ARRAY_FILTER_USE_KEY),
+            array_intersect_key($after, $changed),
+            'the old files are as the other process left them'
+        );
         $this->assertFileDoesNotExist($dir . '.nonedb-maintenance/journal.json');
         $this->assertSame([], glob($dir . '*.ndb4'), 'both published databases were taken back');
     }
@@ -452,8 +470,10 @@ class MigrationProcessTest extends MigrationTestCase
         $this->assertSame(0, $status, $stdout);
         $this->assertSame($run, $out['migrated']['run'], 'the run again reports the interrupted run');
         $this->assertFinalVerified($run, 'run again');
-        $this->assertTrue($this->openSealedRecord((string)file_get_contents("$backup$run/journal.done.json"), 'journal')['options']['verify'],
-            'verified as the run was asked: every record (--verify)');
+        $this->assertTrue(
+            $this->openSealedRecord((string)file_get_contents("$backup$run/journal.done.json"), 'journal')['options']['verify'],
+            'verified as the run was asked: every record (--verify)'
+        );
         $this->assertMigrated($dir, 'run again');
         $this->assertCount(1, glob("$backup*", GLOB_ONLYDIR), 'no other run');
         $this->assertSame(array_keys($published), array_keys($this->snapshot($dir)), 'nothing migrated again');
@@ -584,7 +604,7 @@ class MigrationProcessTest extends MigrationTestCase
         $dir = $this->stage(self::FIXTURE);
         [, $out] = $this->tool($this->args($dir), $this->key());
         $run = $out['migrated']['run'];
-        $this->assertSame(['n' => 1], $this->v4($dir, self::TARGET, ['autoCreateDB' => true])->insert('later', ['n' => 1]));
+        $this->assertSame(['n' => 1, 'keys' => [0]], $this->v4($dir, self::TARGET, ['autoCreateDB' => true])->insert('later', ['n' => 1]));
         $before = $this->snapshot($dir);
         [$status, $out] = $this->tool(["--dir=$dir", '--backup-dir=' . $this->testDbDir . 'backup/', "--restore=$run"], $this->key());
         $this->assertSame(5, $status);
@@ -614,7 +634,7 @@ class MigrationProcessTest extends MigrationTestCase
         $this->assertSame(['orders'], array_keys($out['migrated']['databases']));
         $this->assertSame([0], array_keys($this->v4Records($this->v4($dir, 'migration-test-second-target-key'), 'orders')));
         $this->assertSame([0], array_keys($this->v4Records($this->v4($dir), 'users')));
-        $this->assertSame(['n' => 1], $this->v4($dir, self::TARGET, ['autoCreateDB' => true])->insert('new', ['n' => 1]), 'no foreign entry is left');
+        $this->assertSame(['n' => 1, 'keys' => [0]], $this->v4($dir, self::TARGET, ['autoCreateDB' => true])->insert('new', ['n' => 1]), 'no foreign entry is left');
     }
 
     /**

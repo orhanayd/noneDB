@@ -15,7 +15,9 @@ class QueryHardeningTest extends RegressionTestCase
         // C-1: same result as the in_array(strict) loop it replaces
         $db = $this->db();
         $values = [1, '1', 1.0, 0, -0.0, 0.0, true, false, [1, 'x'], [1, 'x'], ['a' => 1, 'b' => 2], ['b' => 2, 'a' => 1], [1.0], [1], null, '', 'x', 'x'];
-        $db->insert('dist', array_map(function ($v) { return ['v' => $v]; }, $values));
+        $db->insert('dist', array_map(function ($v) {
+            return ['v' => $v];
+        }, $values));
         $db->insert('dist', ['other' => 1]);
         $expected = [];
         foreach ($values as $v) {
@@ -31,7 +33,9 @@ class QueryHardeningTest extends RegressionTestCase
             ['x1' => 'ab', 'y' => 'AAAAsz12:sBBBBBBBBBBB'],
             ['x' => 'absy22:sAAAA', 'z' => 'BBBBBBBBBBB'],
         ];
-        $db->insert('coll', array_map(function ($v) { return ['v' => $v]; }, $collide));
+        $db->insert('coll', array_map(function ($v) {
+            return ['v' => $v];
+        }, $collide));
         $this->assertSame($collide, $db->distinct('coll', 'v'));
         $this->assertSame($collide, $db->query('coll')->distinct('v'));
         $this->assertCount(2, $db->query('coll')->groupBy('v')->get(), 'groups use the same identity');
@@ -52,7 +56,9 @@ class QueryHardeningTest extends RegressionTestCase
         $time = function (int $n) use ($db) {
             $name = 'distinct' . $n;
             for ($from = 0; $from < $n; $from += 10000) {
-                $db->insert($name, array_map(function ($i) { return ['v' => 'value-' . $i]; }, range($from, $from + 9999)));
+                $db->insert($name, array_map(function ($i) {
+                    return ['v' => 'value-' . $i];
+                }, range($from, $from + 9999)));
             }
             $best = INF;
             for ($run = 0; $run < 3; $run++) {
@@ -77,7 +83,9 @@ class QueryHardeningTest extends RegressionTestCase
         for ($i = 0; $i < 60; $i++) {
             $shuffled = $values;
             shuffle($shuffled);
-            $rows = array_map(function ($v) { return ['v' => $v]; }, $shuffled);
+            $rows = array_map(function ($v) {
+                return ['v' => $v];
+            }, $shuffled);
             $sorted = array_column($db->sort($rows, 'v'), 'v');
             $expected = $expected ?? $sorted;
             $this->assertSame($expected, $sorted, 'independent of the input order');
@@ -88,7 +96,9 @@ class QueryHardeningTest extends RegressionTestCase
         $this->assertSame(['7 ', ' 7'], array_column($db->sort([['v' => '7 '], ['v' => ' 7']], 'v'), 'v'));
         $this->assertSame([' 7', '7 '], array_column($db->sort([['v' => ' 7'], ['v' => '7 ']], 'v'), 'v'));
 
-        $db->insert('mx', array_map(function ($v) { return ['v' => $v]; }, ['9', '10', '1a', 'alpha', '2']));
+        $db->insert('mx', array_map(function ($v) {
+            return ['v' => $v];
+        }, ['9', '10', '1a', 'alpha', '2']));
         $this->assertSame('alpha', $db->query('mx')->max('v'));
         $this->assertSame('2', $db->query('mx')->min('v'));
         $this->assertSame(['2', '9', '10', '1a', 'alpha'], array_column($db->query('mx')->sort('v')->get(), 'v'));
@@ -103,10 +113,17 @@ class QueryHardeningTest extends RegressionTestCase
         // C-7: operator specs were compared with ===, so nothing was excluded
         $db = $this->db();
         $db->insert('wn', [['age' => 10, 'r' => 'a'], ['age' => 20, 'r' => 'b'], ['age' => 70, 'r' => 'a'], ['r' => 'c']]);
-        $this->assertSame([10, 70, null], array_map(function ($r) { return $r['age'] ?? null; },
-            $db->query('wn')->whereNot(['age' => ['$gte' => 18, '$lt' => 65]])->get()), 'AND within the field');
-        $this->assertSame(['c'], array_column($db->query('wn')->whereNot(['r' => 'a', 'age' => ['$gt' => 15]])->get(), 'r'),
-            'any matching field excludes');
+        $this->assertSame([10, 70, null], array_map(
+            function ($r) {
+                return $r['age'] ?? null;
+            },
+            $db->query('wn')->whereNot(['age' => ['$gte' => 18, '$lt' => 65]])->get()
+        ), 'AND within the field');
+        $this->assertSame(
+            ['c'],
+            array_column($db->query('wn')->whereNot(['r' => 'a', 'age' => ['$gt' => 15]])->get(), 'r'),
+            'any matching field excludes'
+        );
         try {
             $db->query('wn')->whereNot(['age' => ['$between' => 1]]);
             $this->fail('unknown operator');

@@ -176,7 +176,9 @@ class SpecSpatialTest extends RegressionTestCase
                 return [[(float)$c[0], (float)$c[1]]];
             case 'MultiPoint':
             case 'LineString':
-                return array_map(function ($p) { return [(float)$p[0], (float)$p[1]]; }, $c);
+                return array_map(function ($p) {
+                    return [(float)$p[0], (float)$p[1]];
+                }, $c);
             case 'MultiLineString':
             case 'Polygon':
                 $out = [];
@@ -261,11 +263,17 @@ class SpecSpatialTest extends RegressionTestCase
             case 'Polygon':
                 return [self::positions($g)];
             case 'MultiPoint':
-                return array_map(function ($p) { return [[(float)$p[0], (float)$p[1]]]; }, $g['coordinates']);
+                return array_map(function ($p) {
+                    return [[(float)$p[0], (float)$p[1]]];
+                }, $g['coordinates']);
             case 'MultiLineString':
-                return array_map(function ($l) { return self::positions(['type' => 'LineString', 'coordinates' => $l]); }, $g['coordinates']);
+                return array_map(function ($l) {
+                    return self::positions(['type' => 'LineString', 'coordinates' => $l]);
+                }, $g['coordinates']);
             case 'MultiPolygon':
-                return array_map(function ($p) { return self::positions(['type' => 'Polygon', 'coordinates' => $p]); }, $g['coordinates']);
+                return array_map(function ($p) {
+                    return self::positions(['type' => 'Polygon', 'coordinates' => $p]);
+                }, $g['coordinates']);
             case 'GeometryCollection':
                 $out = [];
                 foreach ($g['geometries'] as $member) {
@@ -601,8 +609,12 @@ class SpecSpatialTest extends RegressionTestCase
                     $this->assertArrayNotHasKey('_distance', $row, 'no distance without a position');
                     continue;
                 }
-                $this->assertEqualsWithDelta(self::distance($c[0], $c[1], $model[$row['key']]), $row['_distance'],
-                    0.00006, 'withDistance ' . $names[$row['key']]);
+                $this->assertEqualsWithDelta(
+                    self::distance($c[0], $c[1], $model[$row['key']]),
+                    $row['_distance'],
+                    0.00006,
+                    'withDistance ' . $names[$row['key']]
+                );
                 $this->assertSame(round($row['_distance'], 4), $row['_distance'], '4 decimals');
             }
         }
@@ -654,7 +666,9 @@ class SpecSpatialTest extends RegressionTestCase
         [$idx, $scan] = $this->pair(['shardingEnabled' => false]);
         $this->insertGeometries($idx, 'le', [$line, $polygon]);
         $idx->createSpatialIndex('le', self::LOC);
-        $rows = $this->both($idx, $scan, function ($db) { return $db->nearest('le', self::LOC, 15, 62, 2); });
+        $rows = $this->both($idx, $scan, function ($db) {
+            return $db->nearest('le', self::LOC, 15, 62, 2);
+        });
         foreach ($rows as $row) {
             $this->assertEqualsWithDelta($model, $row['_distance'], 1.0, 'nearest: _distance of key ' . $row['key']);
         }
@@ -713,7 +727,9 @@ class SpecSpatialTest extends RegressionTestCase
         foreach ([['shardingEnabled' => false], ['shardSize' => 1000]] as $config) {
             $this->cleanTestDirectory();
             $scan = $this->db(array_merge($config, ['spatialIndexEnabled' => false]));
-            $this->insertGeometries($scan, 'nk', array_map(function ($i) { return self::point(0.001 * ($i + 1), 0); }, range(0, 2999)));
+            $this->insertGeometries($scan, 'nk', array_map(function ($i) {
+                return self::point(0.001 * ($i + 1), 0);
+            }, range(0, 2999)));
             foreach ([1, 5, 300, 2999] as $k) {
                 $rows = $scan->nearest('nk', self::LOC, 0, 0, $k);
                 $this->assertSame(range(0, $k - 1), array_column($rows, 'key'), json_encode($config) . " k = $k");
@@ -842,7 +858,9 @@ class SpecSpatialTest extends RegressionTestCase
     {
         $db = $this->db(['shardingEnabled' => false]);
         $quantize = function (array $box) use ($db) {
-            return (function () use ($box) { return $this->quantizeBox($box); })->call(\noneDB\Tests\Support\Testing::engine($db));
+            return (function () use ($box) {
+                return $this->quantizeBox($box);
+            })->call(\noneDB\Tests\Support\Testing::engine($db));
         };
         $this->assertSame([12345678, -12345679, 12345679, -12345678], $quantize([1.23456789, -1.23456789, 1.23456789, -1.23456789]));
         $this->assertSame([5000000, -5000000, 5000000, -5000000], $quantize([0.5, -0.5, 0.5, -0.5]), 'grid values stay');
@@ -1000,7 +1018,9 @@ class SpecSpatialTest extends RegressionTestCase
             [self::point(15, 15), false],
             [self::point(30, 30), true],
         ];
-        $parts = array_map(function ($p) { return $p; }, $query['coordinates']);
+        $parts = array_map(function ($p) {
+            return $p;
+        }, $query['coordinates']);
         foreach ($cases as [$g, $in]) {
             $this->assertSame($in, self::withinConvexParts($g, $parts), 'model agrees with the hand answer: ' . json_encode($g));
         }
@@ -1071,7 +1091,9 @@ class SpecSpatialTest extends RegressionTestCase
             $points[] = ['t' => $i % 3, 'name' => "p$i", self::LOC => self::point(29.5 + mt_rand(-200, 200) / 2048, 41.5 + mt_rand(-200, 200) / 2048)];
         }
         $points[] = ['t' => 0, 'name' => 'area', self::LOC => self::polygon(self::rect(29.45, 41.45, 29.55, 41.55))];
-        $model = array_map(function ($r) { return $r[self::LOC]; }, $points);
+        $model = array_map(function ($r) {
+            return $r[self::LOC];
+        }, $points);
         $a = [29.5, 41.5];
         $b = [29.55, 41.47];
         foreach ([['shardingEnabled' => false], ['shardSize' => 7]] as $config) {
@@ -1082,8 +1104,12 @@ class SpecSpatialTest extends RegressionTestCase
             foreach ([$idx, $scan] as $which => $db) {
                 $label = $which === 0 ? 'indexed' : 'scan';
                 // the spatial filter runs first, whatever the order of the calls
-                $inA = array_keys(array_filter($model, function ($g) use ($a) { return self::distance($a[0], $a[1], $g) <= 5000; }));
-                $t1 = array_values(array_filter($inA, function ($k) use ($points) { return $points[$k]['t'] === 1; }));
+                $inA = array_keys(array_filter($model, function ($g) use ($a) {
+                    return self::distance($a[0], $a[1], $g) <= 5000;
+                }));
+                $t1 = array_values(array_filter($inA, function ($k) use ($points) {
+                    return $points[$k]['t'] === 1;
+                }));
                 $x = $db->query('br')->where(['t' => 1])->withinDistance(self::LOC, $a[0], $a[1], 5000)->get();
                 $y = $db->query('br')->withinDistance(self::LOC, $a[0], $a[1], 5000)->where(['t' => 1])->get();
                 $this->assertSame($x, $y, "$label: call order");
@@ -1132,8 +1158,12 @@ class SpecSpatialTest extends RegressionTestCase
                 $this->assertSame($inA, self::keys($rows), "$label: withDistance doesn't filter");
                 $previous = INF;
                 foreach ($rows as $row) {
-                    $this->assertEqualsWithDelta(self::distance($b[0], $b[1], $model[$row['key']]), $row['_distance'],
-                        $row['name'] === 'area' ? 0.5 : 0.00006, "$label: withDistance replaced _distance");
+                    $this->assertEqualsWithDelta(
+                        self::distance($b[0], $b[1], $model[$row['key']]),
+                        $row['_distance'],
+                        $row['name'] === 'area' ? 0.5 : 0.00006,
+                        "$label: withDistance replaced _distance"
+                    );
                     $this->assertLessThanOrEqual($previous, $row['_distance'], "$label: sorted by withDistance's _distance");
                     $previous = $row['_distance'];
                 }
@@ -1153,17 +1183,26 @@ class SpecSpatialTest extends RegressionTestCase
 
                 // several spatial filters must all match; a later withinDistance() adds its _distance
                 $box = [29.45, 41.45, 29.52, 41.6];
-                $inBox = array_keys(array_filter($model, function ($g) use ($box) { return self::inBBoxQuery($g, [$box]); }));
+                $inBox = array_keys(array_filter($model, function ($g) use ($box) {
+                    return self::inBBoxQuery($g, [$box]);
+                }));
                 $both = $db->query('br')->withinBBox(self::LOC, ...$box)->withinDistance(self::LOC, $a[0], $a[1], 3000)->get();
-                $within3 = array_keys(array_filter($model, function ($g) use ($a) { return self::distance($a[0], $a[1], $g) <= 3000; }));
+                $within3 = array_keys(array_filter($model, function ($g) use ($a) {
+                    return self::distance($a[0], $a[1], $g) <= 3000;
+                }));
                 $this->assertSame(array_values(array_intersect($inBox, $within3)), self::keys($both), "$label: bbox AND distance");
                 foreach ($both as $row) {
                     $this->assertEqualsWithDelta(self::distance($a[0], $a[1], $model[$row['key']]), $row['_distance'], 0.006, "$label: _distance of the later withinDistance()");
                 }
                 $poly = self::polygon(self::rect(29.4, 41.4, 29.5, 41.6));
-                $inPoly = array_keys(array_filter($model, function ($g) use ($poly) { return self::withinConvexParts($g, [$poly['coordinates']]); }));
-                $this->assertSame(array_values(array_intersect($inBox, $inPoly)),
-                    self::keys($db->query('br')->withinBBox(self::LOC, ...$box)->withinPolygon(self::LOC, $poly)->get()), "$label: bbox AND polygon");
+                $inPoly = array_keys(array_filter($model, function ($g) use ($poly) {
+                    return self::withinConvexParts($g, [$poly['coordinates']]);
+                }));
+                $this->assertSame(
+                    array_values(array_intersect($inBox, $inPoly)),
+                    self::keys($db->query('br')->withinBBox(self::LOC, ...$box)->withinPolygon(self::LOC, $poly)->get()),
+                    "$label: bbox AND polygon"
+                );
 
                 // k = 0 (or negative) returns nothing; count()/exists()/first() agree with get()
                 $this->assertSame([], $db->query('br')->nearest(self::LOC, $a[0], $a[1], 0)->get(), "$label: k = 0");
@@ -1218,6 +1257,10 @@ class SpecSpatialTest extends RegressionTestCase
         $this->assertSame([], $db->getSpatialIndexes('mg'));
         $this->assertFalse($db->hasSpatialIndex('mg', self::LOC));
         $this->assertFileDoesNotExist($this->dbPath('mg', 'rx', 'loc'));
+        // ... and when the database has no index at all (there is no index list to remove)
+        $this->assertFileDoesNotExist($this->dbPath('mg', 'indexes'));
+        $this->assertSame(['success' => true, 'error' => null], $db->dropSpatialIndex('mg', self::LOC));
+        $this->assertFileDoesNotExist($this->dbPath('mg', 'indexes'));
         $this->assertSame([0, 1], self::keys($db->withinBBox('mg', self::LOC, 0, 0, 3, 3)), 'no index: a scan');
 
         // a missing database: created with autoCreateDB, an error without
@@ -1317,7 +1360,7 @@ class SpecSpatialTest extends RegressionTestCase
      */
     public function geometriesAreValidatedWhenTheTreeTakesThemNotOnWrite(): void
     {
-        [$idx, $scan] = $this->pair(['shardingEnabled' => false]);
+        [$idx, $scan] = $this->pair(['shardingEnabled' => false, 'cacheMemoryLimit' => 0]); // room for its caches whatever the runner holds
         $idx->createSpatialIndex('vc', self::LOC);
         $idx->withinBBox('vc', self::LOC, 0, 0, 1, 1); // the (empty) tree is loaded
         $polygons = [];
@@ -1473,7 +1516,9 @@ class SpecSpatialTest extends RegressionTestCase
         foreach (['st' => 96, 'st16' => 48, 'st3' => 12, 'st4' => 12] as $name => $n) {
             $model = $grid($n);
             foreach ([[29, 41, 29.05, 41.05], [29.1, 41.02, 29.2, 41.2], [28, 40, 30, 42]] as $box) {
-                $expected = array_keys(array_filter($model, function ($g) use ($box) { return self::inBBoxQuery($g, [$box]); }));
+                $expected = array_keys(array_filter($model, function ($g) use ($box) {
+                    return self::inBBoxQuery($g, [$box]);
+                }));
                 $this->assertSame($expected, self::keys($db->withinBBox($name, self::LOC, ...$box)), "$name " . json_encode($box));
             }
         }
@@ -1490,8 +1535,12 @@ class SpecSpatialTest extends RegressionTestCase
         $model = [];
         $check = function (string $label) use (&$db, $scan, &$model) {
             foreach ([[0, 0, 100, 100], [10, 10, 10, 10], [0, 0, 5, 5], [40, 40, 60, 60]] as $box) {
-                $expected = array_keys(array_filter($model, function ($g) use ($box) { return self::inBBoxQuery($g, [$box]); }));
-                $this->assertSame($expected, self::keys($this->both($db, $scan, function ($d) use ($box) { return $d->withinBBox('rc', self::LOC, ...$box); })), "$label " . json_encode($box));
+                $expected = array_keys(array_filter($model, function ($g) use ($box) {
+                    return self::inBBoxQuery($g, [$box]);
+                }));
+                $this->assertSame($expected, self::keys($this->both($db, $scan, function ($d) use ($box) {
+                    return $d->withinBBox('rc', self::LOC, ...$box);
+                })), "$label " . json_encode($box));
             }
             $this->assertTreeIsSound($this->loadedTree($db, 'rc'), 4, array_keys($model), $label);
         };
@@ -1560,7 +1609,9 @@ class SpecSpatialTest extends RegressionTestCase
         $r = mt_rand(0, 99);
         $x = $this->gx();
         $y = $this->gy();
-        $d = function () { return mt_rand(1, 6) * self::G; };
+        $d = function () {
+            return mt_rand(1, 6) * self::G;
+        };
         if ($r < 25) {
             return [true, self::point($x, $y), true];
         }
@@ -1647,8 +1698,12 @@ class SpecSpatialTest extends RegressionTestCase
             $boxes[] = [$x, $y, $x + mt_rand(0, 80) * self::G, $y + mt_rand(0, 80) * self::G];
         }
         foreach ($boxes as $box) {
-            $got = $this->both($idx, $scan, function ($db) use ($name, $box) { return self::keys($db->withinBBox($name, self::LOC, ...$box)); }, "$label bbox");
-            $expected = array_keys(array_filter($valid, function ($g) use ($box) { return self::inBBoxQuery($g, self::bboxQueryBoxes(...$box)); }));
+            $got = $this->both($idx, $scan, function ($db) use ($name, $box) {
+                return self::keys($db->withinBBox($name, self::LOC, ...$box));
+            }, "$label bbox");
+            $expected = array_keys(array_filter($valid, function ($g) use ($box) {
+                return self::inBBoxQuery($g, self::bboxQueryBoxes(...$box));
+            }));
             $this->assertSame($expected, $got, "$label: withinBBox " . json_encode($box));
         }
 
@@ -1684,7 +1739,9 @@ class SpecSpatialTest extends RegressionTestCase
         $queries[] = [['type' => 'MultiPolygon', 'coordinates' => [$polygons[0], $polygons[1]]], [$polygons[0], $polygons[1]]];
         foreach ($queries as [$query, $parts]) {
             $got = $this->withinKeys($idx, $scan, $name, $query);
-            $expected = array_keys(array_filter($valid, function ($g) use ($parts) { return self::withinConvexParts($g, $parts); }));
+            $expected = array_keys(array_filter($valid, function ($g) use ($parts) {
+                return self::withinConvexParts($g, $parts);
+            }));
             $this->assertSame($expected, $got, "$label: withinPolygon " . json_encode($query));
         }
     }
@@ -1709,7 +1766,9 @@ class SpecSpatialTest extends RegressionTestCase
                 $this->assertSame($count, $idx->insert($name, count($rows) === 1 ? $rows[0] : $rows)['n']);
             };
             $indexedCount = function () use (&$model) {
-                return count(array_filter($model, function ($m) { return $m[2] && self::bbox($m[1]) !== null; }));
+                return count(array_filter($model, function ($m) {
+                    return $m[2] && self::bbox($m[1]) !== null;
+                }));
             };
 
             $insert(120);
@@ -1850,12 +1909,20 @@ class SpecSpatialTest extends RegressionTestCase
 
         $check = function (string $label) use (&$idx, &$scan, &$model) {
             foreach ([[-71, -31, -69, -29], [99, 9, 102, 12], [28.9, 40.9, 29.2, 41.2], [-INF, -INF, INF, INF]] as $box) {
-                $expected = array_keys(array_filter($model, function ($g) use ($box) { return self::inBBoxQuery($g, self::bboxQueryBoxes(...$box)); }));
-                $this->assertSame($expected, self::keys($this->both($idx, $scan, function ($db) use ($box) { return $db->withinBBox('sk', self::LOC, ...$box); })), "$label " . json_encode($box));
+                $expected = array_keys(array_filter($model, function ($g) use ($box) {
+                    return self::inBBoxQuery($g, self::bboxQueryBoxes(...$box));
+                }));
+                $this->assertSame($expected, self::keys($this->both($idx, $scan, function ($db) use ($box) {
+                    return $db->withinBBox('sk', self::LOC, ...$box);
+                })), "$label " . json_encode($box));
             }
-            $rows = $this->both($idx, $scan, function ($db) { return $db->withinDistance('sk', self::LOC, -70, -30, 5000, ['includeDistance' => true]); });
+            $rows = $this->both($idx, $scan, function ($db) {
+                return $db->withinDistance('sk', self::LOC, -70, -30, 5000, ['includeDistance' => true]);
+            });
             $this->assertWithinDistanceMatchesModel($rows, $model, -70, -30, 5000, "$label distance");
-            $near = $this->both($idx, $scan, function ($db) { return $db->nearest('sk', self::LOC, -70, -30, 3); });
+            $near = $this->both($idx, $scan, function ($db) {
+                return $db->nearest('sk', self::LOC, -70, -30, 3);
+            });
             $this->assertNearestMatchesModel($near, $model, -70, -30, 3, null, "$label nearest");
             $this->assertSame(80, $near[0]['key'], "$label nearest: the record at the center");
             $this->assertSame([40], self::keys($this->both($idx, $scan, function ($db) {
@@ -1909,20 +1976,35 @@ class SpecSpatialTest extends RegressionTestCase
         }
         $this->assertFileExists($this->dbPath('cp', 'rx', 'loc', 2));
         $this->assertTrue($idx->hasSpatialIndex('cp', self::LOC, 2));
+        // The global files name no shard that is gone, and no shard by an entry of the file it was before the
+        // compaction (§6.5: an entry belongs to the epoch of its shard's key index; a compaction gives a new one)
+        $epoch = $this->readKeyIndexFile($this->dbPath('cp', 'kix', 2))['header']['e'];
+        clearstatcache();
         foreach (['loc', 'other'] as $token) {
-            $header = json_decode(strtok(file_get_contents($this->dbPath('cp', 'grx', $token)), "\n"), true);
-            $this->assertSame(['2'], array_map('strval', array_keys($header['sh'])), "only the remaining shard in the global file of $token");
+            $global = $this->dbPath('cp', 'grx', $token); // made again by the lookups when it is gone
+            $header = is_file($global) ? json_decode(strtok(file_get_contents($global), "\n"), true) : ['sh' => []];
+            $this->assertSame([], array_values(array_diff(array_map('strval', array_keys($header['sh'])), ['2'])), "no removed shard in the global file of $token");
+            $this->assertSame([], array_values(array_diff(array_column($header['sh'], 'e'), [$epoch])), "no entry of a file that was replaced in the global file of $token");
         }
         foreach ([false, true] as $restart) {
             if ($restart) {
                 \noneDB::clearStaticCache();
                 [$idx, $scan] = $this->pair($config);
             }
-            $this->assertSame(array_keys($model), self::keys($this->both($idx, $scan, function ($db) { return $db->withinBBox('cp', self::LOC, -1, -1, 10, 10); })));
-            $rows = $this->both($idx, $scan, function ($db) { return $db->nearest('cp', self::LOC, 0, 0, 3); });
+            $this->assertSame(array_keys($model), self::keys($this->both($idx, $scan, function ($db) {
+                return $db->withinBBox('cp', self::LOC, -1, -1, 10, 10);
+            })));
+            $rows = $this->both($idx, $scan, function ($db) {
+                return $db->nearest('cp', self::LOC, 0, 0, 3);
+            });
             $this->assertNearestMatchesModel($rows, $model, 0, 0, 3, null, 'nearest after compaction');
             $this->assertSame([40, 41, 42], array_column($rows, 'key'));
         }
+        // The queries made the global file of loc again: the remaining shard, as it is now
+        $header = json_decode(strtok(file_get_contents($this->dbPath('cp', 'grx', 'loc')), "\n"), true);
+        $this->assertSame(['2' => $epoch], array_map(function ($entry) {
+            return $entry['e'];
+        }, $header['sh']), 'only the remaining shard in the global file of loc');
     }
 
     // ==========================================================================================
@@ -1932,13 +2014,17 @@ class SpecSpatialTest extends RegressionTestCase
     /** @test CHANGES: damaged index files are detected and rebuilt from the data */
     public function damagedRtreeIsRebuiltFromTheData(): void
     {
-        foreach (['body' => function ($content) { return strtok($content, "\n") . "\n{\"0\": broken"; },
+        foreach (['body' => function ($content) {
+            return strtok($content, "\n") . "\n{\"0\": broken";
+        },
                   'root' => function ($content) {
                       $header = json_decode(strtok($content, "\n"), true);
                       $header['root'] = 999999;
                       return json_encode($header) . "\n" . substr($content, strpos($content, "\n") + 1);
                   },
-                  'header' => function ($content) { return "not json\n" . substr($content, strpos($content, "\n") + 1); }] as $label => $damage) {
+                  'header' => function ($content) {
+                      return "not json\n" . substr($content, strpos($content, "\n") + 1);
+                  }] as $label => $damage) {
             $this->cleanTestDirectory();
             [$idx, $scan] = $this->pair(['shardingEnabled' => false]);
             $model = [];
@@ -1951,8 +2037,12 @@ class SpecSpatialTest extends RegressionTestCase
             \noneDB::clearStaticCache();
             file_put_contents($path, $damage(file_get_contents($path)));
             [$idx, $scan] = $this->pair(['shardingEnabled' => false]);
-            $expected = array_keys(array_filter($model, function ($g) { return self::inBBoxQuery($g, [[5, 0, 12, 100]]); }));
-            $this->assertSame($expected, self::keys($this->both($idx, $scan, function ($db) { return $db->withinBBox('dm', self::LOC, 5, 0, 12, 100); })), $label);
+            $expected = array_keys(array_filter($model, function ($g) {
+                return self::inBBoxQuery($g, [[5, 0, 12, 100]]);
+            }));
+            $this->assertSame($expected, self::keys($this->both($idx, $scan, function ($db) {
+                return $db->withinBBox('dm', self::LOC, 5, 0, 12, 100);
+            })), $label);
             [$header, $nodes] = $this->readTree($path);
             $this->assertIsArray($nodes, "$label: rebuilt");
             $this->assertSame(30, $header['cnt'], "$label: every geometry indexed again");
@@ -1975,8 +2065,12 @@ class SpecSpatialTest extends RegressionTestCase
         unlink($this->dbPath('ls', 'rx', 'loc', 1));
         [$idx, $scan] = $this->pair($config);
         foreach ([[-1, -40, 40, 1], [12, -15, 14, -11], [9.5, -30, 20.5, 0]] as $box) {
-            $expected = array_keys(array_filter($model, function ($g) use ($box) { return self::inBBoxQuery($g, [$box]); }));
-            $this->assertSame($expected, self::keys($this->both($idx, $scan, function ($db) use ($box) { return $db->withinBBox('ls', self::LOC, ...$box); })), json_encode($box));
+            $expected = array_keys(array_filter($model, function ($g) use ($box) {
+                return self::inBBoxQuery($g, [$box]);
+            }));
+            $this->assertSame($expected, self::keys($this->both($idx, $scan, function ($db) use ($box) {
+                return $db->withinBBox('ls', self::LOC, ...$box);
+            })), json_encode($box));
         }
         clearstatcache();
         $this->assertFileExists($this->dbPath('ls', 'rx', 'loc', 1), 'built again');

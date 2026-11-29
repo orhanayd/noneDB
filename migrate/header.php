@@ -1,5 +1,6 @@
 <?php
-/**
+
+/*
  * https://github.com/orhanayd/noneDB
  *
  * noneDB-migrate.php: converts the databases of earlier noneDB releases (1.4 to 3.3-dev) to noneDB 4.
@@ -10,4 +11,3 @@
  *
  * Built from migrate/ by tools/build.php; edit those files, not this one.
  */
-

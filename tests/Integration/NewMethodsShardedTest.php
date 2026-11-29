@@ -67,12 +67,16 @@ class NewMethodsShardedTest extends noneDBTestCase
 
     private function keys(array $results): array
     {
-        return array_map(function ($r) { return $r['key']; }, $results);
+        return array_map(function ($r) {
+            return $r['key'];
+        }, $results);
     }
 
     private function names(array $results): array
     {
-        return array_map(function ($r) { return $r['name']; }, $results);
+        return array_map(function ($r) {
+            return $r['name'];
+        }, $results);
     }
 
     private static function canon($value)
@@ -338,7 +342,9 @@ class NewMethodsShardedTest extends noneDBTestCase
 
         // 11, "3" and 7.0 join keys 11, 3 and 7 (QUERY.md join: integers, integral floats and canonical
         // integer strings match each other); 99 doesn't exist
-        $this->assertSame([11, 3, 7, null], array_map(function ($r) { return $r['u']['key'] ?? null; }, $results));
+        $this->assertSame([11, 3, 7, null], array_map(function ($r) {
+            return $r['u']['key'] ?? null;
+        }, $results));
         $this->assertSame($this->record(3), self::canon($results[1]['u']));
     }
 
@@ -455,7 +461,7 @@ class NewMethodsShardedTest extends noneDBTestCase
         $sum = $this->noneDB->query($this->shardedDbName)
             ->whereIn('city', ['Istanbul'])
             ->sum('score');
-        $this->assertSame(234.0, $sum);
+        $this->assertSame(234, $sum);
         $this->assertSame(78.0, $this->noneDB->query($this->shardedDbName)->whereIn('city', ['Istanbul'])->avg('score'));
         $this->assertSame(70, $this->noneDB->query($this->shardedDbName)->min('score'));
         $this->assertSame(92, $this->noneDB->query($this->shardedDbName)->max('score'));
@@ -473,7 +479,9 @@ class NewMethodsShardedTest extends noneDBTestCase
      */
     public function countWithLimitOffsetAndLimitZeroOnShardedDb(): void
     {
-        $q = function () { return $this->noneDB->query($this->shardedDbName)->whereIn('city', ['Istanbul', 'Ankara']); }; // 6 matches
+        $q = function () {
+            return $this->noneDB->query($this->shardedDbName)->whereIn('city', ['Istanbul', 'Ankara']);
+        }; // 6 matches
         $this->assertSame(6, $q()->count());
         $this->assertSame(4, $q()->offset(2)->count());
         $this->assertSame(3, $q()->limit(3)->count());
@@ -570,21 +578,67 @@ class NewMethodsShardedTest extends noneDBTestCase
         };
 
         $cases = [
-            'eq' => [function ($q) { return $q->where(['city' => 'Izmir']); }, $all(function ($r) { return $r['city'] === 'Izmir'; })],
-            'eq-type' => [function ($q) { return $q->where(['age' => '25']); }, []],
-            'range' => [function ($q) { return $q->where(['age' => ['$gte' => 23, '$lt' => 29]]); }, $all(function ($r) { return $r['age'] >= 23 && $r['age'] < 29; })],
-            'range-numeric-string' => [function ($q) { return $q->where(['age' => ['$gt' => '29']]); }, $all(function ($r) { return $r['age'] > 29; })],
-            'in' => [function ($q) { return $q->where(['score' => ['$in' => [72, 90, 999, '80']]]); }, $all(function ($r) { return in_array($r['score'], [72, 90, 999], true); })],
-            'whereIn' => [function ($q) { return $q->whereIn('department', ['HR', 'Sales']); }, $all(function ($r) { return in_array($r['department'], ['HR', 'Sales'], true); })],
-            'or' => [function ($q) { return $q->where(['city' => 'Bursa'])->orWhere(['age' => ['$lte' => 21]]); }, $all(function ($r) { return $r['city'] === 'Bursa' || $r['age'] <= 21; })],
-            'and-groups' => [function ($q) { return $q->where(['age' => ['$gte' => 22]])->where(['age' => ['$lte' => 26]])->where(['active' => true]); }, $all(function ($r) { return $r['age'] >= 22 && $r['age'] <= 26 && $r['active'] === true; })],
-            'between' => [function ($q) { return $q->between('score', 76, 84); }, $all(function ($r) { return $r['score'] >= 76 && $r['score'] <= 84; })],
-            'ne' => [function ($q) { return $q->where(['city' => ['$ne' => 'Istanbul'], 'department' => ['$nin' => ['HR']]]); }, $all(function ($r) { return $r['city'] !== 'Istanbul' && $r['department'] !== 'HR'; })],
-            'whereNot' => [function ($q) { return $q->whereNot(['department' => 'IT'])->where(['active' => true]); }, $all(function ($r) { return $r['department'] !== 'IT' && $r['active'] === true; })],
+            'eq' => [function ($q) {
+                return $q->where(['city' => 'Izmir']);
+            }, $all(function ($r) {
+                return $r['city'] === 'Izmir';
+            })],
+            'eq-type' => [function ($q) {
+                return $q->where(['age' => '25']);
+            }, []],
+            'range' => [function ($q) {
+                return $q->where(['age' => ['$gte' => 23, '$lt' => 29]]);
+            }, $all(function ($r) {
+                return $r['age'] >= 23 && $r['age'] < 29;
+            })],
+            'range-numeric-string' => [function ($q) {
+                return $q->where(['age' => ['$gt' => '29']]);
+            }, $all(function ($r) {
+                return $r['age'] > 29;
+            })],
+            'in' => [function ($q) {
+                return $q->where(['score' => ['$in' => [72, 90, 999, '80']]]);
+            }, $all(function ($r) {
+                return in_array($r['score'], [72, 90, 999], true);
+            })],
+            'whereIn' => [function ($q) {
+                return $q->whereIn('department', ['HR', 'Sales']);
+            }, $all(function ($r) {
+                return in_array($r['department'], ['HR', 'Sales'], true);
+            })],
+            'or' => [function ($q) {
+                return $q->where(['city' => 'Bursa'])->orWhere(['age' => ['$lte' => 21]]);
+            }, $all(function ($r) {
+                return $r['city'] === 'Bursa' || $r['age'] <= 21;
+            })],
+            'and-groups' => [function ($q) {
+                return $q->where(['age' => ['$gte' => 22]])->where(['age' => ['$lte' => 26]])->where(['active' => true]);
+            }, $all(function ($r) {
+                return $r['age'] >= 22 && $r['age'] <= 26 && $r['active'] === true;
+            })],
+            'between' => [function ($q) {
+                return $q->between('score', 76, 84);
+            }, $all(function ($r) {
+                return $r['score'] >= 76 && $r['score'] <= 84;
+            })],
+            'ne' => [function ($q) {
+                return $q->where(['city' => ['$ne' => 'Istanbul'], 'department' => ['$nin' => ['HR']]]);
+            }, $all(function ($r) {
+                return $r['city'] !== 'Istanbul' && $r['department'] !== 'HR';
+            })],
+            'whereNot' => [function ($q) {
+                return $q->whereNot(['department' => 'IT'])->where(['active' => true]);
+            }, $all(function ($r) {
+                return $r['department'] !== 'IT' && $r['active'] === true;
+            })],
             // Ascending list: the order of a key list vs. key order for sort ties isn't specified for the
             // builder; "05" and 99 are no keys (QUERY.md key filters: canonical digit strings only)
-            'key' => [function ($q) { return $q->where(['key' => [3, '7', 11, 99, '05']]); }, [3, 7, 11]],
-            'key-and-field' => [function ($q) { return $q->where(['key' => [0, 1, 2, 3, 4, 5, 6]])->where(['city' => 'Istanbul']); }, [0, 4]],
+            'key' => [function ($q) {
+                return $q->where(['key' => [3, '7', 11, 99, '05']]);
+            }, [3, 7, 11]],
+            'key-and-field' => [function ($q) {
+                return $q->where(['key' => [0, 1, 2, 3, 4, 5, 6]])->where(['city' => 'Istanbul']);
+            }, [0, 4]],
         ];
 
         foreach ([false, true] as $indexed) {

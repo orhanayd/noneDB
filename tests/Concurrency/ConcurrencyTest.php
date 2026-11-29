@@ -21,7 +21,7 @@ class ConcurrencyTest extends noneDBTestCase
         // Perform rapid sequential inserts
         for ($i = 0; $i < 50; $i++) {
             $result = $this->noneDB->insert($dbName, ['index' => $i]);
-            $this->assertSame(['n' => 1], $result, "Insert $i should succeed");
+            $this->assertSame(['n' => 1, 'keys' => [$i]], $result, "Insert $i should succeed");
         }
 
         // Verify all data: record i got key i
@@ -247,7 +247,7 @@ class ConcurrencyTest extends noneDBTestCase
         ];
 
         $result = $this->noneDB->insert($dbName, $largeData);
-        $this->assertSame(['n' => 1], $result);
+        $this->assertSame(['n' => 1, 'keys' => [0]], $result);
 
         // Read back
         $found = $this->noneDB->find($dbName, 0);

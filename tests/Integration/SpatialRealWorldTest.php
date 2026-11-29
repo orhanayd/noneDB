@@ -1,4 +1,5 @@
 <?php
+
 /**
  * Real-World Spatial Index Tests
  * Tests that simulate actual use cases and edge cases
@@ -80,8 +81,11 @@ class SpatialRealWorldTest extends noneDBTestCase
         $this->assertCount(100, $nearby);
         $this->assertSortedByDistance($this->expectedKeys('location', 29.0, 41.0, 50000), $nearby);
         foreach ([2000, 5000, 10000] as $radius) {
-            $this->assertSortedByDistance($this->expectedKeys('location', 29.05, 41.02, $radius),
-                $this->noneDB->withinDistance($this->testDbName, 'location', 29.05, 41.02, $radius), "radius $radius");
+            $this->assertSortedByDistance(
+                $this->expectedKeys('location', 29.05, 41.02, $radius),
+                $this->noneDB->withinDistance($this->testDbName, 'location', 29.05, 41.02, $radius),
+                "radius $radius"
+            );
         }
     }
 
@@ -559,7 +563,7 @@ class SpatialRealWorldTest extends noneDBTestCase
             ->get();
 
         // Filter by delivery radius (customer must be within restaurant's delivery range, both in meters)
-        $canDeliver = array_filter($results, function($r) {
+        $canDeliver = array_filter($results, function ($r) {
             return $r['_distance'] <= $r['delivery_radius_m'];
         });
 
@@ -615,7 +619,7 @@ class SpatialRealWorldTest extends noneDBTestCase
         // Distances should be in ascending order
         for ($i = 1; $i < count($nearestDrivers); $i++) {
             $this->assertGreaterThanOrEqual(
-                $nearestDrivers[$i-1]['_distance'],
+                $nearestDrivers[$i - 1]['_distance'],
                 $nearestDrivers[$i]['_distance']
             );
         }

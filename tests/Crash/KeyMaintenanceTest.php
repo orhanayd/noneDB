@@ -102,7 +102,9 @@ class KeyMaintenanceTest extends RegressionTestCase
         foreach (['users', 'orders'] as $name) {
             $this->assertNotContains('m', $this->lockStateOfDir($this->locator($name, self::NEW))['flags'], "$context: $name m cleared");
         }
-        $this->assertSame(\noneDB::KEY_NOT_REGISTERED, $this->code(function () { $this->with(self::SECRET)->find('users', 0); }), "$context: old key refused");
+        $this->assertSame(\noneDB::KEY_NOT_REGISTERED, $this->code(function () {
+            $this->with(self::SECRET)->find('users', 0);
+        }), "$context: old key refused");
         $this->assertDirectoryDoesNotExist($this->testDbDir . $this->locator('users', self::SECRET) . '.ndb4', "$context: the old key created nothing");
     }
 
@@ -120,7 +122,10 @@ class KeyMaintenanceTest extends RegressionTestCase
         $insideBefore = $this->snapshot($this->testDbDir . $this->locator('users', self::SECRET) . '.ndb4');
         $result = \noneDB::migrateKey($this->testDbDir, self::SECRET, self::NEW);
         $this->assertTrue($result['success'], (string)$result['error']);
-        $this->assertSame(['orders', 'users'], (function ($d) { sort($d); return $d; })($result['databases']));
+        $this->assertSame(['orders', 'users'], (function ($d) {
+            sort($d);
+            return $d;
+        })($result['databases']));
         $this->assertSame($this->record('STORE'), $result['storeManifest'], 'storeManifest = the STORE record, checksum included (§9.4)');
         // Right after the rotation, before any read (readers may refresh derived files for the new epoch)
         $insideAfter = $this->snapshot($this->testDbDir . $this->locator('users', self::NEW) . '.ndb4');
@@ -152,7 +157,9 @@ class KeyMaintenanceTest extends RegressionTestCase
             if ($journalOpen) {
                 // §9.1: while the journal exists no store is opened, whatever the key
                 foreach ([self::SECRET, self::NEW] as $key) {
-                    $this->assertSame(\noneDB::MAINTENANCE_IN_PROGRESS, $this->code(function () use ($key) { $this->with($key)->find('users', 0); }), "$context: open refused");
+                    $this->assertSame(\noneDB::MAINTENANCE_IN_PROGRESS, $this->code(function () use ($key) {
+                        $this->with($key)->find('users', 0);
+                    }), "$context: open refused");
                     \noneDB::clearStaticCache();
                 }
             }
@@ -177,11 +184,15 @@ class KeyMaintenanceTest extends RegressionTestCase
         $this->assertTrue($result['success'], (string)$result['error']);
         \noneDB::clearStaticCache();
         $this->assertSame([1, 2, 3, 4], array_column($this->with(self::SECRET)->find('users', 0), 'n'), 'old key works again');
-        $this->assertSame(\noneDB::KEY_NOT_REGISTERED, $this->code(function () { $this->with(self::NEW)->find('users', 0); }));
+        $this->assertSame(\noneDB::KEY_NOT_REGISTERED, $this->code(function () {
+            $this->with(self::NEW)->find('users', 0);
+        }));
         $after = $this->snapshot($this->testDbDir);
         // The same files with the same content, except the state records (new epochs) and the store log dir
         $strip = function (array $snap) {
-            return array_filter($snap, function ($k) { return substr($k, -4) !== 'LOCK' && strpos($k, '.nonedb-maintenance') !== 0; }, ARRAY_FILTER_USE_KEY);
+            return array_filter($snap, function ($k) {
+                return substr($k, -4) !== 'LOCK' && strpos($k, '.nonedb-maintenance') !== 0;
+            }, ARRAY_FILTER_USE_KEY);
         };
         $this->assertSame($strip($before), $strip($after));
     }
@@ -231,8 +242,12 @@ class KeyMaintenanceTest extends RegressionTestCase
         $db = $this->with(self::SECRET);
         $other = $damaged === 'users' ? 'orders' : 'users';
         $this->assertSame($other === 'users' ? 4 : 2, $db->count($other), 'the other database works under the old key');
-        $this->assertSame(\noneDB::FORMAT_DAMAGED, $this->code(function () use ($db, $damaged) { $db->find($damaged, 0); }), 'the damage stays visible, never an empty database');
-        $this->assertSame(\noneDB::KEY_NOT_REGISTERED, $this->code(function () { $this->with(self::NEW)->find('users', 0); }));
+        $this->assertSame(\noneDB::FORMAT_DAMAGED, $this->code(function () use ($db, $damaged) {
+            $db->find($damaged, 0);
+        }), 'the damage stays visible, never an empty database');
+        $this->assertSame(\noneDB::KEY_NOT_REGISTERED, $this->code(function () {
+            $this->with(self::NEW)->find('users', 0);
+        }));
     }
 
     /** @test */
@@ -255,7 +270,9 @@ class KeyMaintenanceTest extends RegressionTestCase
         $this->assertSame($store, $this->record('STORE'));
         \noneDB::clearStaticCache();
         foreach ([self::SECRET, self::NEW] as $key) {
-            $this->assertSame(\noneDB::MAINTENANCE_IN_PROGRESS, $this->code(function () use ($key, $damaged) { $this->with($key)->find($damaged, 0); }), 'the store stays closed');
+            $this->assertSame(\noneDB::MAINTENANCE_IN_PROGRESS, $this->code(function () use ($key, $damaged) {
+                $this->with($key)->find($damaged, 0);
+            }), 'the store stays closed');
             \noneDB::clearStaticCache();
         }
         $abort = \noneDB::migrateKey($this->testDbDir, self::SECRET, self::NEW, ['abort' => true]);
@@ -264,7 +281,9 @@ class KeyMaintenanceTest extends RegressionTestCase
         \noneDB::clearStaticCache();
         $other = $damaged === 'users' ? 'orders' : 'users';
         $this->assertSame($other === 'users' ? 4 : 2, $this->with(self::SECRET)->count($other));
-        $this->assertSame(\noneDB::FORMAT_DAMAGED, $this->code(function () use ($damaged) { $this->with(self::SECRET)->find($damaged, 0); }));
+        $this->assertSame(\noneDB::FORMAT_DAMAGED, $this->code(function () use ($damaged) {
+            $this->with(self::SECRET)->find($damaged, 0);
+        }));
     }
 
     /** @test */
@@ -387,9 +406,15 @@ class KeyMaintenanceTest extends RegressionTestCase
         $seen = json_decode($out, true);
         $this->assertIsArray($seen, $out . $err);
         $users = 4;
-        $statuses = array_map(function ($row) { return $row[3] ? 'after' : 'before'; }, array_filter($seen, function ($row) { return $row[1] === 'ok'; }));
+        $statuses = array_map(function ($row) {
+            return $row[3] ? 'after' : 'before';
+        }, array_filter($seen, function ($row) {
+            return $row[1] === 'ok';
+        }));
         $this->assertContains('before', $statuses, 'the child worked before the rotation');
-        $this->assertNotEmpty(array_filter($seen, function ($row) { return $row[3] && $row[1] === \noneDB::KEY_NOT_REGISTERED; }), 'and was refused after it');
+        $this->assertNotEmpty(array_filter($seen, function ($row) {
+            return $row[3] && $row[1] === \noneDB::KEY_NOT_REGISTERED;
+        }), 'and was refused after it');
         foreach ($seen as [$op, $status, $value, $done]) {
             if ($status === 'ok') {
                 $this->assertFalse($done, "$op succeeded after the rotation committed: the old key must be refused");
@@ -453,7 +478,9 @@ class KeyMaintenanceTest extends RegressionTestCase
                 $this->assertSame('', $out, $context);
                 \noneDB::clearStaticCache();
                 $this->assertFileExists($this->testDbDir . '.nonedb-maintenance/journal.json', "$context: COMMITTED journal open");
-                $this->assertSame(\noneDB::MAINTENANCE_IN_PROGRESS, $this->code(function () { $this->with(self::SECRET)->find('users', 0); }), $context);
+                $this->assertSame(\noneDB::MAINTENANCE_IN_PROGRESS, $this->code(function () {
+                    $this->with(self::SECRET)->find('users', 0);
+                }), $context);
                 \noneDB::clearStaticCache();
                 $rerun = $name === 'register' ? \noneDB::registerKey($this->testDbDir, self::SECRET, self::NEW)
                     : \noneDB::migrateKey($this->testDbDir, self::SECRET, self::NEW);
@@ -485,7 +512,9 @@ class KeyMaintenanceTest extends RegressionTestCase
             $this->assertSame('', $out, $context);
             \noneDB::clearStaticCache();
             $this->assertFileExists($this->testDbDir . '.nonedb-maintenance/journal.json', "$context: committed, not closed");
-            $this->assertSame(\noneDB::MAINTENANCE_IN_PROGRESS, $this->code(function () { $this->with(self::SECRET)->find('users', 0); }), $context);
+            $this->assertSame(\noneDB::MAINTENANCE_IN_PROGRESS, $this->code(function () {
+                $this->with(self::SECRET)->find('users', 0);
+            }), $context);
             \noneDB::clearStaticCache();
             // The re-run applies the committed journal; the copies on disk do not change its outcome
             $result = \noneDB::repairStore($this->testDbDir, [self::SECRET], ['confirmManualRebuild' => true]);
@@ -561,7 +590,9 @@ class KeyMaintenanceTest extends RegressionTestCase
         $this->assertFalse($result['success'], 'committed but not completed is not success');
         $this->assertSame(\noneDB::MAINTENANCE_IN_PROGRESS, $result['code']);
         \noneDB::clearStaticCache();
-        $this->assertSame(\noneDB::MAINTENANCE_IN_PROGRESS, $this->code(function () { $this->with(self::SECRET)->find('users', 0); }), 'the store stays closed');
+        $this->assertSame(\noneDB::MAINTENANCE_IN_PROGRESS, $this->code(function () {
+            $this->with(self::SECRET)->find('users', 0);
+        }), 'the store stays closed');
         \noneDB::clearStaticCache();
         $this->assertTrue(\noneDB::registerKey($this->testDbDir, self::SECRET, self::NEW)['success'], 'the rerun completes it');
         $this->assertSame($this->record('STORE'), $this->record('STORE.2'));
@@ -585,7 +616,9 @@ class KeyMaintenanceTest extends RegressionTestCase
             file_put_contents($this->testDbDir . 'STORE', 'x');
             file_put_contents($this->testDbDir . 'STORE.2', 'y');
             \noneDB::clearStaticCache();
-            $this->assertSame(\noneDB::FORMAT_DAMAGED, $this->code(function () { $this->with(self::SECRET)->find('users', 0); }), $case);
+            $this->assertSame(\noneDB::FORMAT_DAMAGED, $this->code(function () {
+                $this->with(self::SECRET)->find('users', 0);
+            }), $case);
             \noneDB::clearStaticCache();
             $result = \noneDB::repairStore($this->testDbDir, [self::SECRET], ['manifest' => $manifest]);
             if ($form === 'file') {

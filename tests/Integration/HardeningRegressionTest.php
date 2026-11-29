@@ -191,11 +191,14 @@ class HardeningRegressionTest extends RegressionTestCase
     /** @test */
     public function orphanShardFilesAreNeverTakenOver(): void
     {
+        $this->withoutCacheCheck('puts shard files in place that shards.json does not list');
         // A-5: a new database growing into shard 1 must not load an old shard 1 (deleted records back).
         // Shard files that shards.json does not list are set aside as {name}.orphan.{YmdHis} before a shard of
         // that number is created (STORAGE_FORMAT.md 6.3)
         $db = $this->db(['shardSize' => 10]);
-        $db->insert('orph', array_map(function ($n) { return ['n' => $n, 'old' => true]; }, range(1, 30)));
+        $db->insert('orph', array_map(function ($n) {
+            return ['n' => $n, 'old' => true];
+        }, range(1, 30)));
         $segments = $this->dbPath('orph', 'gen') . 'segments/';
         $leftovers = [];
         foreach (scandir($segments) as $file) {
@@ -207,7 +210,9 @@ class HardeningRegressionTest extends RegressionTestCase
         $this->assertTrue($db->dropDB('orph')['success']);
         // The new database: sharded, shard 0 only; the old files of shards 1 and 2 are put back
         $db = $this->db(['shardSize' => 10]);
-        $db->insert('orph', array_map(function ($n) { return ['n' => $n, 'old' => false]; }, range(1, 5)));
+        $db->insert('orph', array_map(function ($n) {
+            return ['n' => $n, 'old' => false];
+        }, range(1, 5)));
         $this->assertSame('converted', $db->convertToSharded('orph')['status']);
         $segments = $this->dbPath('orph', 'gen') . 'segments/';
         foreach ($leftovers as $file => $content) {
@@ -215,7 +220,9 @@ class HardeningRegressionTest extends RegressionTestCase
         }
         \noneDB::clearStaticCache();
         $db = $this->db(['shardSize' => 10]);
-        $db->insert('orph', array_map(function ($n) { return ['n' => $n, 'old' => false]; }, range(6, 15)));
+        $db->insert('orph', array_map(function ($n) {
+            return ['n' => $n, 'old' => false];
+        }, range(6, 15)));
         $all = $db->find('orph', 0);
         $this->assertCount(15, $all);
         $this->assertSame([], array_values(array_filter(array_column($all, 'old'))), 'no old record is visible');
@@ -231,6 +238,7 @@ class HardeningRegressionTest extends RegressionTestCase
     /** @test */
     public function newShardsListTheDirectoryOncePerOperation(): void
     {
+        $this->withoutCacheCheck('puts shard files in place that shards.json does not list');
         // The leftover check of a new shard listed the whole directory for every new shard (a bulk insert
         // into 2000 shards took 80% longer): the number of listings must not depend on the number of new
         // shards, of an insert or of the switch to shards
@@ -239,7 +247,9 @@ class HardeningRegressionTest extends RegressionTestCase
             return $property->getValue();
         };
         $rows = function ($from, $count) {
-            return array_map(function ($n) { return ['n' => $n]; }, range($from, $from + $count - 1));
+            return array_map(function ($n) {
+                return ['n' => $n];
+            }, range($from, $from + $count - 1));
         };
         $db = $this->db(['shardSize' => 10]);
         // The first operation creates the store, which lists the directory (STORAGE_FORMAT.md 3.2): not
@@ -263,7 +273,7 @@ class HardeningRegressionTest extends RegressionTestCase
                 foreach (' . var_export($files, true) . ' as $suffix => $content) {
                     file_put_contents(' . var_export($base, true) . ' . $suffix, $content);
                 }
-                $d->update("grow", [["n" => 0], ["set" => ["seen" => true]]]);
+                $d->update("grow", [["n" => 0], ["inc" => ["writes" => 1]]]); // a write: an update that changes nothing writes nothing
                 echo "ok";
             '));
         };
@@ -341,7 +351,9 @@ class HardeningRegressionTest extends RegressionTestCase
             \noneDB::clearStaticCache();
             $db = new \noneDB($config);
             $this->assertSame([1, 2], array_column($db->find('g', 0), 'v'));
-            $db->insert('g', array_map(function ($n) { return ['v' => $n]; }, range(3, 10)));
+            $db->insert('g', array_map(function ($n) {
+                return ['v' => $n];
+            }, range(3, 10)));
             $db->flush('g');
             $db->createFieldIndex('g', 'v');
             $this->assertSame([7], array_column($db->find('g', ['v' => 7]), 'v'));
@@ -368,12 +380,15 @@ class HardeningRegressionTest extends RegressionTestCase
     /** @test */
     public function compactionKeepsTheHighestUsedKey(): void
     {
+        $this->withoutCacheCheck('removes a checkpoint and writes a shards.json with a lower next key than the data has');
         // A-9: after compaction and a lost index, deleted top keys were handed out again
         foreach ([['shardingEnabled' => false], ['shardSize' => 5]] as $config) {
             $name = isset($config['shardSize']) ? 'hk2' : 'hk';
             $db = $this->db($config);
             $count = isset($config['shardSize']) ? 8 : 5;
-            $db->insert($name, array_map(function ($n) { return ['n' => $n]; }, range(0, $count - 1)));
+            $db->insert($name, array_map(function ($n) {
+                return ['n' => $n];
+            }, range(0, $count - 1)));
             $db->delete($name, ['n' => $count - 1]);
             $db->delete($name, ['n' => $count - 2]);
             $db->compact($name);
@@ -422,7 +437,9 @@ class HardeningRegressionTest extends RegressionTestCase
     {
         // A-16: a zero-length meta (power loss after the rename) made find() throw and count() return 0
         $db = $this->db(['shardSize' => 7]);
-        $db->insert('meta', array_map(function ($n) { return ['n' => $n]; }, range(0, 19)));
+        $db->insert('meta', array_map(function ($n) {
+            return ['n' => $n];
+        }, range(0, 19)));
         $db->delete('meta', ['n' => 19]);
         $meta = $this->dbPath('meta', 'shards');
         foreach (['', 'garbage{'] as $content) {
@@ -441,9 +458,12 @@ class HardeningRegressionTest extends RegressionTestCase
     /** @test */
     public function staleMetaNextKeyDoesNotReuseKeys(): void
     {
+        $this->withoutCacheCheck('writes a shards.json with a lower next key than the data has');
         // A-16: the meta rename may not reach the disk before the appended data
         $db = $this->db(['shardSize' => 5]);
-        $db->insert('stalekey', array_map(function ($n) { return ['n' => $n]; }, range(0, 7)));
+        $db->insert('stalekey', array_map(function ($n) {
+            return ['n' => $n];
+        }, range(0, 7)));
         $meta = $this->dbPath('stalekey', 'shards');
         $m = json_decode(file_get_contents($meta), true);
         $m['nextKey'] = 6; // keys 6 and 7 are stored already
@@ -487,7 +507,9 @@ class HardeningRegressionTest extends RegressionTestCase
         $fxPath = $this->dbPath('t26', 'fx', 'c');
         clearstatcache();
         // (Docker Desktop's file sharing renumbers inodes by itself: there the mtime stands in)
-        $identity = function ($f) { return file_exists('/.dockerenv') ? filemtime($f) : fileinode($f); };
+        $identity = function ($f) {
+            return file_exists('/.dockerenv') ? filemtime($f) : fileinode($f);
+        };
         $before = [$identity($fxPath), file_get_contents($fxPath)];
         $db->update('t26', [['c' => 'x'], ['set' => ['v' => 10]]]);
         clearstatcache();
@@ -537,6 +559,52 @@ class HardeningRegressionTest extends RegressionTestCase
             $this->assertCount(3, $db->withinBBox('mk', 'loc', 0, 0, 2.5, 2.5), "stop $stopAfter: spatial index");
             $this->assertSame(['a', 'b'], array_column($db->find('mk2', 0), 'v'), "stop $stopAfter");
             $this->assertSame([], $this->filesOf('mk'), 'nothing left under the old key');
+        }
+    }
+    /**
+     * @test An operation makes the services it needs and no other. A database without rules and without buffered
+     * records is read and written without the rules service and without the buffer service: each would be made,
+     * bound and asked by every operation. They are made when a database has rules, or a buffer.
+     */
+    public function aPlainDatabaseIsServedWithoutTheRulesAndTheBufferService(): void
+    {
+        foreach (['single' => ['shardingEnabled' => false], 'sharded' => ['shardSize' => 3]] as $layout => $config) {
+            $this->cleanTestDirectory();
+            \noneDB::clearStaticCache();
+            $db = $this->db($config);
+            $this->assertSame(['n' => 5, 'keys' => [0, 1, 2, 3, 4]], $db->insert('p', array_map(function ($i) {
+                return ['v' => "v$i", 'n' => $i];
+            }, range(0, 4))));
+            $this->assertSame($layout === 'sharded', $db->getShardInfo('p')['sharded']);
+            // An instance that finds the database as it is (the switch to shards is no usual operation)
+            $db = $this->db($config);
+            $this->assertSame(['n' => 1, 'keys' => [5]], $db->insert('p', ['v' => 'v5', 'n' => 5]));
+            $this->assertSame(['n' => 1], $db->update('p', [['key' => 1], ['set' => ['n' => 10]]]));
+            $this->assertSame(['n' => 1], $db->update('p', [['v' => 'v4'], ['inc' => ['n' => 1]]]));
+            $this->assertSame(['n' => 1], $db->delete('p', ['key' => 0]));
+            $this->assertSame(['results' => [['n' => 1, 'keys' => [6]], ['n' => 1]]], $db->bulkWrite('p', [['insert', ['v' => 'v6', 'n' => 6]], ['delete', ['key' => 2]]]));
+            $this->assertCount(1, $db->find('p', ['key' => 3]));
+            $this->assertCount(1, $db->find('p', ['v' => 'v3']));
+            $this->assertSame(5, $db->count('p'));
+            $made = \noneDB\Tests\Support\Testing::services($db);
+            $this->assertContains('writer', $made, $layout);
+            $this->assertNotContains('rules', $made, "$layout: no rules, no rules service");
+            $this->assertNotContains('buffer', $made, "$layout: no buffer, no buffer service");
+            $this->assertSame([], array_values(array_intersect(['fieldIndex', 'globalFieldIndex', 'secondary', 'rtree'], $made)), "$layout: no index, no index service");
+            $this->assertTrue($db->createFieldIndex('p', 'v')['success']);
+            $this->assertSame([3], array_column($db->find('p', ['v' => 'v3']), 'key'), "$layout: found through the index");
+            $this->assertSame(['n' => 1], $db->update('p', [['key' => 3], ['set' => ['v' => 'w3']]]));
+            $this->assertSame([3], array_column($db->find('p', ['v' => 'w3']), 'key'), "$layout: the index follows the write");
+            $this->assertContains('fieldIndex', \noneDB\Tests\Support\Testing::services($db), $layout);
+
+            $this->assertSame(['ok' => true], $db->setRules('p', ['unique' => ['v']]));
+            $this->assertSame(0, $db->insert('p', ['v' => 'w3'])['n'], "$layout: a value a record holds");
+            $this->assertContains('rules', \noneDB\Tests\Support\Testing::services($db), $layout);
+            $buffered = $this->db($config + ['bufferEnabled' => true]);
+            $this->assertSame(['n' => 1], $buffered->insert('q', ['v' => 'b']));
+            $this->assertSame(1, $buffered->count('q'), "$layout: a read flushes the buffer");
+            $this->assertContains('buffer', \noneDB\Tests\Support\Testing::services($buffered), $layout);
+            $this->assertNotContains('rules', \noneDB\Tests\Support\Testing::services($buffered), "$layout: a buffered insert of a database without rules asks no rules service");
         }
     }
 }

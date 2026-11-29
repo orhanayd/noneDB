@@ -121,13 +121,27 @@ class StoreFormatTest extends RegressionTestCase
         $before = $this->snapshot($this->testDbDir);
         $db = $this->db();
         foreach ([
-            'insert' => function () use ($db) { $db->insert('users', ['a' => 1]); },
-            'find' => function () use ($db) { $db->find('users', 0); },
-            'count' => function () use ($db) { $db->count('users'); },
-            'createDB' => function () use ($db) { $db->createDB('users'); },
-            'getDBs' => function () use ($db) { $db->getDBs(); },
-            'dropDB' => function () use ($db) { $db->dropDB('users'); },
-            'checkIntegrity' => function () use ($db) { $db->checkIntegrity('users'); },
+            'insert' => function () use ($db) {
+                $db->insert('users', ['a' => 1]);
+            },
+            'find' => function () use ($db) {
+                $db->find('users', 0);
+            },
+            'count' => function () use ($db) {
+                $db->count('users');
+            },
+            'createDB' => function () use ($db) {
+                $db->createDB('users');
+            },
+            'getDBs' => function () use ($db) {
+                $db->getDBs();
+            },
+            'dropDB' => function () use ($db) {
+                $db->dropDB('users');
+            },
+            'checkIntegrity' => function () use ($db) {
+                $db->checkIntegrity('users');
+            },
         ] as $op => $fn) {
             $this->assertSame(\noneDB::UNSUPPORTED_FORMAT, $this->code($fn), "$op: §3.2 step 2");
             $this->assertSame($before, $this->snapshot($this->testDbDir), "$op: no file or directory created (§3.2)");
@@ -142,7 +156,9 @@ class StoreFormatTest extends RegressionTestCase
         unlink($this->testDbDir . 'STORE.2');
         \noneDB::clearStaticCache();
         $before = $this->snapshot($this->testDbDir);
-        $this->assertSame(\noneDB::FORMAT_DAMAGED, $this->code(function () { $this->db()->find('d', 0); }), '§3.2: missing store record');
+        $this->assertSame(\noneDB::FORMAT_DAMAGED, $this->code(function () {
+            $this->db()->find('d', 0);
+        }), '§3.2: missing store record');
         $this->assertSame($before, $this->snapshot($this->testDbDir));
     }
 
@@ -154,9 +170,15 @@ class StoreFormatTest extends RegressionTestCase
         $before = $this->snapshot($this->testDbDir);
         $other = new \noneDB(['secretKey' => self::OTHER, 'dbDir' => $this->testDbDir]);
         foreach ([
-            function () use ($other) { $other->find('mine', 0); },
-            function () use ($other) { $other->insert('mine', ['b' => 2]); },
-            function () use ($other) { $other->getDBs(); },
+            function () use ($other) {
+                $other->find('mine', 0);
+            },
+            function () use ($other) {
+                $other->insert('mine', ['b' => 2]);
+            },
+            function () use ($other) {
+                $other->getDBs();
+            },
         ] as $i => $fn) {
             $this->assertSame(\noneDB::KEY_NOT_REGISTERED, $this->code($fn), "call $i: §3.2 step 1");
         }
@@ -222,7 +244,9 @@ class StoreFormatTest extends RegressionTestCase
         $this->assertNotNull($this->storeRecord('STORE.2'), 'a valid record');
         \noneDB::clearStaticCache();
         $before = $this->snapshot($this->testDbDir);
-        $this->assertSame(\noneDB::FORMAT_DAMAGED, $this->code(function () { $this->db()->find('x', 0); }), '§3.1: nothing is guessed');
+        $this->assertSame(\noneDB::FORMAT_DAMAGED, $this->code(function () {
+            $this->db()->find('x', 0);
+        }), '§3.1: nothing is guessed');
         $this->assertSame($before, $this->snapshot($this->testDbDir));
     }
 
@@ -233,7 +257,9 @@ class StoreFormatTest extends RegressionTestCase
         file_put_contents($this->testDbDir . 'STORE', 'x');
         file_put_contents($this->testDbDir . 'STORE.2', '');
         \noneDB::clearStaticCache();
-        $this->assertSame(\noneDB::FORMAT_DAMAGED, $this->code(function () { $this->db()->find('y', 0); }));
+        $this->assertSame(\noneDB::FORMAT_DAMAGED, $this->code(function () {
+            $this->db()->find('y', 0);
+        }));
     }
 
     /** @test */
@@ -251,10 +277,18 @@ class StoreFormatTest extends RegressionTestCase
         // ... a missing one is neither "empty" nor created
         $before = $this->snapshot($this->testDbDir);
         foreach ([
-            function () use ($db) { return $db->find('old', 0); },
-            function () use ($db) { return $db->count('old'); },
-            function () use ($db) { return $db->insert('old', ['b' => 1]); },
-            function () use ($db) { return $db->createDB('old'); },
+            function () use ($db) {
+                return $db->find('old', 0);
+            },
+            function () use ($db) {
+                return $db->count('old');
+            },
+            function () use ($db) {
+                return $db->insert('old', ['b' => 1]);
+            },
+            function () use ($db) {
+                return $db->createDB('old');
+            },
         ] as $i => $fn) {
             $this->assertSame(\noneDB::UNSUPPORTED_FORMAT, $this->code($fn), "call $i");
         }
@@ -272,8 +306,12 @@ class StoreFormatTest extends RegressionTestCase
         file_put_contents($this->testDbDir . 'legacy-file.nonedb', 'x');
         touch($this->testDbDir, $mtime); // same mtime as before: a cache keyed on it would not notice
         clearstatcache();
-        $this->assertSame(\noneDB::UNSUPPORTED_FORMAT, $this->code(function () use ($db) { $db->find('missing', 0); }));
-        $this->assertSame(\noneDB::UNSUPPORTED_FORMAT, $this->code(function () use ($db) { $db->insert('missing', ['x' => 1]); }));
+        $this->assertSame(\noneDB::UNSUPPORTED_FORMAT, $this->code(function () use ($db) {
+            $db->find('missing', 0);
+        }));
+        $this->assertSame(\noneDB::UNSUPPORTED_FORMAT, $this->code(function () use ($db) {
+            $db->insert('missing', ['x' => 1]);
+        }));
         $this->assertDirectoryDoesNotExist($this->dbPath('missing', 'home'));
     }
 
@@ -294,7 +332,9 @@ class StoreFormatTest extends RegressionTestCase
         $deadline = microtime(true) + 10;
         while (microtime(true) < $deadline && $after < 20) {
             $seenBefore = is_file($flag);
-            $code = $this->code(function () use ($db) { $db->find('missing', 0); });
+            $code = $this->code(function () use ($db) {
+                $db->find('missing', 0);
+            });
             if ($seenBefore) {
                 $created = true;
                 $after++;

@@ -30,7 +30,9 @@ class StorageRegressionTest extends RegressionTestCase
         $home = $this->dbPath('c', 'home');
         $files = $this->dbFiles('c');
         $md5 = function (array $files) use ($home) {
-            return array_map(function ($f) use ($home) { return md5_file($home . $f); }, $files);
+            return array_map(function ($f) use ($home) {
+                return md5_file($home . $f);
+            }, $files);
         };
         $before = $md5($files);
 

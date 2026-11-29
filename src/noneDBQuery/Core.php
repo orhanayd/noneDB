@@ -1,7 +1,9 @@
 <?php
+
 // noneDBQuery: state and constructor
 // Built into noneDB.php by tools/build.php: edit here, never noneDB.php
-trait noneDBQuery_Core {
+trait noneDBQuery_Core
+{
     private noneDB $db;
     private string $dbname;
     /** @var array[] where() groups; all of them must match (AND) */
@@ -34,13 +36,12 @@ trait noneDBQuery_Core {
     private ?array $lastScan = null;
 
 
-    private const OPERATORS = ['$gt', '$gte', '$lt', '$lte', '$ne', '$eq', '$in', '$nin', '$exists', '$like', '$regex', '$contains'];
-
     /**
      * @param noneDB $db
      * @param string $dbname
      */
-    public function __construct(noneDB $db, string $dbname) {
+    public function __construct(noneDB $db, string $dbname)
+    {
         $this->db = $db;
         $this->dbname = $dbname;
     }
@@ -48,14 +49,16 @@ trait noneDBQuery_Core {
     /**
      * The engine of the database instance (looked up, not held: a dump of the query shows no internals)
      */
-    private function kernel(): \noneDB\Internal\Core\Kernel {
+    private function kernel(): \noneDB\Internal\Core\Kernel
+    {
         return \noneDB\Internal\Core\Kernel::of($this->db);
     }
 
     /**
      * Debug output without the parent instance's internals
      */
-    public function __debugInfo() {
+    public function __debugInfo()
+    {
         return [
             'dbname' => $this->dbname,
             'where' => $this->whereFilters,

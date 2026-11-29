@@ -85,8 +85,8 @@ class PagedIndexDifferentialTest extends RegressionTestCase
                 $candidates = Testing::call($db, 'withLock', 'pd', false, function () use ($db, $segments, $value) {
                     $keys = [];
                     foreach ($segments as $segment) {
-                        $found = Testing::call($db, 'fieldIndexCandidates', 'pd', $segment, ['v' => $value]);
-                        $this->assertIsArray($found, 'the index answers');
+                        $this->assertSame(['v' => $value], Testing::call($db, 'indexedFilters', 'pd', ['v' => $value]), 'the index answers');
+                        $found = Testing::call($db, 'segmentCandidates', 'pd', $segment, ['v' => $value]);
                         $keys = array_merge($keys, $found);
                     }
                     sort($keys);

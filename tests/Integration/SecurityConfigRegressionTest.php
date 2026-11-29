@@ -66,7 +66,9 @@ class SecurityConfigRegressionTest extends RegressionTestCase
     public function wrongKeyRunDoesNotPoisonTheCache(): void
     {
         $dir = $this->scratch('s02') . '/';
-        $mk = function ($key) use ($dir) { return '(new \noneDB(["secretKey" => "' . $key . '", "dbDir" => ' . var_export($dir, true) . ']))'; };
+        $mk = function ($key) use ($dir) {
+            return '(new \noneDB(["secretKey" => "' . $key . '", "dbDir" => ' . var_export($dir, true) . ']))';
+        };
         $this->runChild($mk('alpha-key') . '->insert("users", ["pin" => "1234"]);');
         $this->runChild($mk('WRONG') . '->find("users", 0);');
         $right = $this->runChild('echo json_encode(' . $mk('alpha-key') . '->find("users", 0));');
@@ -202,7 +204,10 @@ class SecurityConfigRegressionTest extends RegressionTestCase
             }
         }
         $this->assertCount(1, $db->find('alan', 0));
-        $this->assertSame(["Bob's list", 'a b-c', '0'], array_map(function ($n) use ($db) { $db->insert($n, ['ok' => 1]); return $db->find($n, 0) ? $n : null; }, ["Bob's list", 'a b-c', '0']));
+        $this->assertSame(["Bob's list", 'a b-c', '0'], array_map(function ($n) use ($db) {
+            $db->insert($n, ['ok' => 1]);
+            return $db->find($n, 0) ? $n : null;
+        }, ["Bob's list", 'a b-c', '0']));
     }
 
     /** @test S-09 */

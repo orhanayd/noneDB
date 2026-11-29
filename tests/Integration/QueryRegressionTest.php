@@ -148,9 +148,13 @@ class QueryRegressionTest extends RegressionTestCase
         $db = $this->db();
         $rows = [['v' => 5], ['x' => 1], ['v' => 3], ['v' => 9], ['v' => null], ['v' => 1], ['v' => 'b'], ['v' => 7]];
         $db->insert('so', $rows);
-        $asc = array_map(function ($r) { return $r['v'] ?? '-'; }, $db->query('so')->sort('v')->get());
+        $asc = array_map(function ($r) {
+            return $r['v'] ?? '-';
+        }, $db->query('so')->sort('v')->get());
         $this->assertSame(['-', '-', 1, 3, 5, 7, 9, 'b'], $asc);
-        $desc = array_map(function ($r) { return $r['v'] ?? '-'; }, $db->query('so')->sort('v', 'desc')->get());
+        $desc = array_map(function ($r) {
+            return $r['v'] ?? '-';
+        }, $db->query('so')->sort('v', 'desc')->get());
         $this->assertSame(['b', 9, 7, 5, 3, 1, '-', '-'], $desc);
         $multi = $db->query('q2')->get();
         $db->insert('q2', [['c' => 'b', 'n' => 2], ['c' => 'a', 'n' => 3], ['c' => 'b', 'n' => 1]]);
@@ -181,20 +185,38 @@ class QueryRegressionTest extends RegressionTestCase
             return is_string($v) && is_numeric(rtrim($v, " \t\n\r\v\f"));
         };
         $kind = function ($v) use ($numericString) {
-            if ($v === null) return 0;
-            if (is_bool($v)) return 1;
-            if (is_int($v) || is_float($v)) return 2;
-            if ($numericString($v)) return 3;
-            if (is_string($v)) return 4;
+            if ($v === null) {
+                return 0;
+            }
+            if (is_bool($v)) {
+                return 1;
+            }
+            if (is_int($v) || is_float($v)) {
+                return 2;
+            }
+            if ($numericString($v)) {
+                return 3;
+            }
+            if (is_string($v)) {
+                return 4;
+            }
             return 5;
         };
         $cmp = function ($a, $b) use ($kind) {
             $ka = $kind($a);
             $kb = $kind($b);
-            if ($ka !== $kb) return $ka <=> $kb;
-            if ($ka === 3) return (rtrim($a, " \t\n\r\v\f") + 0) <=> (rtrim($b, " \t\n\r\v\f") + 0);
-            if ($ka === 4) return strcmp($a, $b) <=> 0;
-            if ($ka === 5) return strcmp(json_encode($a), json_encode($b)) <=> 0;
+            if ($ka !== $kb) {
+                return $ka <=> $kb;
+            }
+            if ($ka === 3) {
+                return (rtrim($a, " \t\n\r\v\f") + 0) <=> (rtrim($b, " \t\n\r\v\f") + 0);
+            }
+            if ($ka === 4) {
+                return strcmp($a, $b) <=> 0;
+            }
+            if ($ka === 5) {
+                return strcmp(json_encode($a), json_encode($b)) <=> 0;
+            }
             return $a <=> $b;
         };
         $reference = function (array $keys) use ($rows, $cmp) {
@@ -202,7 +224,9 @@ class QueryRegressionTest extends RegressionTestCase
             usort($sorted, function ($x, $y) use ($keys, $cmp) {
                 foreach ($keys as [$field, $order]) {
                     $c = $cmp($x[$field] ?? null, $y[$field] ?? null);
-                    if ($c !== 0) return $order === 'desc' ? -$c : $c;
+                    if ($c !== 0) {
+                        return $order === 'desc' ? -$c : $c;
+                    }
                 }
                 return $x['i'] <=> $y['i'];
             });
@@ -372,7 +396,7 @@ class QueryRegressionTest extends RegressionTestCase
                 $write === 'delete' ? $q->delete() : ($write === 'update' ? $q->update(['x' => 1]) : $q->removeFields(['name']));
                 $this->fail("groupBy + $write must be rejected");
             } catch (\LogicException $e) {
-                $this->assertSame('noneDB: update(), delete() and removeFields() cannot be combined with groupBy()', $e->getMessage());
+                $this->assertSame('noneDB: a write of the query builder (update(), modify(), upsert(), increment(), decrement(), delete(), removeFields(), findOneAndUpdate(), findOneAndDelete()) cannot be combined with groupBy()', $e->getMessage());
             }
         }
         $this->assertSame(['Alice', 'Bob', 'Charlie', 'abc', 'AĞUSTOS'], array_column($db->find('q', 0), 'name'));
@@ -448,8 +472,8 @@ class QueryRegressionTest extends RegressionTestCase
         $r = $db->insert('ie', [0 => ['a' => 1], 'name' => 'x']);
         $this->assertSame(['n' => 0, 'error' => 'insert data must be either one record or a list of records'], $r);
         $this->assertSame(['n' => 0, 'error' => 'insert data must not be empty'], $db->insert('ie', []));
-        $this->assertSame(['n' => 2], $db->insert('ie', [['a' => 1], ['a' => 2]]));
-        $this->assertSame(['n' => 1], $db->insert('0', ['z' => 1]));
+        $this->assertSame(['n' => 2, 'keys' => [0, 1]], $db->insert('ie', [['a' => 1], ['a' => 2]]));
+        $this->assertSame(['n' => 1, 'keys' => [0]], $db->insert('0', ['z' => 1]));
         $this->assertSame([['z' => 1, 'key' => 0]], $db->find('0', 0));
         $this->assertSame([['a' => 1, 'key' => 0], ['a' => 2, 'key' => 1]], $db->find('ie', null));
         $this->assertSame($db->find('ie', null), $db->find('ie', 7), 'any integer means every record');

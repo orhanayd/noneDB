@@ -26,11 +26,21 @@ class AppendContractTest extends RegressionTestCase
         $data = $this->dbPath('ap', 'data');
         $before = $this->bytes($data);
         $writes = [
-            'append' => function () use ($db, $data) { Testing::call($db, 'appendToFile', $data, "{\"v\":3,\"key\":2}\n", 'ap'); },
-            'replace' => function () use ($db, $data) { Testing::call($db, 'writeFileAtomic', $data, '', 'replace'); },
-            'remove' => function () use ($db, $data) { Testing::call($db, 'fsUnlink', $data); },
-            'truncate' => function () use ($db, $data) { Testing::call($db, 'fsTruncate', $data, 0); },
-            'record' => function () use ($db) { Testing::call($db, 'writeFileAtomic', $this->dbPath('ap', 'current'), '{}', 'durable'); },
+            'append' => function () use ($db, $data) {
+                Testing::call($db, 'appendToFile', $data, "{\"v\":3,\"key\":2}\n", 'ap');
+            },
+            'replace' => function () use ($db, $data) {
+                Testing::call($db, 'writeFileAtomic', $data, '', 'replace');
+            },
+            'remove' => function () use ($db, $data) {
+                Testing::call($db, 'fsUnlink', $data);
+            },
+            'truncate' => function () use ($db, $data) {
+                Testing::call($db, 'fsTruncate', $data, 0);
+            },
+            'record' => function () use ($db) {
+                Testing::call($db, 'writeFileAtomic', $this->dbPath('ap', 'current'), '{}', 'durable');
+            },
         ];
         foreach ($writes as $what => $write) {
             // No lock at all

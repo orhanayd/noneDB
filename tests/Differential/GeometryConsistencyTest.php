@@ -3,7 +3,6 @@
 namespace noneDB\Tests\Differential;
 
 use noneDB\Tests\Integration\SpecSpatialTest;
-
 use noneDB\Tests\RegressionTestCase;
 
 /**

@@ -8,7 +8,8 @@ on:
 
 jobs:
   fixtures:
-    # The databases the earlier releases write themselves: the Migration suite reads them, git keeps none
+    # The databases the earlier releases write themselves: the Migration suite reads them, and the Differential suite
+    # the released 4.0.0 engine (fixtures/releases/noneDB-4.0.0.inc) that the same script takes from the tag; git keeps none
     name: Migration fixtures
     runs-on: ubuntu-latest
 
@@ -99,7 +100,18 @@ jobs:
       - name: Check that noneDB.php is the build of src/
         run: php tools/build.php --check
 
+      - name: Check the code style (PSR-12, .php-cs-fixer.dist.php)
+        if: matrix.php-version == '8.3'
+        run: vendor/bin/php-cs-fixer fix --dry-run --diff
+
+      # PHP's default memory_limit, on the version that needs the most memory: the runner's own peak must stay far
+      # from it (past seven eighths the engine takes the process for one that is short of memory)
+      - name: Run PHPUnit at the default memory limit (Unit, Integration, Crash, Concurrency, Differential, Migration)
+        if: matrix.php-version == '8.1'
+        run: php -d memory_limit=128M vendor/bin/phpunit --testdox --colors=always
+
       - name: Run PHPUnit (Unit, Integration, Crash, Concurrency, Differential, Migration)
+        if: matrix.php-version != '8.1'
         run: vendor/bin/phpunit --testdox --colors=always
 
       - name: Run the examples of the documentation against noneDB.php

@@ -195,8 +195,12 @@ class DatabaseLocatorTest extends noneDBTestCase
         $before = scandir($this->testDbDir);
 
         $other = new \noneDB(['secretKey' => $otherKey, 'dbDir' => $this->testDbDir]);
-        foreach (['find' => function () use ($other) { return $other->find('users', 0); },
-                  'insert' => function () use ($other) { return $other->insert('users', ['owner' => 'second']); }] as $op => $call) {
+        foreach (['find' => function () use ($other) {
+            return $other->find('users', 0);
+        },
+                  'insert' => function () use ($other) {
+                      return $other->insert('users', ['owner' => 'second']);
+                  }] as $op => $call) {
             try {
                 $call();
                 $this->fail("$op with an unregistered key must fail");

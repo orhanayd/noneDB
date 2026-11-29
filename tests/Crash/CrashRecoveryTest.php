@@ -80,9 +80,15 @@ class CrashRecoveryTest extends RegressionTestCase
                 return;
             }
             [$op, $n] = [$parts[0], (int)$parts[1]];
-            if ($op === 'ins') { $state[$n] = 'inserted'; }
-            if ($op === 'upd') { $updated[$n] = true; }
-            if ($op === 'del') { $state[$n] = 'deleted'; }
+            if ($op === 'ins') {
+                $state[$n] = 'inserted';
+            }
+            if ($op === 'upd') {
+                $updated[$n] = true;
+            }
+            if ($op === 'del') {
+                $state[$n] = 'deleted';
+            }
             $inFlight = null;
         };
         while ($lines < $killAfterAcks && ($line = fgets($pipes[1])) !== false) {
@@ -131,7 +137,9 @@ class CrashRecoveryTest extends RegressionTestCase
 
         // Field index == scan
         foreach (['c0', 'c1', 'c2', 'c3', 'c4', 'upd', 'seed'] as $c) {
-            $scan = array_values(array_filter($all, function ($r) use ($c) { return $r['c'] === $c; }));
+            $scan = array_values(array_filter($all, function ($r) use ($c) {
+                return $r['c'] === $c;
+            }));
             $this->assertSame(array_column($scan, 'key'), array_column($db->find($name, ['c' => $c]), 'key'), "field index for c=$c");
         }
         // Spatial index == brute force

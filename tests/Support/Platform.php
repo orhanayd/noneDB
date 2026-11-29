@@ -19,4 +19,3 @@ trait Platform
         return 'cd ' . (PHP_OS_FAMILY === 'Windows' ? '/d ' : '') . escapeshellarg($dir) . ' && ';
     }
 }
-

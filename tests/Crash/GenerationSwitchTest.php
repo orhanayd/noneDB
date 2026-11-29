@@ -64,7 +64,9 @@ class GenerationSwitchTest extends RegressionTestCase
     {
         $db = $this->db(['shardSize' => 4]);
         $db->createFieldIndex('m', 'c');
-        $db->insert('m', array_map(function ($n) { return ['n' => $n, 'c' => 'c' . ($n % 2)]; }, range(0, 2)));
+        $db->insert('m', array_map(function ($n) {
+            return ['n' => $n, 'c' => 'c' . ($n % 2)];
+        }, range(0, 2)));
         \noneDB::clearStaticCache();
         return $this->runChild('
             $db = ' . $this->childDb(['shardSize' => 4]) . ';
@@ -154,11 +156,23 @@ class GenerationSwitchTest extends RegressionTestCase
     public function anInvalidCurrentDuringASwitchRemovesNothing(): void
     {
         $cases = [
-            'empty' => function (array $current) { return ''; },
-            'garbage' => function (array $current) { return "\0\0garbage"; },
-            'checksum' => function (array $current) { return str_replace('"generation":2', '"generation":1', $this->sealed($current)) ; },
-            'other database' => function (array $current) { $current['databaseId'] = '00000000-0000-4000-8000-000000000000'; return $this->sealed($current); },
-            'other generation' => function (array $current) { $current['generation'] = 9; return $this->sealed($current); },
+            'empty' => function (array $current) {
+                return '';
+            },
+            'garbage' => function (array $current) {
+                return "\0\0garbage";
+            },
+            'checksum' => function (array $current) {
+                return str_replace('"generation":2', '"generation":1', $this->sealed($current)) ;
+            },
+            'other database' => function (array $current) {
+                $current['databaseId'] = '00000000-0000-4000-8000-000000000000';
+                return $this->sealed($current);
+            },
+            'other generation' => function (array $current) {
+                $current['generation'] = 9;
+                return $this->sealed($current);
+            },
         ];
         foreach ($cases as $case => $make) {
             $this->cleanTestDirectory();
@@ -170,9 +184,15 @@ class GenerationSwitchTest extends RegressionTestCase
             \noneDB::clearStaticCache();
             $before = $this->snapshot($this->testDbDir);
             $db = $this->db(['shardSize' => 4]);
-            foreach (['find' => function () use ($db) { $db->find('m', 0); },
-                      'insert' => function () use ($db) { $db->insert('m', ['n' => 9]); },
-                      'count' => function () use ($db) { $db->count('m'); }] as $op => $fn) {
+            foreach (['find' => function () use ($db) {
+                $db->find('m', 0);
+            },
+                      'insert' => function () use ($db) {
+                          $db->insert('m', ['n' => 9]);
+                      },
+                      'count' => function () use ($db) {
+                          $db->count('m');
+                      }] as $op => $fn) {
                 $this->assertSame(\noneDB::FORMAT_DAMAGED, $this->code($fn), "$case: $op (§5.2 recovery step 4)");
             }
             $this->assertSame($before, $this->snapshot($this->testDbDir), "$case: both generations kept, nothing changed");
@@ -187,7 +207,9 @@ class GenerationSwitchTest extends RegressionTestCase
         file_put_contents($this->dbPath('m', 'gen') . 'metadata', "{}\n"); // CURRENT names 2, its metadata is invalid
         \noneDB::clearStaticCache();
         $before = $this->snapshot($this->testDbDir);
-        $this->assertSame(\noneDB::FORMAT_DAMAGED, $this->code(function () { $this->db(['shardSize' => 4])->find('m', 0); }));
+        $this->assertSame(\noneDB::FORMAT_DAMAGED, $this->code(function () {
+            $this->db(['shardSize' => 4])->find('m', 0);
+        }));
         $this->assertSame($before, $this->snapshot($this->testDbDir));
     }
 
@@ -198,8 +220,12 @@ class GenerationSwitchTest extends RegressionTestCase
         file_put_contents($this->dbPath('c', 'current'), 'x');
         \noneDB::clearStaticCache();
         $before = $this->snapshot($this->testDbDir);
-        $this->assertSame(\noneDB::FORMAT_DAMAGED, $this->code(function () { $this->db()->find('c', 0); }));
-        $this->assertSame(\noneDB::FORMAT_DAMAGED, $this->code(function () { $this->db()->insert('c', ['a' => 2]); }));
+        $this->assertSame(\noneDB::FORMAT_DAMAGED, $this->code(function () {
+            $this->db()->find('c', 0);
+        }));
+        $this->assertSame(\noneDB::FORMAT_DAMAGED, $this->code(function () {
+            $this->db()->insert('c', ['a' => 2]);
+        }));
         $this->assertSame($before, $this->snapshot($this->testDbDir), 'fail closed, nothing removed');
     }
 
@@ -207,7 +233,9 @@ class GenerationSwitchTest extends RegressionTestCase
     public function aProcessWithCachesOfTheOldGenerationReadsTheNewOne(): void
     {
         $db = $this->db(['shardSize' => 4]);
-        $db->insert('st', array_map(function ($n) { return ['n' => $n]; }, range(0, 2)));
+        $db->insert('st', array_map(function ($n) {
+            return ['n' => $n];
+        }, range(0, 2)));
         $go = $this->testDbDir . '../gen-go';
         $done = $this->testDbDir . '../gen-done';
         @unlink($go);

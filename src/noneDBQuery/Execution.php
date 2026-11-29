@@ -1,7 +1,9 @@
 <?php
+
 // noneDBQuery: get(), sorting, joins, grouping, projection
 // Built into noneDB.php by tools/build.php: edit here, never noneDB.php
-trait noneDBQuery_Execution {
+trait noneDBQuery_Execution
+{
     // ==========================================
     // EXECUTION
     // ==========================================
@@ -14,7 +16,8 @@ trait noneDBQuery_Execution {
      * @param float|null $nearestBoundary Set when the radius was used: records with a smaller _distance
      *        are exactly those of the full list (anything outside the radius is at least this far)
      */
-    private function spatialCandidates(?float $nearestRadius = null, ?float &$nearestBoundary = null): ?array {
+    private function spatialCandidates(?float $nearestRadius = null, ?float &$nearestBoundary = null): ?array
+    {
         $nearestBoundary = null;
         if (empty($this->spatialFilters)) {
             return null;
@@ -43,8 +46,6 @@ trait noneDBQuery_Execution {
                 case 'withinPolygon':
                     $rows = $this->db->withinPolygon($this->dbname, $filter['field'], $filter['polygon']);
                     break;
-                default:
-                    $rows = [];
             }
             $keyed = [];
             foreach ($rows as $row) {
@@ -67,7 +68,7 @@ trait noneDBQuery_Execution {
                 }
             }
         }
-        return $result ?? [];
+        return $result;
     }
 
     /**
@@ -75,100 +76,43 @@ trait noneDBQuery_Execution {
      * key lookups can narrow down. Every record read is still checked against every filter.
      * @return array
      */
-    private function buildPlan(): array {
+    private function buildPlan(): array
+    {
         $where = [];
         foreach ($this->whereFilters as $group) {
-            $where[] = $this->groupPlan($group);
+            $where[] = \noneDB\Internal\Query\Planner::groupPlan($group);
         }
         $node = count($where) === 1 ? $where[0] : (empty($where) ? null : ['and', $where]);
         if (!empty($this->orWhereFilters)) {
             // where groups (all) OR any orWhere group; an empty orWhere() group matches everything
             $branches = $node === null ? [] : [$node];
             foreach ($this->orWhereFilters as $group) {
-                $branches[] = $this->groupPlan($group);
+                $branches[] = \noneDB\Internal\Query\Planner::groupPlan($group);
             }
             $node = ['or', $branches];
         }
         $and = $node === null ? [] : [$node];
         foreach ($this->whereInFilters as $filter) {
-            $and[] = $this->inPlan($filter['field'], $filter['raw'] ?? []);
+            $and[] = \noneDB\Internal\Query\Planner::inPlan($filter['field'], $filter['raw']);
         }
         foreach ($this->betweenFilters as $between) {
             $and[] = ['range', $between['field'], '$gte', $between['min']];
             $and[] = ['range', $between['field'], '$lte', $between['max']];
         }
-        return self::simplifyPlan(['and', $and]);
-    }
-
-    /**
-     * Plan of one where()/orWhere() group (all its conditions)
-     */
-    private function groupPlan(array $group): array {
-        $and = [];
-        foreach ($group as $field => $value) {
-            $field = (string)$field;
-            if (!$this->isOperatorSpec($value)) {
-                if ($field === 'key') {
-                    $and[] = ['keys', $this->kernel()->findFilter->normalizeKeyFilter($value)];
-                } elseif (!is_array($value)) {
-                    $and[] = ['eq', $field, $value];
-                }
-                continue;
-            }
-            foreach ($value as $operator => $operand) {
-                if ($operator === '$eq' && !is_array($operand)) {
-                    $and[] = $field === 'key' ? ['keys', $this->kernel()->findFilter->normalizeKeyFilter($operand)] : ['eq', $field, $operand];
-                } elseif ($operator === '$in' && is_array($operand)) {
-                    $and[] = $field === 'key' ? ['keys', $this->kernel()->findFilter->normalizeKeyFilter(array_values($operand))] : $this->inPlan($field, $operand);
-                } elseif (in_array($operator, ['$gt', '$gte', '$lt', '$lte'], true) && $field !== 'key' && !is_array($operand)) {
-                    $and[] = ['range', $field, $operator, $operand];
-                }
-                // $ne, $nin, $exists, $like, $regex, $contains: checked on the records only
-            }
-        }
-        return self::simplifyPlan(['and', $and]);
-    }
-
-    private function inPlan(string $field, array $values): array {
-        foreach ($values as $value) {
-            if (is_array($value) || is_object($value)) {
-                return ['any']; // indexes hold no arrays
-            }
-        }
-        return ['in', $field, array_values($values)];
-    }
-
-    private static function simplifyPlan(array $node): array {
-        if ($node[0] !== 'and' && $node[0] !== 'or') {
-            return $node;
-        }
-        $children = [];
-        foreach ($node[1] as $child) {
-            $child = self::simplifyPlan($child);
-            if ($child[0] === 'any') {
-                if ($node[0] === 'or') {
-                    return ['any']; // a branch that matches anything
-                }
-                continue; // AND with "anything" is the rest
-            }
-            $children[] = $child;
-        }
-        if (empty($children)) {
-            return ['any'];
-        }
-        return count($children) === 1 ? $children[0] : [$node[0], $children];
+        return \noneDB\Internal\Query\Planner::simplifyPlan(['and', $and]);
     }
 
     /**
      * True when the filters are one plain where() group with a key filter: find() keeps the order of
      * the keys asked for, which a scan in key order wouldn't
      */
-    private function keyOrderLookup(): bool {
+    private function keyOrderLookup(): bool
+    {
         if (count($this->whereFilters) !== 1 || !empty($this->orWhereFilters) || !array_key_exists('key', $this->whereFilters[0])) {
             return false;
         }
         foreach ($this->whereFilters[0] as $value) {
-            if ($this->isOperatorSpec($value)) {
+            if (\noneDB\Internal\Query\Matcher::isOperatorSpec($value)) {
                 return false;
             }
         }
@@ -179,7 +123,8 @@ trait noneDBQuery_Execution {
      * Filtered records (no join, grouping or projection)
      * @param bool $earlyExit Stop once offset+limit records are collected (only when order can't change)
      */
-    private function filteredRecords(bool $earlyExit, ?int $target = null, ?int $topK = null): array {
+    private function filteredRecords(bool $earlyExit, ?int $target = null, ?int $topK = null): array
+    {
         // One shared lock for every read the query makes (count, spatial rounds, records), so they
         // all see the same state of the database
         $dbname = $this->kernel()->layout->normalizeDbName($this->dbname);
@@ -191,7 +136,8 @@ trait noneDBQuery_Execution {
     /**
      * @param int|null $target Matches enough to stop early (exists()); default: offset + limit without sort
      */
-    private function filteredRecordsLocked(bool $earlyExit, ?int $target = null, ?int $topK = null): array {
+    private function filteredRecordsLocked(bool $earlyExit, ?int $target = null, ?int $topK = null): array
+    {
         $nearest = null;
         $nearestFilters = 0;
         foreach ($this->spatialFilters as $filter) {
@@ -239,12 +185,20 @@ trait noneDBQuery_Execution {
             foreach ($records as $record) {
                 if (!$whereApplied) {
                     if ($single !== null) {
-                        if (!$this->matchesGroup($record, $single)) continue;
-                    } elseif ($needWhere && !$this->matchesWhereLogic($record, $where, $orWhere)) continue;
+                        if (!\noneDB\Internal\Query\Matcher::matchesGroup($record, $single)) {
+                            continue;
+                        }
+                    } elseif ($needWhere && !\noneDB\Internal\Query\Matcher::matchesWhereLogic($record, $where, $orWhere)) {
+                        continue;
+                    }
                 }
-                if ($needAdvanced && !$this->matchesAdvancedFilters($record)) continue;
+                if ($needAdvanced && !$this->matchesAdvancedFilters($record)) {
+                    continue;
+                }
                 $filtered[] = $record;
-                if (count($filtered) >= $target) break;
+                if (count($filtered) >= $target) {
+                    break;
+                }
             }
 
             if ($boundary !== null) {
@@ -275,7 +229,9 @@ trait noneDBQuery_Execution {
         if ($nearest !== null) {
             // Stable on every PHP version: equal distances keep the candidate order
             $positions = array_keys($filtered);
-            $distances = array_map(function ($r) { return $r['_distance'] ?? INF; }, $filtered);
+            $distances = array_map(function ($r) {
+                return $r['_distance'] ?? INF;
+            }, $filtered);
             array_multisort($distances, SORT_ASC, SORT_NUMERIC, $positions, SORT_ASC, SORT_NUMERIC);
             $sorted = [];
             foreach (array_slice($positions, 0, $nearest) as $position) {
@@ -290,10 +246,11 @@ trait noneDBQuery_Execution {
      * The filters compiled once per query: [the one where() group when it is the only one (no AND/OR logic
      * per record) or null, where() groups, orWhere() groups, any where/orWhere, any other filter]
      */
-    private function compiledFilters(): array {
+    private function compiledFilters(): array
+    {
         $needWhere = !empty($this->whereFilters) || !empty($this->orWhereFilters);
-        $where = $needWhere ? $this->compileGroups($this->whereFilters) : [];
-        $orWhere = $needWhere ? $this->compileGroups($this->orWhereFilters) : [];
+        $where = $needWhere ? \noneDB\Internal\Query\Matcher::compileGroups($this->whereFilters) : [];
+        $orWhere = $needWhere ? \noneDB\Internal\Query\Matcher::compileGroups($this->orWhereFilters) : [];
         $single = ($needWhere && count($where) === 1 && empty($orWhere)) ? $where[0] : null;
         return [$single, $where, $orWhere, $needWhere, $this->hasAdvancedFilters()];
     }
@@ -304,24 +261,34 @@ trait noneDBQuery_Execution {
      * segment's records are held at a time. Not for spatial filters and key lookups (filteredRecordsLocked()).
      * Caller holds the lock.
      * @param bool $whole The visitor never stops: each segment is read in one go
+     * @param array|null $window [from, to]: only the keys from..to (a cursor's window)
      * @return array The scan's statistics (explain())
      */
-    private function eachMatch(callable $visit, bool $whole, int $offset = 0, ?int $limit = null): array {
+    private function eachMatch(callable $visit, bool $whole, int $offset = 0, ?int $limit = null, ?array $window = null): array
+    {
         [$single, $where, $orWhere, $needWhere, $needAdvanced] = $this->compiledFilters();
         $left = $limit ?? PHP_INT_MAX;
         if ($left <= 0) {
             return [];
         }
         $dbname = $this->kernel()->layout->normalizeDbName($this->dbname);
-        return $this->kernel()->planner->scanRecords($dbname, $this->buildPlan(),
+        $plan = $window === null ? $this->buildPlan()
+            : \noneDB\Internal\Query\Planner::simplifyPlan(['and', [$this->buildPlan(), ['keyrange', $window[0], $window[1]]]]);
+        return $this->kernel()->planner->scanRecords(
+            $dbname,
+            $plan,
             function (array $records) use ($visit, $single, $where, $orWhere, $needWhere, $needAdvanced, &$offset, &$left) {
                 foreach ($records as $key => $record) {
                     if ($single !== null) {
-                        if (!$this->matchesGroup($record, $single)) continue;
-                    } elseif ($needWhere && !$this->matchesWhereLogic($record, $where, $orWhere)) {
+                        if (!\noneDB\Internal\Query\Matcher::matchesGroup($record, $single)) {
+                            continue;
+                        }
+                    } elseif ($needWhere && !\noneDB\Internal\Query\Matcher::matchesWhereLogic($record, $where, $orWhere)) {
                         continue;
                     }
-                    if ($needAdvanced && !$this->matchesAdvancedFilters($record)) continue;
+                    if ($needAdvanced && !$this->matchesAdvancedFilters($record)) {
+                        continue;
+                    }
                     if ($offset > 0) {
                         $offset--;
                         continue;
@@ -331,7 +298,9 @@ trait noneDBQuery_Execution {
                     }
                 }
                 return true;
-            }, $whole);
+            },
+            $whole
+        );
     }
 
     /**
@@ -339,7 +308,8 @@ trait noneDBQuery_Execution {
      * @param int $target Stop after this many matches
      * @param int|null $topK Keep only the best $topK by the sort keys (records arrive in key order)
      */
-    private function scanFiltered(int $target, ?int $topK): array {
+    private function scanFiltered(int $target, ?int $topK): array
+    {
         $filtered = [];
         $prune = $topK === null ? PHP_INT_MAX : max(4 * $topK, 1024);
         $this->lastScan = $this->eachMatch(function ($key, array $record) use (&$filtered, $target, $topK, $prune) {
@@ -361,7 +331,8 @@ trait noneDBQuery_Execution {
      * withDistance() or key lookup): aggregates and last() then read them through eachMatch(), one segment
      * held at a time, instead of collecting them
      */
-    private function streamsResults(): bool {
+    private function streamsResults(): bool
+    {
         return $this->groupByField === null && empty($this->joinConfigs) && empty($this->sortKeys) && empty($this->spatialFilters)
             && $this->distanceConfig === null && !$this->keyOrderLookup();
     }
@@ -369,7 +340,8 @@ trait noneDBQuery_Execution {
     /**
      * Every record of the results in order, without projection (the aggregates): $visit($record)
      */
-    private function eachResult(callable $visit): void {
+    private function eachResult(callable $visit): void
+    {
         if (!$this->streamsResults()) {
             foreach ($this->results(false) as $record) {
                 $visit($record);
@@ -387,7 +359,8 @@ trait noneDBQuery_Execution {
     /**
      * Add _distance for withDistance()
      */
-    private function applyDistanceCalculation(array $records): array {
+    private function applyDistanceCalculation(array $records): array
+    {
         if ($this->distanceConfig === null) {
             return $records;
         }
@@ -406,13 +379,14 @@ trait noneDBQuery_Execution {
         return $records;
     }
 
-    private function applyJoins(array $records): array {
+    private function applyJoins(array $records): array
+    {
         foreach ($this->joinConfigs as $join) {
             if ($join['foreignKey'] === 'key') {
                 // Joining on record keys: read only the keys asked for
                 $keys = [];
                 foreach ($records as $record) {
-                    $lk = self::joinKey($record[$join['localKey']] ?? null);
+                    $lk = self::joinKey(\noneDB\Internal\Query\Values::fieldValue($record, $join['localKey']));
                     if (is_int($lk) && $lk >= 0) {
                         $keys[$lk] = $lk;
                     }
@@ -424,7 +398,7 @@ trait noneDBQuery_Execution {
                 // there is one. The join identity (joinKey) is only compared, never used as a filter value.
                 $values = [];
                 foreach ($records as $record) {
-                    $value = $record[$join['localKey']] ?? null;
+                    $value = \noneDB\Internal\Query\Values::fieldValue($record, $join['localKey']);
                     $lk = self::joinKey($value);
                     if ($lk === null) {
                         continue;
@@ -444,13 +418,13 @@ trait noneDBQuery_Execution {
             }
             $foreignIndexed = [];
             foreach ($foreignData as $fRecord) {
-                $fk = self::joinKey($fRecord[$join['foreignKey']] ?? null);
+                $fk = self::joinKey(\noneDB\Internal\Query\Values::fieldValue($fRecord, $join['foreignKey']));
                 if ($fk !== null) {
                     $foreignIndexed[$fk] = $fRecord; // the last record with a key wins
                 }
             }
             foreach ($records as &$record) {
-                $lk = self::joinKey($record[$join['localKey']] ?? null);
+                $lk = self::joinKey(\noneDB\Internal\Query\Values::fieldValue($record, $join['localKey']));
                 $record[$join['alias']] = $lk !== null ? ($foreignIndexed[$lk] ?? null) : null;
             }
             unset($record);
@@ -466,7 +440,8 @@ trait noneDBQuery_Execution {
      * and "1"); null and arrays never join.
      * @return int|string|null
      */
-    private static function joinKey($v) {
+    private static function joinKey($v)
+    {
         if (is_int($v)) {
             return $v;
         }
@@ -474,7 +449,7 @@ trait noneDBQuery_Execution {
             if (is_finite($v) && floor($v) === $v && $v >= -9.2233720368547758E18 && $v < 9.2233720368547758E18) {
                 return (int)$v;
             }
-            return 'd' . bin2hex(pack('E', $v + 0.0));
+            return 'd' . bin2hex(pack('E', $v));
         }
         if (is_string($v)) {
             if (preg_match('/\A(0|-?[1-9][0-9]*)\z/', $v) === 1 && (string)(int)$v === $v) {
@@ -488,13 +463,13 @@ trait noneDBQuery_Execution {
         return null;
     }
 
-    private function applyGroupBy(array $records): array {
+    private function applyGroupBy(array $records): array
+    {
         $groups = [];
         // Exact identity (as distinct()): json_encode() followed serialize_precision and split -0.0 from 0.0
-        $valueKey = $this->kernel()->values->valueKeyFunction();
         foreach ($records as $record) {
-            $value = $record[$this->groupByField] ?? null;
-            $groupKey = $valueKey(is_float($value) ? $value + 0.0 : $value);
+            $value = \noneDB\Internal\Query\Values::fieldValue($record, $this->groupByField);
+            $groupKey = \noneDB\Internal\Query\Values::valueKey($value);
             if (!isset($groups[$groupKey])) {
                 $groups[$groupKey] = ['_group' => $value, '_items' => [], '_count' => 0];
             }
@@ -507,44 +482,22 @@ trait noneDBQuery_Execution {
                 continue; // unknown operator: the condition is ignored (for every group)
             }
             $groups = array_filter($groups, function ($group) use ($having) {
-                if ($having['aggregate'] === 'count') {
-                    $aggValue = $group['_count'];
-                } elseif (!preg_match('/^(sum|avg|min|max):.+$/', $having['aggregate'])) {
+                $of = self::aggregateOf($having['aggregate']);
+                if ($of === null) {
                     return true; // unknown aggregate: ignored
-                } else {
-                    [$aggType, $aggField] = explode(':', $having['aggregate'], 2);
-                    $values = [];
-                    foreach ($group['_items'] as $item) {
-                        $number = \noneDB\Internal\Query\Values::numberOf($item[$aggField] ?? null);
-                        if ($number !== null) {
-                            $values[] = $number;
-                        }
-                    }
-                    switch ($aggType) {
-                        case 'sum': $aggValue = array_sum($values); break;
-                        case 'avg': $aggValue = count($values) > 0 ? array_sum($values) / count($values) : 0; break;
-                        case 'min': $aggValue = count($values) > 0 ? min($values) : null; break;
-                        default:    $aggValue = count($values) > 0 ? max($values) : null; break;
-                    }
                 }
-                if ($aggValue === null) {
-                    return false;
+                $state = self::aggregateStart($of);
+                foreach ($group['_items'] as $item) {
+                    $state = self::aggregateAdd($state, $of, $item);
                 }
-                switch ($having['operator']) {
-                    case '>': return $aggValue > $having['value'];
-                    case '<': return $aggValue < $having['value'];
-                    case '>=': return $aggValue >= $having['value'];
-                    case '<=': return $aggValue <= $having['value'];
-                    case '=': return $aggValue == $having['value'];
-                    case '!=': return $aggValue != $having['value'];
-                    default: return true; // unknown operator: ignored
-                }
+                return self::havingHolds(self::aggregateValue($state, $of), $having);
             });
         }
         return array_values($groups);
     }
 
-    private function applySort(array $records): array {
+    private function applySort(array $records): array
+    {
         if (empty($this->sortKeys) || count($records) < 2) {
             return $records;
         }
@@ -552,13 +505,13 @@ trait noneDBQuery_Execution {
         // array_multisort with the same comparison as <=>. The original position is the last column,
         // so records that compare equal keep their order (a stable sort on every PHP version).
         $records = array_values($records);
-        $sortKey = $this->kernel()->values->sortKeyFunction();
         $columns = [];
         foreach ($this->sortKeys as $sk) {
             $kinds = [];
             $values = [];
+            $field = $sk['field'];
             foreach ($records as $record) {
-                [$kinds[], $values[]] = $sortKey(is_array($record) && array_key_exists($sk['field'], $record) ? $record[$sk['field']] : null);
+                [$kinds[], $values[]] = \noneDB\Internal\Query\Values::sortKey($record[$field] ?? \noneDB\Internal\Query\Values::fieldValue($record, $field));
             }
             $order = $sk['order'] === 'desc' ? SORT_DESC : SORT_ASC;
             array_push($columns, $kinds, $order, SORT_REGULAR, $values, $order, SORT_REGULAR);
@@ -572,7 +525,8 @@ trait noneDBQuery_Execution {
         return $sorted;
     }
 
-    private function applyProjection(array $records): array {
+    private function applyProjection(array $records): array
+    {
         if (empty($this->selectFields) && empty($this->exceptFields)) {
             return $records;
         }
@@ -615,7 +569,13 @@ trait noneDBQuery_Execution {
                 $filtered = [];
                 foreach ($this->selectFields as $field) {
                     if (array_key_exists($field, $record)) {
-                        $filtered[$field] = $record[$field];
+                        $filtered[$field] = $record[$field]; // the top-level key of that name, as it is
+                    } else {
+                        $value = \noneDB\Internal\Query\Values::fieldValue($record, $field, $found);
+                        if ($found) {
+                            // A path keeps its nesting
+                            $filtered = \noneDB\Internal\Query\UpdateOps::write($filtered, (string)$field, $value, 'the projection');
+                        }
                     }
                 }
                 if (isset($record['key']) && !array_key_exists('key', $filtered)) {
@@ -627,7 +587,7 @@ trait noneDBQuery_Execution {
                 return $filtered;
             }
             foreach ($this->exceptFields as $field) {
-                unset($record[$field]);
+                $record = \noneDB\Internal\Query\UpdateOps::remove($record, (string)$field);
             }
             return $record;
         }, $records);
@@ -641,7 +601,8 @@ trait noneDBQuery_Execution {
      * query runs too and "actual" reports what it read and returned.
      * @return array
      */
-    public function explain(bool $analyze = false): array {
+    public function explain(bool $analyze = false): array
+    {
         $dbname = $this->kernel()->layout->normalizeDbName($this->dbname);
         $plan = $this->buildPlan();
         $info = $this->kernel()->planner->explainPlan($dbname, $plan);
@@ -700,14 +661,16 @@ trait noneDBQuery_Execution {
      * Execute query and get all results
      * @return array
      */
-    public function get(): array {
+    public function get(): array
+    {
         return $this->results(true);
     }
 
     /**
      * get() with or without select()/except() (aggregates read the fields themselves)
      */
-    private function results(bool $project): array {
+    private function results(bool $project): array
+    {
         if (!empty($this->joinConfigs)) {
             // Every database of the query read in one consistent state (shared locks held together)
             $databases = array_merge([$this->dbname], array_column($this->joinConfigs, 'foreignDb'));
@@ -718,7 +681,8 @@ trait noneDBQuery_Execution {
         return $this->resultsLocked($project);
     }
 
-    private function resultsLocked(bool $project): array {
+    private function resultsLocked(bool $project): array
+    {
         // Joins only add fields: without groupBy() and without sorting by a join alias they run on the
         // records left after sort, offset and limit, which also allows stopping early
         $lateJoins = !empty($this->joinConfigs) && $this->groupByField === null && !$this->sortsByJoinAlias();
@@ -745,7 +709,8 @@ trait noneDBQuery_Execution {
      * Size of the top-k a sorted query with a small limit needs (offset + limit), or null: no limit, a
      * large one, grouping, joins before the sort, or a sort by withDistance()'s _distance
      */
-    private function topKSize(bool $lateJoins): ?int {
+    private function topKSize(bool $lateJoins): ?int
+    {
         if (empty($this->sortKeys) || $this->limitCount === null || $this->groupByField !== null
             || (!empty($this->joinConfigs) && !$lateJoins) || $this->distanceConfig !== null) {
             return null;
@@ -754,11 +719,16 @@ trait noneDBQuery_Execution {
         return $k <= 1000 ? max(1, $k) : null;
     }
 
-    private function sortsByJoinAlias(): bool {
+    /** A sort key that is a join alias, or a path into the joined record ("alias.field"): the join runs first */
+    private function sortsByJoinAlias(): bool
+    {
         $aliases = array_column($this->joinConfigs, 'alias');
         foreach ($this->sortKeys as $sk) {
-            if (in_array($sk['field'], $aliases, true)) {
-                return true;
+            $field = (string)$sk['field'];
+            foreach ($aliases as $alias) {
+                if ($field === $alias || strncmp($field, $alias . '.', strlen($alias) + 1) === 0) {
+                    return true;
+                }
             }
         }
         return false;
@@ -771,9 +741,10 @@ trait noneDBQuery_Execution {
      * the scan (one segment held); otherwise the target keys come first and their records are read segment by
      * segment. Caller holds the exclusive lock.
      */
-    private function eachTargetSegment(callable $apply): void {
+    private function eachTargetSegment(callable $apply): void
+    {
         if ($this->groupByField !== null) {
-            throw new \LogicException('noneDB: update(), delete() and removeFields() cannot be combined with groupBy()');
+            throw new \LogicException('noneDB: a write of the query builder (update(), modify(), upsert(), increment(), decrement(), delete(), removeFields(), findOneAndUpdate(), findOneAndDelete()) cannot be combined with groupBy()');
         }
         $kernel = $this->kernel();
         $dbname = $kernel->layout->normalizeDbName($this->dbname);
@@ -807,8 +778,10 @@ trait noneDBQuery_Execution {
      * eachTargetSegment())
      * @return int[]
      */
-    private function targetKeys(): array {
-        $records = $this->applySort($this->applyDistanceCalculation($this->filteredRecords(empty($this->sortKeys))));
+    private function targetKeys(): array
+    {
+        // A sort with a small limit keeps only the best offset + limit records while it reads (top-k)
+        $records = $this->applySort($this->applyDistanceCalculation($this->filteredRecords(empty($this->sortKeys), null, $this->topKSize(true))));
         if ($this->offsetCount > 0 || $this->limitCount !== null) {
             $records = array_slice($records, $this->offsetCount, $this->limitCount);
         }
@@ -822,19 +795,11 @@ trait noneDBQuery_Execution {
     }
 
     /**
-     * Run a write under the database's exclusive lock, so selecting and writing are one atomic step
-     * ($op: the operation, for getDurability())
-     */
-    private function withWriteLock(callable $fn, string $op) {
-        $dbname = $this->kernel()->layout->normalizeDbName($this->dbname);
-        return $this->kernel()->locks->withLock($dbname, true, $fn, $op);
-    }
-
-    /**
      * Get first matching record
      * @return array|null
      */
-    public function first(): ?array {
+    public function first(): ?array
+    {
         $originalLimit = $this->limitCount;
         $this->limitCount = $originalLimit === null ? 1 : min(1, $originalLimit); // limit(0): nothing
         try {
@@ -849,7 +814,8 @@ trait noneDBQuery_Execution {
      * Get last matching record
      * @return array|null
      */
-    public function last(): ?array {
+    public function last(): ?array
+    {
         if (!$this->streamsResults()) {
             $results = $this->get();
             return count($results) > 0 ? $results[count($results) - 1] : null;
@@ -865,7 +831,8 @@ trait noneDBQuery_Execution {
      * Count matching records (groups, with groupBy())
      * @return int
      */
-    public function count(): int {
+    public function count(): int
+    {
         if ($this->isUnfiltered()) {
             return $this->db->count($this->dbname, 0);
         }
@@ -882,7 +849,8 @@ trait noneDBQuery_Execution {
         return count($results);
     }
 
-    private function countMatches(): int {
+    private function countMatches(): int
+    {
         $dbname = $this->kernel()->layout->normalizeDbName($this->dbname);
         return $this->kernel()->locks->withReadLock($dbname, function () {
             $count = 0;
@@ -897,7 +865,8 @@ trait noneDBQuery_Execution {
      * True when count() can use the stored counters
      * @return bool
      */
-    private function isUnfiltered(): bool {
+    private function isUnfiltered(): bool
+    {
         return empty($this->whereFilters)
             && empty($this->orWhereFilters)
             && !$this->hasAdvancedFilters()
@@ -912,7 +881,8 @@ trait noneDBQuery_Execution {
      * Check if any records match
      * @return bool
      */
-    public function exists(): bool {
+    public function exists(): bool
+    {
         if ($this->limitCount === 0) {
             return false;
         }

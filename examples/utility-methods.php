@@ -1,4 +1,5 @@
 <?php
+
 /**
  * noneDB - Utility Methods Example
  *
@@ -233,7 +234,7 @@ echo "   Newest user: " . $newest[0]['name'] . " (registered: " . $newest[0]['re
 echo "\n15. Top Young Users (age < 30, sorted by score):\n";
 
 $all = $db->find("users", 0);
-$young = array_filter($all, fn($u) => $u['age'] < 30);
+$young = array_filter($all, fn ($u) => $u['age'] < 30);
 $youngSorted = $db->sort(array_values($young), "score", "desc");
 $topYoung = $db->limit($youngSorted, 3);
 

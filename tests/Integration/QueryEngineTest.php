@@ -28,7 +28,9 @@ class QueryEngineTest extends RegressionTestCase
         foreach ([['shardingEnabled' => false], ['shardSize' => 500]] as $config) {
             $this->cleanTestDirectory();
             $db = $this->filled($config);
-            $q = function () use ($db) { return $db->query('qe'); };
+            $q = function () use ($db) {
+                return $db->query('qe');
+            };
             foreach ([$q()->where(['c' => 'x'])->limit(1), $q()->where(['n' => ['$gte' => 0]])->limit(5)] as $query) {
                 $read = $query->explain(true)['actual']['recordsRead'];
                 $this->assertIsInt($read);
@@ -44,7 +46,9 @@ class QueryEngineTest extends RegressionTestCase
             // Indexed: only the candidates are read
             $explain = $q()->where(['a' => 3, 'b' => 'b3'])->explain(true);
             $this->assertSame('index', $explain['access']);
-            $this->assertSame(count(array_filter(range(0, 1999), function ($i) { return $i % 10 === 3 && $i % 7 === 3; })), $explain['actual']['recordsRead']);
+            $this->assertSame(count(array_filter(range(0, 1999), function ($i) {
+                return $i % 10 === 3 && $i % 7 === 3;
+            })), $explain['actual']['recordsRead']);
             $this->assertSame($explain['actual']['returned'], $explain['actual']['recordsRead']);
             // noneDB methods stop early too, and agree with find()
             $this->assertSame($db->find('qe', ['c' => 'x'])[0], $db->first('qe', ['c' => 'x']));
@@ -61,7 +65,9 @@ class QueryEngineTest extends RegressionTestCase
             foreach ([33, 100, 160, 700] as $size) {
                 $this->cleanTestDirectory();
                 $db = $this->db($config);
-                $db->insert('bt', array_map(function ($i) { return ['n' => $i]; }, range(0, $size - 1)));
+                $db->insert('bt', array_map(function ($i) {
+                    return ['n' => $i];
+                }, range(0, $size - 1)));
                 foreach ([40, $size - 1, $size + 5] as $limit) {
                     $keys = array_column($db->query('bt')->where(['n' => ['$gte' => 0]])->limit($limit)->get(), 'key');
                     $this->assertSame(range(0, min($limit, $size) - 1), $keys, json_encode([$config, $size, $limit]));
@@ -77,7 +83,9 @@ class QueryEngineTest extends RegressionTestCase
         // Reads of an existing database find its files without listing a directory (a listing per read is
         // O(files in dbDir)); only the missing-database path lists dbDir (docs/STORAGE_FORMAT.md §3.4, §12)
         $db = $this->db(['shardSize' => 5, 'bufferEnabled' => true]);
-        $db->insert('dl', array_map(function ($i) { return ['n' => $i]; }, range(0, 29)));
+        $db->insert('dl', array_map(function ($i) {
+            return ['n' => $i];
+        }, range(0, 29)));
         $db->insert('dl', ['n' => 'buffered']);
         $db->find('dl', ['n' => 1]); // flushes
         $listings = function () {
@@ -198,7 +206,9 @@ class QueryEngineTest extends RegressionTestCase
     {
         $db = $this->db(['shardSize' => 500]);
         $db->createFieldIndex('ex', 'u');
-        $db->insert('ex', array_map(function ($i) { return ['u' => 'u' . $i, 'v' => $i % 5]; }, range(0, 1999)));
+        $db->insert('ex', array_map(function ($i) {
+            return ['u' => 'u' . $i, 'v' => $i % 5];
+        }, range(0, 1999)));
         $explain = $db->query('ex')->where(['u' => 'u1234'])->explain();
         $this->assertSame(['total' => 4, 'skipped' => 3, 'indexed' => 1, 'scanned' => 0], $explain['segments']);
         $this->assertSame([['segment' => 0, 'access' => 'skip', 'candidates' => 0], ['segment' => 1, 'access' => 'skip', 'candidates' => 0],
@@ -246,12 +256,19 @@ class QueryEngineTest extends RegressionTestCase
                 ['ref' => '007'], ['ref' => 7], ['ref' => '1.5'], ['ref' => false], ['ref' => null],
             ]);
             $joined = $db->query('items')->join('owners', 'ref', 'ref', 'owner')->get();
-            $names = array_map(function ($r) { return $r['owner']['o'] ?? null; }, $joined);
-            $this->assertSame(['string', 'bool', 'int1', 'float', 'five again', 'five again', 'zeros', 'seven', null, null, null], $names,
-                'indexed ' . var_export($indexed, true) . ': "5", 5.0 and 5 are one key (the last record wins); true only true; "007" not 7');
+            $names = array_map(function ($r) {
+                return $r['owner']['o'] ?? null;
+            }, $joined);
+            $this->assertSame(
+                ['string', 'bool', 'int1', 'float', 'five again', 'five again', 'zeros', 'seven', null, null, null],
+                $names,
+                'indexed ' . var_export($indexed, true) . ': "5", 5.0 and 5 are one key (the last record wins); true only true; "007" not 7'
+            );
             $this->assertSame('in-lookup', $db->query('items')->join('owners', 'ref', 'ref', 'owner')->explain()['joins'][0]['strategy']);
-            $this->assertSame([['db' => 'owners', 'on' => 'ref = ref', 'strategy' => 'in-lookup', 'when' => 'after-slice']],
-                $db->query('items')->join('owners', 'ref', 'ref', 'owner')->explain()['joins']);
+            $this->assertSame(
+                [['db' => 'owners', 'on' => 'ref = ref', 'strategy' => 'in-lookup', 'when' => 'after-slice']],
+                $db->query('items')->join('owners', 'ref', 'ref', 'owner')->explain()['joins']
+            );
         }
     }
 
@@ -274,6 +291,8 @@ class QueryEngineTest extends RegressionTestCase
         $rows = $db->query('orders')->join('users', 'user', 'key', 'u')->get();
         $this->setFaultHook(null);
         $this->assertSame('waited', $blocked);
-        $this->assertSame(['a', 'b'], array_map(function ($r) { return $r['u']['name']; }, $rows));
+        $this->assertSame(['a', 'b'], array_map(function ($r) {
+            return $r['u']['name'];
+        }, $rows));
     }
 }

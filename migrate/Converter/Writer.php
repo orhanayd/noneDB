@@ -1,5 +1,7 @@
 <?php
+
 // A database read by Readers\Source, written as a noneDB 4 database (STORAGE_FORMAT.md §4-§6)
+
 namespace noneDB\Migrate\Converter;
 
 use noneDB\Internal\Storage\KeyIndex;
@@ -11,7 +13,8 @@ use noneDB\Migrate\Stop;
 /**
  * @internal
  */
-final class Writer {
+final class Writer
+{
     /**
      * Write $source into the store directory $storeDir under $key: the state record, generation 1 (segments with
      * their key-index checkpoints, shards.json for the sharded layout, metadata), CURRENT, and FORMAT last
@@ -20,7 +23,8 @@ final class Writer {
      * them (§6.2 step 4, §6.4), so the engine never replays a whole migrated segment. Everything is synced. Returns the
      * database's directory.
      */
-    public static function write(string $storeDir, string $key, Source $source): string {
+    public static function write(string $storeDir, string $key, Source $source): string
+    {
         $home = rtrim($storeDir, '/') . '/' . StoreRecord::locatorOf($source->name, $key) . '.ndb4/';
         $generation = $home . 'generations/1/';
         Files::makeDir($generation . 'segments');
@@ -29,18 +33,18 @@ final class Writer {
         $last = $source->nextKey - 1;
         $lastSegment = $last < 0 ? null : ($sharded ? intdiv($last, $source->shardSize) : 'main');
         $ids = $source->segmentIds();
-        if(!$sharded && !in_array('main', $ids, true)){
+        if (!$sharded && !in_array('main', $ids, true)) {
             $ids[] = 'main'; // a single-layout generation always has its main segment
         }
-        if($lastSegment !== null && !in_array($lastSegment, $ids, true)){
+        if ($lastSegment !== null && !in_array($lastSegment, $ids, true)) {
             $ids[] = $lastSegment;
             sort($ids);
         }
         $shards = [];
-        foreach($ids as $id){
+        foreach ($ids as $id) {
             $path = $generation . 'segments/' . ($id === 'main' ? 'main' : 's' . $id) . '.jsonl';
             $fp = @fopen($path, 'xb');
-            if($fp === false){
+            if ($fp === false) {
                 throw new Stop('FAILED', "cannot create $path");
             }
             @chmod($path, Files::FILE_MODE);
@@ -49,27 +53,27 @@ final class Writer {
             $tail = '';
             $max = -1;
             $chunk = '';
-            foreach($source->lines($id) as $k => $line){
+            foreach ($source->lines($id) as $k => $line) {
                 $index['p'][$k] = $offset;
                 $index['l'][$k] = strlen($line);
                 $offset += strlen($line) + 1;
                 $chunk .= $line . "\n";
                 $max = $k;
-                if(strlen($chunk) >= 1048576){
+                if (strlen($chunk) >= 1048576) {
                     self::put($fp, $chunk, $path);
                     $tail = substr($chunk, -256);
                     $chunk = '';
                 }
             }
             $tombstones = 0;
-            if($id === $lastSegment && $max < $last){
+            if ($id === $lastSegment && $max < $last) {
                 $chunk .= '{"__nonedb_deleted":' . $last . "}\n";
                 $offset += strlen('{"__nonedb_deleted":' . $last . "}\n");
                 $max = $last;
                 $tombstones = 1;
             }
             self::put($fp, $chunk, $path);
-            if(!fflush($fp) || !Files::syncHandle($fp)){
+            if (!fflush($fp) || !@fsync($fp)) {
                 fclose($fp);
                 throw new Stop('FAILED', "cannot sync $path");
             }
@@ -80,19 +84,19 @@ final class Writer {
             $header = ['kind' => 'kix', 'v' => 1, 'layout' => $layout, 'base' => $base, 'slots' => $slots, 'live' => $live,
                 'n' => $max < $base ? 0 : $max - $base + 1, 'd' => 0, 't' => $tombstones, 's' => $offset,
                 'h' => sprintf('%08x', crc32($tail)), 'e' => bin2hex(random_bytes(4)), 'created' => time(), 'updated' => time()];
-            if($id !== 'main'){
+            if ($id !== 'main') {
                 $header['z'] = $source->shardSize;
                 $header['sid'] = $id;
             }
             Files::writeNew(substr($path, 0, -strlen('.jsonl')) . '.kix', KeyIndex::encodeFile($header, $body));
-            if($sharded){
-                $shards[] = ['id' => $id, 'count' => count($index['p']), 'deleted' => 0];
+            if ($sharded) {
+                $shards[] = ['id' => $id, 'count' => $live, 'deleted' => 0];
             }
         }
         Files::syncDir($generation . 'segments');
         $identity = ['storageFormat' => \noneDB::STORAGE_FORMAT, 'databaseId' => StoreRecord::uuid4(), 'name' => $source->name,
             'shardSize' => $source->shardSize, 'createdAt' => time(), 'formatOptions' => new \stdClass()];
-        if($sharded){
+        if ($sharded) {
             Files::writeNew($generation . 'shards.json', json_encode(['kind' => 'shards', 'v' => 1, 'shardSize' => $source->shardSize,
                 'nextKey' => $source->nextKey, 'totalRecords' => array_sum(array_column($shards, 'count')), 'deletedCount' => 0,
                 'shards' => $shards], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) . "\n");
@@ -109,8 +113,9 @@ final class Writer {
         return $home;
     }
 
-    private static function put($fp, string $bytes, string $path): void {
-        if($bytes !== '' && fwrite($fp, $bytes) !== strlen($bytes)){
+    private static function put($fp, string $bytes, string $path): void
+    {
+        if ($bytes !== '' && fwrite($fp, $bytes) !== strlen($bytes)) {
             fclose($fp);
             throw new Stop('FAILED', "cannot write $path");
         }

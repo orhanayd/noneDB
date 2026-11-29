@@ -47,7 +47,7 @@ class ChainingEdgeCasesTest extends noneDBTestCase
 
         $sum = $this->noneDB->query($this->testDbName)->sum('score');
 
-        $this->assertSame(150.0, $sum); // Only 100 + 50
+        $this->assertSame(150, $sum); // Only 100 + 50
     }
 
     /**
@@ -63,7 +63,7 @@ class ChainingEdgeCasesTest extends noneDBTestCase
 
         $sum = $this->noneDB->query($this->testDbName)->sum('score');
 
-        $this->assertSame(150.0, $sum);
+        $this->assertSame(150, $sum);
     }
 
     /**
@@ -79,7 +79,7 @@ class ChainingEdgeCasesTest extends noneDBTestCase
 
         $sum = $this->noneDB->query($this->testDbName)->sum('score');
 
-        $this->assertSame(150.0, $sum);
+        $this->assertSame(150, $sum);
     }
 
     /**
@@ -98,7 +98,7 @@ class ChainingEdgeCasesTest extends noneDBTestCase
         $avg = $this->noneDB->query($this->testDbName)->avg('score');
 
         // true is not counted as 1: 100 + 50, and the average is over the two numbers only
-        $this->assertSame(150.0, $sum);
+        $this->assertSame(150, $sum);
         $this->assertSame(75.0, $avg);
     }
 
@@ -131,7 +131,7 @@ class ChainingEdgeCasesTest extends noneDBTestCase
 
         $sum = $this->noneDB->query($this->testDbName)->sum('score');
 
-        $this->assertSame(0.0, $sum);
+        $this->assertSame(0, $sum);
     }
 
     /**
@@ -146,7 +146,7 @@ class ChainingEdgeCasesTest extends noneDBTestCase
 
         $sum = $this->noneDB->query($this->testDbName)->sum('nonexistent');
 
-        $this->assertSame(0.0, $sum);
+        $this->assertSame(0, $sum);
     }
 
     /**
@@ -158,7 +158,7 @@ class ChainingEdgeCasesTest extends noneDBTestCase
 
         $sum = $this->noneDB->query($this->testDbName)->sum('score');
 
-        $this->assertSame(0.0, $sum);
+        $this->assertSame(0, $sum);
     }
 
     /**
@@ -320,7 +320,7 @@ class ChainingEdgeCasesTest extends noneDBTestCase
 
         $sum = $this->noneDB->query($this->testDbName)->sum('score');
 
-        $this->assertSame(150.0, $sum);
+        $this->assertSame(150, $sum);
     }
 
     /**
@@ -817,7 +817,9 @@ class ChainingEdgeCasesTest extends noneDBTestCase
             ['name' => 'Charlie', 'age' => 20],
         ]);
 
-        $q = function () { return $this->noneDB->query($this->testDbName); };
+        $q = function () {
+            return $this->noneDB->query($this->testDbName);
+        };
         $this->assertSame('Bob', $q()->first()['name']);
         $this->assertSame('Charlie', $q()->last()['name']);
         $this->assertSame('Charlie', $q()->sort('age')->first()['name']);
