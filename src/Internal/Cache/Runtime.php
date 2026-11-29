@@ -47,7 +47,7 @@ final class Runtime
     public $pendingRecoveryEvents = []; // lock path -> event id -> event found by a reader, logged by the next writer
     public $uncheckpointed = [];        // lock path -> segments loaded without a checkpoint, written by the next writer
     public $decodeDue = [];             // lock path -> key index paths decoded at the start of the database's next operation
-    public $indexStats = ['loads' => 0, 'replayedLines' => 0, 'checkpoints' => 0, 'pointLookups' => 0, 'pagesRead' => 0, 'bodiesRead' => 0, 'evictionsBetween' => 0, 'bodiesBuilt' => 0, 'filtersBuilt' => 0, 'bodiesDecoded' => 0, 'keyDecodes' => 0, 'bodyLookups' => 0, 'dataHeld' => 0, 'heldReads' => 0, 'liveReads' => 0, 'liveTries' => 0, 'tailLines' => 0, 'tailRows' => 0, 'databaseDrops' => 0, 'shardListScans' => 0, 'fileLooks' => 0, 'bucketMoves' => 0, 'linesPastCuts' => 0, 'pastCutBytes' => 0, 'undoEntries' => 0]; // tests count the work // @test
+    public $indexStats = ['loads' => 0, 'replayedLines' => 0, 'checkpoints' => 0, 'pointLookups' => 0, 'pagesRead' => 0, 'bodiesRead' => 0, 'evictionsBetween' => 0, 'bodiesBuilt' => 0, 'filtersBuilt' => 0, 'bodiesDecoded' => 0, 'keyDecodes' => 0, 'bodyLookups' => 0, 'dataHeld' => 0, 'heldReads' => 0, 'liveReads' => 0, 'liveTries' => 0, 'tailLines' => 0, 'tailRows' => 0, 'databaseDrops' => 0, 'shardListScans' => 0, 'fileLooks' => 0, 'bucketMoves' => 0, 'linesPastCuts' => 0, 'pastCutBytes' => 0, 'undoEntries' => 0, 'sortRuns' => 0]; // tests count the work // @test
     public $staticGenerationFiles = [];
     public $staticMetaCache = [];
     public $staticHashCache = [];
@@ -75,6 +75,7 @@ final class Runtime
     public $sweepBudget = null;         // tests only: work the quick polygon checks may do before the sweep line (0 = sweep at once) // @test
     public $mbstringFn = null;          // tests only: callable() overriding "is mbstring available" // @test
     public $exactMapRecords = null;     // tests only: the record limit of an exact map (null: GlobalFieldIndex::EXACT_MAP_RECORDS) // @test
+    public $sortRunBytes = null;        // tests only: the budget of a sort run (null: worked out from memory_limit) // @test
     public $sapi = null;                // tests only: the SAPI an exact map is decided by (null: PHP_SAPI) // @test
     public $syncFn = null;              // tests only: callable($handle, 'file'|'dir', $path): bool, replaces fsync() // @test
     public $flushFn = null;             // tests only: callable($handle, $path): bool, replaces fflush() of appends and replacements // @test

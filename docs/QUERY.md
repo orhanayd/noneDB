@@ -950,9 +950,13 @@ $db->query("users")->where(['legacy' => true])->removeFields(['old_password', 't
 
 ## Cursors
 
-`get()` returns every record at once. `cursor()` gives them a batch at a time, so the memory is one batch (with
-`sort()` the matching records are read and sorted first, as `get()` does, unless `offset + limit` is at most 1000;
-the batches then read them again by key):
+`get()` returns every record at once. `cursor()` gives them a batch at a time, so the memory is one batch. With
+`sort()` the order is taken first: of each match only its sort values and its key, sorted in memory, or, past a
+budget (an eighth of what `memory_limit` leaves the process, at least 8 MiB), in runs written to PHP's temporary
+directory and merged (`offset + limit` up to 1000 keeps only the best ones, as `get()` does); the batches then read
+the records again by key. So a sorted cursor runs where a sorted `get()` can't hold its answer: 1,000,000 records
+sorted by one field at `memory_limit=128M` peaked at 81 MiB (34 s, most of it reading each record again by key),
+where `sort()->get()` ran out of memory. A `key` list with `sort()` holds its records, as `get()` does.
 
 ```php
 foreach ($db->query("logs")->where(['level' => 'error'])->cursor(500) as $key => $record) {
@@ -971,7 +975,10 @@ $db->query("users")->where(['active' => true])->chunk(100, function (array $user
   before its batch is read comes as it is then, and one deleted before it doesn't come.
 - Without `sort()`: ascending keys. With `sort()` or a `key` list: the order is fixed at the start (the matching
   keys are taken under one lock); each record is read again in its batch and checked against the filters, so a
-  record that no longer matches is skipped.
+  record that no longer matches is skipped. Ties of a sort are in key order (a key list: in the list's order).
+- A sort's runs hold the sort values of the matches (for `sort('email')`, the e-mail addresses) in files of PHP's
+  temporary directory (`sys_get_temp_dir()`; mode 0600, removed when the cursor ends or is left) while the cursor
+  lives; a process that dies leaves them there. A full disk there is a `RuntimeException` before the first record.
 - `groupBy()`, `join()` and spatial filters throw `LogicException` (use `get()`); a batch or size below 1 throws
   `InvalidArgumentException`.
 

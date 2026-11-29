@@ -380,8 +380,9 @@ segment. On one segment of 300,000 records with a different value each (PHP 8.2)
 a range with a small answer at 119 MiB, within `128M`. `checkIntegrity()` takes 133 MiB and a range of 78,000 records
 165 MiB, so those two need a larger `memory_limit`. Shards keep such a field small.
 
-What an answer holds is the caller's: `find()` of every record returns every record; `sort()` without a small
-`limit()` sorts all matches; a join holds the joined records, `groupBy()` its groups. Besides the cache the
+What an answer holds is the caller's: `find()` of every record returns every record; `get()` with `sort()` without a
+small `limit()` holds and sorts all matches (a sorted `cursor()` holds their sort values only, and puts them on disk
+past a budget: QUERY.md "Cursors"); a join holds the joined records, `groupBy()` its groups. Besides the cache the
 engine keeps a few KiB per segment (about 7 MiB for 1000 segments).
 
 ---

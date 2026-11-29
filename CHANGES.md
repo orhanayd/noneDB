@@ -145,7 +145,10 @@ take turns on the same files in `tests/Differential/Release40CompatibilityTest.p
 - **`aggregate()`**: several aggregates in one pass, per group with `groupBy()`, filtered by `having()`, sorted and
   sliced as rows; memory grows with the groups, not the records.
 - **`cursor()` / `chunk()`**: the records of a query a batch at a time, with no lock held while the caller works;
-  each record at most once, none inserted after the start.
+  each record at most once, none inserted after the start. With `sort()` the cursor keeps only the sort values and
+  keys of the matches, and past a budget sorts them in runs on disk (PHP's temporary directory) that it merges: a
+  sort of 1,000,000 records through a cursor runs at PHP's default `memory_limit` of 128M (peak 81 MiB), where
+  `sort()->get()`, which returns them all, can't.
 
 ### Writer priority
 

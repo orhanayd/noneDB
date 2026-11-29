@@ -46,6 +46,8 @@ class SourceWriteGuardTest extends TestCase
         // A backup directory belongs to no database and lies outside dbDir (STORAGE_FORMAT.md §10.2): its
         // directories and files are created there, and removed again when the backup fails
         'makeBackupDirectory', 'writeBackupFile', 'removeBackupFiles',
+        // The runs of a sort larger than memory (SortRuns) are temporary streams of PHP (php://temp), files of no database
+        'writeRun', 'writeBytes',
     ];
 
     private const RAW = ['unlink', 'rename', 'touch', 'ftruncate', 'file_put_contents', 'fwrite', 'fputs', 'copy',

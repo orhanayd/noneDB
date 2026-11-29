@@ -100,7 +100,7 @@ abstract class noneDBTestCase extends TestCase
         // PHPUnit keeps every test object until the end of the run: drop the instance (and its engine)
         $this->noneDB = null;
         // Process-wide test hooks never outlive the test that set them
-        foreach (['syncFn', 'flushFn', 'writeFn', 'renameFn', 'sleepFn', 'osFamily', 'sessionHook'] as $hook) {
+        foreach (['syncFn', 'flushFn', 'writeFn', 'renameFn', 'sleepFn', 'osFamily', 'sessionHook', 'sortRunBytes'] as $hook) {
             \noneDB\Tests\Support\Testing::set($hook, null);
         }
         // Clean test directory after each test

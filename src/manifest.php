@@ -63,6 +63,7 @@ return [
         'Internal/Storage/Layout.php',
         'Internal/Storage/RecordIO.php',
         'Internal/Storage/Segments.php',
+        'Internal/Storage/SortRuns.php',
         'Internal/Storage/StoreRecord.php',
         'Internal/Storage/Writer.php',
     ],

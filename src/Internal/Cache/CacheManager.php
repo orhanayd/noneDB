@@ -208,7 +208,7 @@ final class CacheManager
     /**
      * Half of PHP's memory_limit in bytes, 0 without one
      */
-    private static function memoryLimitHalf()
+    public static function memoryLimitHalf()
     {
         $rt = \noneDB\Internal\Cache\Runtime::get();
         $setting = (string)ini_get('memory_limit');

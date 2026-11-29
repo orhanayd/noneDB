@@ -278,6 +278,7 @@ final class CacheRegistry
         'sweepBudget' => ['runtime', 'a setting of the test build'],
         'mbstringFn' => ['runtime', 'a hook of the test build'],
         'exactMapRecords' => ['runtime', 'a setting of the test build'],
+        'sortRunBytes' => ['runtime', 'a setting of the test build'],
         'sapi' => ['runtime', 'a setting of the test build'],
         'syncFn' => ['runtime', 'a hook of the test build'],
         'flushFn' => ['runtime', 'a hook of the test build'],

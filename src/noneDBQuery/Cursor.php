@@ -69,16 +69,22 @@ trait noneDBQuery_Cursor
     }
 
     /**
-     * cursor() with sort() or a key list: the target keys under one shared lock, then their records a batch at a time
+     * cursor() with sort() or a key list: the target keys under one shared lock, then their records a batch at a time.
+     * A sort of every match (no small limit, no key list) takes only each match's sort columns and key, in runs that
+     * go to temporary files past their budget (SortRuns): the memory is a run and a batch, not every match.
      */
     private function cursorOfKeys(string $dbname, int $batch): \Generator
     {
         $kernel = $this->kernel();
-        $keys = $kernel->locks->withReadLock($dbname, function () use ($kernel, $dbname) {
-            return $kernel->segments->dbExists($dbname) ? $this->targetKeys() : [];
+        $sorted = !empty($this->sortKeys) && !$this->keyOrderLookup() && $this->topKSize(true) === null;
+        $keys = $kernel->locks->withReadLock($dbname, function () use ($kernel, $dbname, $sorted) {
+            if (!$kernel->segments->dbExists($dbname)) {
+                return [];
+            }
+            return $sorted ? $this->sortedKeys() : $this->targetKeys();
         });
         [$single, $where, $orWhere, $needWhere, $needAdvanced] = $this->compiledFilters();
-        foreach (array_chunk($keys, $batch) as $chunk) {
+        foreach (self::chunksOf($keys, $batch) as $chunk) {
             $records = $kernel->locks->withReadLock($dbname, function () use ($kernel, $dbname, $chunk) {
                 return $kernel->segments->dbExists($dbname) ? $kernel->findFilter->selectRecords($dbname, ['key' => $chunk]) : [];
             });
@@ -93,6 +99,59 @@ trait noneDBQuery_Cursor
                 }
                 yield $key => $this->projectOne($record);
             }
+        }
+    }
+
+    /**
+     * The keys of every match in the order of the sort, after offset() and limit(): the matches stream through
+     * SortRuns, which holds their sort columns (applySort()'s) and keys. Caller holds the shared lock; the keys come
+     * after it is released.
+     */
+    private function sortedKeys(): \Generator
+    {
+        $runs = new \noneDB\Internal\Storage\SortRuns(array_column($this->sortKeys, 'order'));
+        $fields = array_column($this->sortKeys, 'field');
+        $this->eachMatch(function ($key, array $record) use ($runs, $fields) {
+            if ($this->distanceConfig !== null) {
+                $record = $this->applyDistanceCalculation([$record])[0];
+            }
+            $columns = [];
+            foreach ($fields as $field) {
+                [$columns[], $columns[]] = \noneDB\Internal\Query\Values::sortKey($record[$field] ?? \noneDB\Internal\Query\Values::fieldValue($record, $field));
+            }
+            $runs->add($columns, $key);
+        }, true);
+        $offset = $this->offsetCount;
+        $left = $this->limitCount ?? PHP_INT_MAX;
+        foreach ($runs->keys() as $key) {
+            if ($left <= 0) {
+                return;
+            }
+            if ($offset > 0) {
+                $offset--;
+                continue;
+            }
+            $left--;
+            yield $key;
+        }
+    }
+
+    /**
+     * Lists of up to $size keys from a list or a generator of keys
+     * @return \Generator
+     */
+    private static function chunksOf(iterable $keys, int $size): \Generator
+    {
+        $chunk = [];
+        foreach ($keys as $key) {
+            $chunk[] = $key;
+            if (count($chunk) === $size) {
+                yield $chunk;
+                $chunk = [];
+            }
+        }
+        if ($chunk !== []) {
+            yield $chunk;
         }
     }
 

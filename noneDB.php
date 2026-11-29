@@ -685,7 +685,7 @@ final class CacheManager
 
 
 
-    private static function memoryLimitHalf()
+    public static function memoryLimitHalf()
     {
         $rt = \noneDB\Internal\Cache\Runtime::get();
         $setting = (string)ini_get('memory_limit');
@@ -24921,6 +24921,292 @@ final class Segments
 }
 namespace noneDB\Internal\Storage {
 
+use function array_fill, array_multisort, array_pop, array_splice, count, fclose, fopen, fread, fwrite, intdiv, is_array,
+is_string, max, memory_get_usage, min, pack, restore_error_handler, rewind, serialize, set_error_handler, strlen,
+unpack, unserialize;
+
+use const SORT_ASC, SORT_DESC, SORT_NUMERIC, SORT_REGULAR;
+
+
+
+
+
+
+
+
+
+
+
+
+final class SortRuns
+{
+
+    public const MIN_RUN_BYTES = 8388608;
+    public const MAX_RUN_BYTES = 268435456;
+
+    public const MERGE_WIDTH = 64;
+
+
+    private $orders;
+
+    private $columns;
+    private $bytes = 0;
+    private $budget;
+
+    private $runs = [];
+
+
+    public function __construct(array $orders)
+    {
+        $this->orders = [];
+        foreach ($orders as $order) {
+            $this->orders[] = $order === 'desc' ? SORT_DESC : SORT_ASC;
+        }
+        $this->columns = array_fill(0, 2 * count($this->orders) + 1, []);
+        $this->budget = self::budget();
+    }
+
+
+
+
+
+    public static function budget(): int
+    {
+        $limit = 2 * \noneDB\Internal\Cache\CacheManager::memoryLimitHalf();
+        if ($limit === 0) {
+            return self::MAX_RUN_BYTES;
+        }
+        return min(self::MAX_RUN_BYTES, max(self::MIN_RUN_BYTES, intdiv($limit - memory_get_usage(), 8)));
+    }
+
+
+
+
+    public function add(array $columns, int $key): void
+    {
+        $bytes = 48;
+        foreach ($columns as $i => $value) {
+            $this->columns[$i][] = $value;
+            $bytes += is_string($value) ? 56 + strlen($value) : 16;
+        }
+        $this->columns[count($columns)][] = $key;
+        $this->bytes += $bytes;
+        if ($this->bytes >= $this->budget) {
+            $this->runs[] = $this->writeRun($this->sortedRows());
+        }
+    }
+
+
+
+
+
+    public function keys(): \Generator
+    {
+        if ($this->runs === []) {
+
+            yield from $this->sortColumns()[2 * count($this->orders)];
+            return;
+        }
+        if ($this->columns[2 * count($this->orders)] !== []) {
+            $this->runs[] = $this->writeRun($this->sortedRows());
+        }
+        while (count($this->runs) > self::MERGE_WIDTH) {
+            $merged = array_splice($this->runs, 0, self::MERGE_WIDTH);
+            $this->runs[] = $this->writeRun($this->merge($merged));
+        }
+        foreach ($this->merge($this->runs) as $row) {
+            yield $row[count($row) - 1];
+        }
+    }
+
+
+
+
+
+    private function sortColumns(): array
+    {
+        $columns = $this->columns;
+        $this->columns = array_fill(0, count($columns), []);
+        $this->bytes = 0;
+        $fields = count($this->orders);
+        $last = 2 * $fields;
+        $arguments = [];
+        for ($f = 0; $f < $fields; $f++) {
+            $arguments[] = &$columns[2 * $f];
+            $arguments[] = $this->orders[$f];
+            $arguments[] = SORT_REGULAR;
+            $arguments[] = &$columns[2 * $f + 1];
+            $arguments[] = $this->orders[$f];
+            $arguments[] = SORT_REGULAR;
+        }
+        $arguments[] = &$columns[$last];
+        $arguments[] = SORT_ASC;
+        $arguments[] = SORT_NUMERIC;
+        array_multisort(...$arguments);
+        return $columns;
+    }
+
+
+
+
+
+    private function sortedRows(): \Generator
+    {
+        $columns = $this->sortColumns();
+        $last = 2 * count($this->orders);
+        foreach ($columns[$last] as $i => $key) {
+            $row = [];
+            for ($c = 0; $c < $last; $c++) {
+                $row[] = $columns[$c][$i];
+            }
+            $row[] = $key;
+            yield $row;
+        }
+    }
+
+
+
+
+
+    private function writeRun(iterable $rows)
+    {
+        $run = fopen('php://temp/maxmemory:0', 'w+b');
+        if ($run === false) {
+            throw new \RuntimeException('noneDB: cannot open a temporary file for a sort');
+        }
+        $buffer = '';
+        try {
+            foreach ($rows as $row) {
+                $bytes = serialize($row);
+                $buffer .= pack('N', strlen($bytes)) . $bytes;
+                if (strlen($buffer) >= 65536) {
+                    $this->writeBytes($run, $buffer);
+                    $buffer = '';
+                }
+            }
+            $this->writeBytes($run, $buffer);
+        } catch (\Throwable $e) {
+            fclose($run);
+            throw $e;
+        }
+        rewind($run);
+        return $run;
+    }
+
+
+    private function writeBytes($run, string $bytes): void
+    {
+        if ($bytes === '') {
+            return;
+        }
+        $written = fwrite($run, $bytes);
+        if ($written !== strlen($bytes)) {
+            throw new \RuntimeException('noneDB: cannot write a temporary file for a sort (is the disk full?)');
+        }
+    }
+
+
+
+
+
+    private static function readRow($run): ?array
+    {
+        $length = fread($run, 4);
+        if ($length === '' || $length === false) {
+            return null;
+        }
+        $size = strlen($length) === 4 ? unpack('N', $length)[1] : 0;
+        $bytes = $size > 0 ? fread($run, $size) : false;
+        $row = false;
+        if (is_string($bytes)) {
+
+            set_error_handler(function () {
+                return true;
+            });
+            try {
+                $row = unserialize($bytes, ['allowed_classes' => false]);
+            } finally {
+                restore_error_handler();
+            }
+        }
+        if (!is_array($row)) {
+            throw new \RuntimeException('noneDB: a temporary file of a sort could not be read back');
+        }
+        return $row;
+    }
+
+
+
+
+
+
+
+    private function merge(array $runs): \Generator
+    {
+        $heads = [];
+        $heap = [];
+        foreach ($runs as $i => $run) {
+            $heads[$i] = self::readRow($run);
+            if ($heads[$i] !== null) {
+                $heap[] = $i;
+            }
+        }
+        for ($n = intdiv(count($heap), 2) - 1; $n >= 0; $n--) {
+            $this->siftDown($heap, $heads, $n);
+        }
+        while ($heap !== []) {
+            $top = $heap[0];
+            yield $heads[$top];
+            $heads[$top] = self::readRow($runs[$top]);
+            if ($heads[$top] === null) {
+                $last = array_pop($heap);
+                if ($heap === []) {
+                    return;
+                }
+                $heap[0] = $last;
+            }
+            $this->siftDown($heap, $heads, 0);
+        }
+    }
+
+
+    private function siftDown(array &$heap, array $heads, int $at): void
+    {
+        $count = count($heap);
+        while (true) {
+            $least = $at;
+            foreach ([2 * $at + 1, 2 * $at + 2] as $child) {
+                if ($child < $count && $this->compare($heads[$heap[$child]], $heads[$heap[$least]]) < 0) {
+                    $least = $child;
+                }
+            }
+            if ($least === $at) {
+                return;
+            }
+            [$heap[$at], $heap[$least]] = [$heap[$least], $heap[$at]];
+            $at = $least;
+        }
+    }
+
+
+    private function compare(array $a, array $b): int
+    {
+        foreach ($this->orders as $f => $order) {
+            $c = $a[2 * $f] <=> $b[2 * $f];
+            if ($c === 0) {
+                $c = $a[2 * $f + 1] <=> $b[2 * $f + 1];
+            }
+            if ($c !== 0) {
+                return $order === SORT_DESC ? -$c : $c;
+            }
+        }
+        $last = 2 * count($this->orders);
+        return $a[$last] <=> $b[$last];
+    }
+}
+}
+namespace noneDB\Internal\Storage {
+
 use function array_is_list, array_slice, array_unique, array_values, bin2hex, chr, clearstatcache, count,
 dirname, fclose, fflush, file_get_contents, file_put_contents, flock, fopen, fwrite, hash, hash_equals,
 hash_hmac, implode, in_array, is_array, is_dir, is_file, is_int, is_link, is_string, json_decode, json_encode,
@@ -28518,16 +28804,22 @@ class noneDBQuery {
     }
 
     /**
-     * cursor() with sort() or a key list: the target keys under one shared lock, then their records a batch at a time
+     * cursor() with sort() or a key list: the target keys under one shared lock, then their records a batch at a time.
+     * A sort of every match (no small limit, no key list) takes only each match's sort columns and key, in runs that
+     * go to temporary files past their budget (SortRuns): the memory is a run and a batch, not every match.
      */
     private function cursorOfKeys(string $dbname, int $batch): \Generator
     {
         $kernel = $this->kernel();
-        $keys = $kernel->locks->withReadLock($dbname, function () use ($kernel, $dbname) {
-            return $kernel->segments->dbExists($dbname) ? $this->targetKeys() : [];
+        $sorted = !empty($this->sortKeys) && !$this->keyOrderLookup() && $this->topKSize(true) === null;
+        $keys = $kernel->locks->withReadLock($dbname, function () use ($kernel, $dbname, $sorted) {
+            if (!$kernel->segments->dbExists($dbname)) {
+                return [];
+            }
+            return $sorted ? $this->sortedKeys() : $this->targetKeys();
         });
         [$single, $where, $orWhere, $needWhere, $needAdvanced] = $this->compiledFilters();
-        foreach (array_chunk($keys, $batch) as $chunk) {
+        foreach (self::chunksOf($keys, $batch) as $chunk) {
             $records = $kernel->locks->withReadLock($dbname, function () use ($kernel, $dbname, $chunk) {
                 return $kernel->segments->dbExists($dbname) ? $kernel->findFilter->selectRecords($dbname, ['key' => $chunk]) : [];
             });
@@ -28542,6 +28834,59 @@ class noneDBQuery {
                 }
                 yield $key => $this->projectOne($record);
             }
+        }
+    }
+
+    /**
+     * The keys of every match in the order of the sort, after offset() and limit(): the matches stream through
+     * SortRuns, which holds their sort columns (applySort()'s) and keys. Caller holds the shared lock; the keys come
+     * after it is released.
+     */
+    private function sortedKeys(): \Generator
+    {
+        $runs = new \noneDB\Internal\Storage\SortRuns(array_column($this->sortKeys, 'order'));
+        $fields = array_column($this->sortKeys, 'field');
+        $this->eachMatch(function ($key, array $record) use ($runs, $fields) {
+            if ($this->distanceConfig !== null) {
+                $record = $this->applyDistanceCalculation([$record])[0];
+            }
+            $columns = [];
+            foreach ($fields as $field) {
+                [$columns[], $columns[]] = \noneDB\Internal\Query\Values::sortKey($record[$field] ?? \noneDB\Internal\Query\Values::fieldValue($record, $field));
+            }
+            $runs->add($columns, $key);
+        }, true);
+        $offset = $this->offsetCount;
+        $left = $this->limitCount ?? PHP_INT_MAX;
+        foreach ($runs->keys() as $key) {
+            if ($left <= 0) {
+                return;
+            }
+            if ($offset > 0) {
+                $offset--;
+                continue;
+            }
+            $left--;
+            yield $key;
+        }
+    }
+
+    /**
+     * Lists of up to $size keys from a list or a generator of keys
+     * @return \Generator
+     */
+    private static function chunksOf(iterable $keys, int $size): \Generator
+    {
+        $chunk = [];
+        foreach ($keys as $key) {
+            $chunk[] = $key;
+            if (count($chunk) === $size) {
+                yield $chunk;
+                $chunk = [];
+            }
+        }
+        if ($chunk !== []) {
+            yield $chunk;
         }
     }
 

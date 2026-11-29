@@ -76,6 +76,7 @@ A service is a class with one responsibility. It has the kernel in its construct
 | `Storage\RecordIO` | Reading and appending data lines of a segment |
 | `Storage\Writer` | Inserts, updates and deletes of records in a segment |
 | `Storage\Buffer` | The write buffer: buffered inserts and their flush |
+| `Storage\SortRuns` | The order of a sort larger than memory should hold (a sorted `cursor()`): runs in temporary streams, merged |
 | **Sharding** | |
 | `Sharding\ShardMeta` | `shards.json`: the shard list and counters (§5.1) |
 | `Sharding\ShardRouter` | Writes to the shards of a sharded database, new shards, orphan shard files |
@@ -142,6 +143,18 @@ process's memory, goes least recently used first, and is loaded again when neede
 | Global index body, exact map | STORAGE_FORMAT.md §6.5.2 | Probing the file per lookup |
 | Data bytes of a segment | See below | An open, a seek and a read per record |
 | Rows and values of the newest lines | See "Tails" below | Decoding and testing the lines since a checkpoint per lookup |
+
+**A sort larger than memory** (`Storage\SortRuns`, a `cursor()` with `sort()` and no small limit, no key list):
+the matches stream through it, and it keeps of each only its sort columns (`Values::sortKey()`, a kind and a value
+per field, as `applySort()` builds them) and its key. A row counts 48 bytes, 16 per column, 56 more and its length
+for a string. Once its rows take the run budget (an eighth of what `memory_limit` leaves the process when the sort
+starts, at least 8 MiB, at most 256 MiB; 256 MiB without a limit) they are sorted with `array_multisort()` and
+written as one run to `php://temp` (a file in PHP's temporary directory, readable by its user only, removed when
+nothing holds it any more): each row its `serialize()`d bytes after their length. At the end more than 64 runs are
+merged 64 at a time into one run until 64 are left, and those are merged through a heap of their first rows (the
+same comparison: `<=>` per column, reversed for desc, then the key). A sort that fits in one run writes nothing.
+The records are then read again by key a batch at a time, as for any sorted cursor. The test build counts the runs
+written (`indexStats['sortRuns']`) and can set the budget (`Testing::set('sortRunBytes', ...)`).
 
 **Writer priority.** With `writerPriority` an instance takes a database's turnstile (STORAGE_FORMAT.md §4.2.2) around
 each `LOCK` it waits for (`LockManager::acquireGated()`: turnstile, then `LOCK`, then the turnstile released, one
