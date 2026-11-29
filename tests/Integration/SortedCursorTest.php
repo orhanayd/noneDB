@@ -467,4 +467,32 @@ class SortedCursorTest extends RegressionTestCase
         $this->assertSame($expected, array_column($db->query('k')->where(['key' => $list])->sort('g')->get(), 'key'), 'get()');
         $this->assertSame($expected, self::keysOf($db->query('k')->where(['key' => $list])->sort('g')->cursor(3)), 'cursor()');
     }
+
+    /**
+     * @test docs/QUERY.md "Cursors": the order is taken under one shared lock. Every match is added to the order
+     * inside the cursor's first session, which holds the database shared, and none after it (a writer could change
+     * the files under a scan without the lock); then the lock is released and the records come in sessions of their own
+     * @dataProvider layouts
+     */
+    public function theOrderIsTakenUnderOneSharedLock(array $config): void
+    {
+        $db = $this->db($config);
+        $db->insert('c', self::records(300));
+        foreach ([null, 600] as $runBytes) {
+            Testing::set('sortRunBytes', $runBytes);
+            $sessions = [];
+            Testing::set('sessionHook', function ($phase, $dbname, $path) use (&$sessions) {
+                $sessions[] = [$phase, Testing::get('indexStats')['sortRows'], Testing::get('lockRegistry')[$path]['mode'] ?? null];
+            });
+            $before = Testing::get('indexStats')['sortRows'];
+            $keys = self::keysOf($db->query('c')->where(['t' => ['$ne' => 1]])->sort('s')->cursor(50));
+            Testing::set('sessionHook', null);
+            $at = 'runs of ' . ($runBytes ?? 'the budget');
+            $this->assertCount(240, $keys, $at);
+            $this->assertSame(['begin', $before, LOCK_SH], $sessions[0], "$at: the first session begins before any row");
+            $this->assertSame(['end', $before + 240, LOCK_SH], $sessions[1], "$at: ... and ends with every match in the order");
+            $this->assertSame($before + 240, $sessions[count($sessions) - 1][1], "$at: no row after it");
+            $this->assertSame(2 + 2 * 5, count($sessions), "$at: then a session per batch of 50");
+        }
+    }
 }

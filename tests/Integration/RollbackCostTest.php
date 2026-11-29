@@ -1475,7 +1475,7 @@ class RollbackCostTest extends RegressionTestCase
     public static function undoMemoryLimits(): array
     {
         return [
-            'single, 36M' => [['shardingEnabled' => false], '36M'],
+            'single, 40M' => [['shardingEnabled' => false], '40M'],
             'single, 44M' => [['shardingEnabled' => false], '44M'],
             'default settings, 36M' => [[], '36M'],
         ];

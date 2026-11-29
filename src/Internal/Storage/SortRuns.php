@@ -74,6 +74,7 @@ final class SortRuns
             $bytes += is_string($value) ? 56 + strlen($value) : 16;
         }
         $this->columns[count($columns)][] = $key;
+        \noneDB\Internal\Cache\Runtime::get()->indexStats['sortRows']++; // @test
         $this->bytes += $bytes;
         if ($this->bytes >= $this->budget) {
             $this->runs[] = $this->writeRun($this->sortedRows());

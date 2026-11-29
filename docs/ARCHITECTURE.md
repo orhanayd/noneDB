@@ -153,8 +153,11 @@ written as one run to `php://temp` (a file in PHP's temporary directory, readabl
 nothing holds it any more): each row its `serialize()`d bytes after their length. At the end more than 64 runs are
 merged 64 at a time into one run until 64 are left, and those are merged through a heap of their first rows (the
 same comparison: `<=>` per column, reversed for desc, then the key). A sort that fits in one run writes nothing.
-The records are then read again by key a batch at a time, as for any sorted cursor. The test build counts the runs
-written (`indexStats['sortRuns']`) and can set the budget (`Testing::set('sortRunBytes', ...)`).
+The scan and the runs it writes happen under the cursor's one shared lock (`sortedKeys()` is no generator: it scans
+when it is called, inside `withReadLock()`, and returns the generator of the merge); the merge reads only the runs,
+after the lock is released, and the records are then read again by key a batch at a time, each batch under a lock of
+its own, as for any sorted cursor. The test build counts the rows taken and the runs written
+(`indexStats['sortRows']`, `['sortRuns']`) and can set the budget (`Testing::set('sortRunBytes', ...)`).
 
 **Writer priority.** With `writerPriority` an instance takes a database's turnstile (STORAGE_FORMAT.md §4.2.2) around
 each `LOCK` it waits for (`LockManager::acquireGated()`: turnstile, then `LOCK`, then the turnstile released, one

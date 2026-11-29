@@ -103,9 +103,9 @@ trait noneDBQuery_Cursor
     }
 
     /**
-     * The keys of every match in the order of the sort, after offset() and limit(): the matches stream through
-     * SortRuns, which holds their sort columns (applySort()'s) and keys. Caller holds the shared lock; the keys come
-     * after it is released.
+     * The order of every match: the matches stream through SortRuns, which holds their sort columns (applySort()'s)
+     * and keys, now, under the shared lock the caller holds (a generator would scan once its first key is asked for,
+     * after the lock is gone). The keys come after it is released, through the runs, after offset() and limit().
      */
     private function sortedKeys(): \Generator
     {
@@ -121,8 +121,16 @@ trait noneDBQuery_Cursor
             }
             $runs->add($columns, $key);
         }, true);
-        $offset = $this->offsetCount;
-        $left = $this->limitCount ?? PHP_INT_MAX;
+        return self::keysOfRuns($runs, $this->offsetCount, $this->limitCount);
+    }
+
+    /**
+     * The keys of a sort's runs in order, the first $offset left out, at most $limit: no database file is read
+     * @return \Generator
+     */
+    private static function keysOfRuns(\noneDB\Internal\Storage\SortRuns $runs, int $offset, ?int $limit): \Generator
+    {
+        $left = $limit ?? PHP_INT_MAX;
         foreach ($runs->keys() as $key) {
             if ($left <= 0) {
                 return;

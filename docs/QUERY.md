@@ -974,8 +974,8 @@ $db->query("users")->where(['active' => true])->chunk(100, function (array $user
 - Not a snapshot: each record comes at most once, records inserted after the start don't come, a record changed
   before its batch is read comes as it is then, and one deleted before it doesn't come.
 - Without `sort()`: ascending keys. With `sort()` or a `key` list: the order is fixed at the start (the matching
-  keys are taken under one lock); each record is read again in its batch and checked against the filters, so a
-  record that no longer matches is skipped. Ties of a sort are in key order (a key list: in the list's order).
+  keys, and a sort's runs, are taken under one shared lock, released before the first record); each record is read
+  again in its batch and checked against the filters, so a record that no longer matches is skipped. Ties of a sort are in key order (a key list: in the list's order).
 - A sort's runs hold the sort values of the matches (for `sort('email')`, the e-mail addresses) in files of PHP's
   temporary directory (`sys_get_temp_dir()`; mode 0600, removed when the cursor ends or is left) while the cursor
   lives; a process that dies leaves them there. A full disk there is a `RuntimeException` before the first record.
