@@ -24,8 +24,8 @@ rules refuse it, the lines it appended are cut back, together with writes nested
   it. If that work fails, the write still succeeds; the failure is logged (`deferred-failed`) and the work runs
   again later.
 - Operations that replace or remove files (`dropDB()`, `compact()`, `convertToSharded()`, `restore()`), and
-  `backup()`, refuse to run inside a write of the same database from the write's first step, before its first append
-  too (a value's `jsonSerialize()` runs there): `LogicException`, no file touched. Call them after the write.
+  `backup()`, refuse to run inside a write of the same database from the write's first step on (a value's
+  `jsonSerialize()` runs there): `LogicException`, no file touched. Call them after the write.
 - The outcomes of a write are in [DURABILITY.md](DURABILITY.md) §2: committed, rolled back, or unknown
   (`noneDB::OUTCOME_UNKNOWN`).
 - All of this is about a write that fails in a process that lives on. A process that is killed in the middle of
@@ -34,10 +34,9 @@ rules refuse it, the lines it appended are cut back, together with writes nested
 
 **Options are the documented ones.** A method that takes an options array (`update()`, `findOneAndUpdate()`,
 `createSpatialIndex()`, `withinDistance()`, `nearest()`, `restore()`, `migrateKey()`, `registerKey()`, `repairStore()`)
-accepts exactly the
-options its section names, of the types it names. Anything else is an `InvalidArgumentException` before the method
-does anything, also from the static key maintenance methods: the message names the option, suggests the one it was
-probably meant to be, and lists them. A misspelled `abort` can't let a rotation go on.
+accepts exactly the options its section names, of the types it names. Anything else is an `InvalidArgumentException`
+before the method does anything, also from the static key maintenance methods: the message names the option,
+suggests the one it was probably meant to be, and lists them.
 
 The examples below run in order against one store (CI runs them).
 
@@ -205,9 +204,7 @@ The first element is a filter, the second the changes: one or more operators, ea
   `$eq`s (a path nested), then `setOnInsert`, then the operators. The result is `["n" => 0, "upserted" => key]`.
   A filter with `key` is refused (`upsert filter cannot contain key`). Under one exclusive lock: two processes
   upserting the same filter insert one record.
-- The `set` form of 4.0 is the `set` operator: `[$filter, ["set" => $fields]]` works as it did (a dotted name is
-  now a path: CHANGES.md), and an empty
-  `set` changes nothing and returns the number of matching records.
+- An empty `set` changes nothing and returns the number of matching records.
 
 ### increment() / decrement()
 
@@ -369,9 +366,9 @@ all: when it throws, when a write is refused, and when the process is killed at 
 - **A write that fails ends it.** When a write of records throws inside the callback, or the data or the rules
   refuse it, the transaction can only be rolled back. A refused write throws there: a `RuntimeException` with
   the code `noneDB::WRITE_REJECTED` and the message `noneDB: ` followed by the text that `error` carries outside a
-  transaction (no `["n" => 0,
-  "error" => ...]` answers inside one). Whatever the callback does after that, also when it catches the exception
-  and returns normally, `transaction()` rolls everything back and throws that first exception.
+  transaction (no `["n" => 0, "error" => ...]` answers inside one). Whatever the callback does after that, also
+  when it catches the exception and returns normally, `transaction()` rolls everything back and throws that first
+  exception.
 
 | What happened | `transaction()` | `getDurability()['lastOperation']['outcome']` |
 |---|---|---|
@@ -398,7 +395,7 @@ all: when it throws, when a write is refused, and when the process is killed at 
 was not yet committed is *pending*. Its next session, of any process and any kind (a read, a write, a join,
 `backup()`, `restore()`, `dropDB()`, key maintenance), first puts it back: every file is cut back to its size
 before the transaction (the bytes go to a quarantine file first, [getRecoveryLog()](#getrecoverylog) action
-`txn-undo`), the index files written inside it are removed. Then the session goes on. A transaction over several
+`txn-undo`), the index files written inside it are removed. A transaction over several
 databases is committed for all of them at one moment; a database found pending after that moment is completed,
 not undone. Whatever the moment of the kill, every database is as before the transaction or every database is as
 after it. `checkIntegrity()`, `getMetrics()` and the query builder's `explain()` put nothing back: they report

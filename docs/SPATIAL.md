@@ -1,8 +1,7 @@
 # noneDB Spatial Index Reference
 
-GeoJSON geometries, the R-tree spatial index and spatial queries in noneDB.
-
-Geospatial indexes and queries of noneDB 4.1.0. The examples run in order (CI runs them).
+GeoJSON geometries, the R-tree spatial index and spatial queries of noneDB 4.1.0. The examples run in order
+(CI runs them).
 
 ---
 
@@ -21,7 +20,6 @@ Geospatial indexes and queries of noneDB 4.1.0. The examples run in order (CI ru
 ---
 
 ## Overview
-
 
 - **R-tree indexing** with O(log n) query performance
 - **GeoJSON support** for Point, LineString, Polygon, MultiPoint, MultiLineString, MultiPolygon and
@@ -470,8 +468,7 @@ $results = $db->query("restaurants")
 
 - **The spatial filter runs first**, whatever the order of the calls; `where()` and the other filters
   are then checked on its results (field indexes are not used for them).
-- `withinBBox()` compares bounding boxes and `withinPolygon()` requires the geometry to lie inside, as
-  the direct methods do.
+- `withinBBox()` and `withinPolygon()` match as the direct methods do.
 - `withinDistance()` and `nearest()` add `_distance`: meters to their own center, rounded to 2
   decimals. `nearest()` takes its k after the other filters and has no `maxDistance` option; use
   `withinDistance($field, $lon, $lat, $max)->nearest($field, $lon, $lat, $k)`.
@@ -654,10 +651,10 @@ line over a balanced tree.
 
 Inserts and updates don't validate. Geometries are validated when an R-tree is built or adds new data
 lines (the first query of a process after a write), and by queries that don't find them in an R-tree
-(a scan), so polygons with tens of thousands of vertices can still cost noticeable
-time per query (`validateGeoJSON()` of one polygon, PHP 8.2: 0.06 s for a 20,000-vertex circle, 1.5 s
-for a 16,000-edge comb, 6.5 s for a 64,000-edge comb). `withinPolygon()` then compares each candidate
-with the query polygon: O(n·m) for a candidate with n and a query with m vertices.
+(a scan), so polygons with tens of thousands of vertices can cost noticeable time per query
+(`validateGeoJSON()` of one polygon, PHP 8.4: 0.05 s for a 20,000-vertex circle, 1.3 s for a 16,000-edge
+comb, 6.0 s for a 64,000-edge comb). `withinPolygon()` then compares each candidate with the query
+polygon: O(n·m) for a candidate with n and a query with m vertices.
 
 ---
 
@@ -831,8 +828,8 @@ if (!$validation['valid']) {
 | "Latitude must be between -90 and 90" | lat > 90 or < -90 | Use valid coordinates |
 
 Queries work without a spatial index too (they scan the records); an index only makes them faster.
-Records whose geometry is invalid are not indexed and never match spatial queries; such records can be
-inserted and are kept. Invalid are also: flat coordinates (`[1, 2]` for a LineString), string-keyed
-coordinates (`{"a": ...}`) and a non-string `type` (`true`).
+A record whose geometry is invalid is stored, but never indexed and never matched by a spatial query.
+Invalid are also: flat coordinates (`[1, 2]` for a LineString), string-keyed coordinates (`{"a": ...}`)
+and a non-string `type` (`true`).
 Validation costs: see [Validation Cost](#validation-cost).
 

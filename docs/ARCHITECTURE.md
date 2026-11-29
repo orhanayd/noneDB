@@ -53,7 +53,7 @@ special opcodes, as in global code, with no namespace fallback at run time.
 A service is a class with one responsibility. It has the kernel in its constructor.
 
 - **Creation:** the kernel creates a service on first use (`Kernel::__get`). A simple operation builds only the services it needs.
-- **Binding values:** when created, a service binds the kernel's and the runtime's values it uses **by reference** (`bind()`). It then reads and writes them as `$this->name`, with the same semantics as one shared object. A `bind()` that binds two values or more of the kernel or of the runtime takes it into a local first (`$k = $this->k;`, `tests/Unit/SourceRulesTest.php`): each `$this->k->name` of a function is one more executed fetch and one more slot (24 bytes) of the run-time cache PHP gives the function at its first call, and a process's first operation makes a dozen services.
+- **Binding values:** when created, a service binds the kernel's and the runtime's values it uses **by reference** (`bind()`). It then reads and writes them as `$this->name`, with the same semantics as one shared object. A `bind()` that binds two values or more of the kernel or of the runtime takes it into a local first (`$k = $this->k;`, checked by `tests/Unit/SourceRulesTest.php`): each `$this->k->name` in a function costs one more executed fetch and one more 24-byte slot of the run-time cache PHP gives the function at its first call, and a process's first operation makes a dozen services.
 - **Handles to other services:** these are bound on first use (the service's `__get`).
 - **When the `noneDB` instance is destroyed:**
   - `Kernel::release()` drops all handles between the services and the kernel.
@@ -163,9 +163,9 @@ its own, as for any sorted cursor. The test build counts the rows taken and the 
 each `LOCK` it waits for (`LockManager::acquireGated()`: turnstile, then `LOCK`, then the turnstile released, one
 deadline), in a session and in an upgrade, never in a nested call. Its handles are kept like `LOCK` handles
 (`Runtime::$turnstiles`, 64, pid and inode checked). The default pays nothing for it: an instance without the setting
-looks its kept `LOCK` handle up where it always did (`keptHandles`, the process's `lockHandles`); one with the setting
-finds nothing there (its `keptHandles` is empty) and takes its handle, and the turnstile, on the other path of
-`lockFile()`. The test build counts the turnstile's flocks (`Testing::get('turnstileFlocks')`: 2 per session).
+finds its kept `LOCK` handle in `keptHandles` (the process's `lockHandles`); for one with the setting `keptHandles` is
+empty, and it takes its handle and the turnstile on the other path of `lockFile()`. The test build counts the
+turnstile's flocks (`Testing::get('turnstileFlocks')`: 2 per session).
 
 **What a process knows of a database.** Beside those entries a process keeps things of every database it has used
 that are no entries of the cache: the state of its LOCK file, its FORMAT and CURRENT records, the records of its
@@ -265,9 +265,8 @@ counted by the lock services), every entry into an open session goes through `Lo
   journal flag for the next session; a refused one closes it, and a database without shards has none.
 
 An instance alone with caches of its own compares and tells nothing beyond the state, and a call that wrote nothing (a
-read) tells nothing. In a process where every
-instance shares its caches (the default) the count is 0 and none of this runs: the instances share the state too.
-
+read) tells nothing. In a process where every instance shares its caches (the default) the count is 0 and none of this
+runs: the instances share the state too.
 
 **Data bytes (`RecordIO::heldData()`).** A record read from a file costs about what reading 128 KiB at once does,
 whatever the size of the record. So a data file in repeated use is read whole and held, and its records become

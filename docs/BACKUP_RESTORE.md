@@ -54,8 +54,7 @@ writes are rare, or give the writers a `lockTimeout` that covers them.
 ## 2. Backing up several databases
 
 Each `backup()` is one database at one moment. Databases backed up one after the other belong to different
-moments; that is usually what is wanted. When two databases must agree (orders and their items), back them up
-while their writers are stopped.
+moments. When two databases must agree (orders and their items), back them up while their writers are stopped.
 
 ```php
 $db->insert("orders", ["user" => 0, "total" => 49.9]);
@@ -72,8 +71,8 @@ change: protect it as you protect `dbDir`.
 ## 3. Checking a backup
 
 `restore()` checks a backup completely before it changes anything (its manifest, every SHA-256, the identity
-records). A restore into a scratch store is the full test of a backup: it is also what a restore drill should
-do from time to time.
+records). A restore into a scratch store is the full test of a backup; run one from time to time as a restore
+drill.
 
 ```php
 $scratch = new noneDB(['secretKey' => getenv('NONEDB_SECRET'), 'dbDir' => __DIR__ . '/restore-check/']);

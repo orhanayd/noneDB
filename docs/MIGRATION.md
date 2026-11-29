@@ -4,11 +4,8 @@
 
 noneDB 4 does not read the files of earlier versions. `noneDB-migrate.php`, a separate tool shipped next to
 `noneDB.php`, converts them: it reads the old files of one secret key, builds noneDB 4 databases beside
-them, verifies them, and publishes them in one committed step. It never changes the old files while it
-works, keeps a verified backup of them, and can put them back.
-
-The tool knows the old formats; the engine does not. Everything the tool writes is noneDB 4 as
-STORAGE_FORMAT.md defines it, and it is verified with the engine before it becomes visible.
+them (as STORAGE_FORMAT.md defines them), verifies them with the engine, and publishes them in one committed
+step. It never changes the old files while it works, keeps a verified backup of them, and can put them back.
 
 ---
 
@@ -52,7 +49,7 @@ NONEDB_SECRET=... php noneDB-migrate.php --dir=./db --backup-dir=/var/backups/no
 | `--confirm-stopped` | Required to migrate: states that no application uses the directory. Versions before 3.2 take no database lock, so this cannot be checked for them (§7.2). |
 | `--db=NAME[,NAME…]` | Migrate only these databases. The key is registered only by the run that leaves no old database of the key behind (§9). |
 | `--verify` | After the commit, read every migrated database again with a new engine instance and compare every record with the backup (§7.8). Without it, the final check is `checkIntegrity()` and the record counts. |
-| `--rebuild-from-data` | Consent for databases whose index is lost or damaged: their live set is rebuilt from the data file (§6.2). The report says that an index was replaced; it can't say which records come back. |
+| `--rebuild-from-data` | Consent for databases whose index is lost or damaged: their live set is rebuilt from the data file (§6.2). |
 | `--flushing=import\|skip` | Decision for interrupted flushes of versions 2.3–3.1 (§6.3). |
 | `--shard-size=N` | Shard size of databases that were not sharded (default: the `shardSize` of the config file, else 10000). Sharded databases keep their own. |
 | `--abort` | Roll back an interrupted run that has not committed (§10). |
@@ -125,7 +122,7 @@ when there is one, counts for the next key (§5).
 
 3.3-dev replaced a 3.0/3.1 index by its own checkpoint as soon as it opened the database, reading included, and
 replayed the whole data file: from then on the files no longer tell which records 3.0/3.1 had deleted, and such a
-segment is J33 (3.3-dev was never released; the fixture `3.1-3.3-dev-read` shows it).
+segment is J33 (3.3-dev was never released).
 
 A JSONL segment that matches no row (no `.jidx` outside 3.3-dev, an unreadable `.jidx`, an index of an unknown
 version, a J30/J32 entry that points at the wrong line, J32 `s` beyond the file) stops: §6.2.
@@ -371,19 +368,18 @@ registered, and the retained directory. `--json` prints either as one JSON objec
 
 ## 14. Time, memory and space
 
-Measured with PHP 8.2. The sources were databases written by
-3.2 itself: shards of 10 000 records, a field index on a field whose values are in every shard.
+Measured with PHP 8.4 (macOS). The sources were databases written by 3.2 itself: shards of 10 000 records, a field
+index on a field whose values are in every shard.
 
 | Records | Dry run | Run | Run with `--verify` | Peak memory (RSS) |
 |---|---|---|---|---|
-| 1M (137 MB, 306 files) | 6 s | 63 s | 98 s | 98 / 116 MiB |
-| 10M (1.4 GB, 3006 files) | 61 s | 27 min | 47 min | 125 / 135 MiB |
+| 1M (137 MB, 306 files) | 6 s | 64 s | 100 s | 95 / 112 MiB |
+| 10M (1.4 GB, 3006 files) | 63 s | 28 min | 50 min | 118 / 120 MiB |
 
 - **Memory:** the run holds one segment at a time and the engine's cache (`cacheMemoryLimit`, half of
   `memory_limit` by default), so PHP's default `memory_limit` of 128M is enough at every size measured.
-  A smaller limit gives the cache less room and leaves less for one segment's work: 1M records ran at 64M.
-  More memory shortens the index builds: at 10M the global index of `group` takes 100 s at 128M and
-  32 s without a limit.
+  A smaller limit gives the cache less room and leaves less for one segment's work: 1M records ran at 64M
+  (peak 72 MiB). More memory shortens the index builds.
 - **Time** grows with the records: the tool reads every record twice (conversion and verification) and
   `--verify` reads the published databases a third time. A field index of a sharded database built under a
   memory limit takes one pass over the shards per part (§7.4; CONFIGURATION.md "Memory of operations

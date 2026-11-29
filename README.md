@@ -30,7 +30,7 @@ records in a directory.
 - **Indexes on disk**: key lookups through key-index checkpoints, paged field indexes, a global field index
   per field of a sharded database, R-tree spatial indexes for GeoJSON; a lookup reads only the pages it needs
 - **Large databases**: automatic sharding; queries on 10 million records run in PHP's default `memory_limit` (128 MB;
-  measured with 4.0.0: [docs/PERFORMANCE.md](docs/PERFORMANCE.md) §3)
+  peak 68–114 MiB: [docs/PERFORMANCE.md](docs/PERFORMANCE.md) §3)
 - **Safe under processes and crashes**: database locks across processes, writes that throw are undone, a
   killed process loses no acknowledged write, recovery is deterministic, bytes are copied to a verified
   quarantine file before anything cuts them, and damaged files are never silently used
@@ -257,7 +257,7 @@ The procedure and every source format: [docs/MIGRATION.md](docs/MIGRATION.md). W
 
 ## Performance
 
-Measured against a fixed baseline with a statistical gate (two independent runs), on a database of 10 million
+Measured against the released 4.0.0 with a statistical gate (two independent runs), on a database of 10 million
 records, and against SQLite: [docs/PERFORMANCE.md](docs/PERFORMANCE.md).
 
 ## Documentation

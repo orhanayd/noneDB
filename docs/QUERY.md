@@ -118,8 +118,8 @@ starting with `$`, is a field.
 
 - `$gt`, `$gte`, `$lt`, `$lte` and `between()`: numbers and numeric strings compare numerically
   (`"30" > 18`), other strings lexically (`'2024-02-01' > '2024-01-15'`). A numeric string may have
-  leading and trailing whitespace (`"7 "` is 7). `null`, booleans, arrays and a number against a non-numeric string never match. A missing field never matches. A `NAN` operand never
-  matches. `notBetween()` returns the complement (see
+  leading and trailing whitespace (`"7 "` is 7). `null`, booleans, arrays, a missing field, a number against a
+  non-numeric string and a `NAN` operand never match. `notBetween()` returns the complement (see
   [between()](#between--notbetween)).
 - `$eq`, `$ne`, `$in`, `$nin`, `whereIn()`, `whereNot()` and plain `['field' => value]` filters use strict
   comparison (`===`): `'25'` is not `25`.
@@ -363,9 +363,8 @@ $db->query("users")->where([
 ### orWhere()
 
 Adds OR groups: a record matches if **all** `where()` groups match **or any** `orWhere()` group matches.
-Without `where()`, only the `orWhere()` groups decide. An empty group (`orWhere([])`) has no condition and
-matches every record, so the query returns everything; this is intended (an empty `where([])` doesn't
-filter either).
+Without `where()`, only the `orWhere()` groups decide. An empty group (`orWhere([])`) matches every record, so
+the query returns everything (an empty `where([])` doesn't filter either).
 
 ```php
 // Users who are admins OR have high reputation
@@ -484,7 +483,7 @@ $db->query("articles")
 
 Matching uses Unicode case folding, as in `like()` (`İzmir`, `IZMIR` and `izmir` match each other; so do
 `straße` and `STRASSE`); without the mbstring extension only ASCII letters are folded. Without a field
-list, every field except `key` is searched, and also not the `_distance` that a spatial filter adds.
+list, every field is searched except `key` and the `_distance` that a spatial filter adds.
 
 ---
 
@@ -955,7 +954,7 @@ $db->query("users")->where(['legacy' => true])->removeFields(['old_password', 't
 budget (an eighth of what `memory_limit` leaves the process, at least 8 MiB), in runs written to PHP's temporary
 directory and merged (`offset + limit` up to 1000 keeps only the best ones, as `get()` does); the batches then read
 the records again by key. So a sorted cursor runs where a sorted `get()` can't hold its answer: 1,000,000 records
-sorted by one field at `memory_limit=128M` peaked at 81 MiB (34 s, most of it reading each record again by key),
+sorted by one field at `memory_limit=128M` peaked at 75 MiB (33 s, most of it reading each record again by key),
 where `sort()->get()` ran out of memory. A `key` list with `sort()` holds its records, as `get()` does.
 
 ```php
