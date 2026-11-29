@@ -57,10 +57,13 @@ class AtomicOperationsTest extends RegressionTestCase
     {
         $child = $this->childDb($config);
         // 4 processes upsert the same 150 e-mails: the first one in inserts, the others count a visit
-        $this->runParallel("\$db = $child;
+        $out = $this->runParallel("\$db = $child;
             for (\$i = 0; \$i < 150; \$i++) {
-                \$db->update('users', [['email' => \"u\$i@x\"], ['setOnInsert' => ['first' => (int)\$argv[1]], 'inc' => ['visits' => 1]]], ['upsert' => true]);
-            }", 4);
+                \$r = \$db->update('users', [['email' => \"u\$i@x\"], ['setOnInsert' => ['first' => (int)\$argv[1]], 'inc' => ['visits' => 1]]], ['upsert' => true]);
+                if ((\$r['n'] ?? 0) !== 1 && !isset(\$r['upserted'])) { echo \"u\$i@x: \" . json_encode(\$r); exit(1); }
+            }
+            echo 'ok';", 4);
+        $this->assertSame([1 => 'ok', 2 => 'ok', 3 => 'ok', 4 => 'ok'], $out, 'every process made its 150 upserts');
         \noneDB::clearStaticCache();
         $all = $this->db($config)->find('users', 0);
         $this->assertCount(150, $all);
